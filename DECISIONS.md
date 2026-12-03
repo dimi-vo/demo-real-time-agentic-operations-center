@@ -54,10 +54,10 @@ and the card; "River Shop" appears in the generator data and all attendee-facing
 prose. If you actually want the store renamed to "River Oops" too, say so and I'll
 change the narrative.
 
-### D-004 · DECISION · CSP Hosted model default `anthropic.claude-sonnet-4-6` (confirmed at Break 0)
+### D-004 · DECISION · CSP Hosted model default `anthropic.claude-haiku-4-5` (confirmed at Break 0)
 **What.** Default model behind `llm_textgen_model`.
-**Options.** Keep the reference default `anthropic.claude-sonnet-4-6`, or a newer id.
-**Choice.** Keep `anthropic.claude-sonnet-4-6` as the Terraform default
+**Options.** Keep the reference default `anthropic.claude-haiku-4-5`, or a newer id.
+**Choice.** Keep `anthropic.claude-haiku-4-5` as the Terraform default
 (`csp_hosted_model`, overridable).
 **Why.** It's the reference's validated default; no reason to change blind.
 **Impact.** Platform-team `variables.tf` default; the model must be offered in the

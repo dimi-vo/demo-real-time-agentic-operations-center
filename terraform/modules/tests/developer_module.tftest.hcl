@@ -26,7 +26,7 @@ variables {
   environment_name           = "John-Doe-c21e_env"
   region                     = "eu-central-1"
   flink_max_cfu              = 20
-  csp_hosted_model           = "anthropic.claude-sonnet-4-6"
+  csp_hosted_model           = "anthropic.claude-haiku-4-5"
   deploy_labs                = false
   patch_agent_url            = ""
   principal_id               = "u-abc123"

@@ -17,7 +17,7 @@ DDL:
 - **`modules/developer/`** — per developer: a fresh `ADVANCED` environment, a direct
   `User:` EnvironmentAdmin binding, a Standard single-zone `RIVER-OOPS-DEMO-CLUSTER`,
   a `RIVER-OOPS-DEMO-pool` compute pool, and three Flink statements: `service_requests`,
-  `service_deployments`, `llm_textgen_model` (`anthropic.claude-sonnet-4-6`). No seed,
+  `service_deployments`, `llm_textgen_model` (`anthropic.claude-haiku-4-5`). No seed,
   no `driver_race_history`, no service accounts or API keys.
 - **Root** `main.tf` / `variables.tf` / `outputs.tf` / `providers.tf` / `versions.tf`
   — key-owner lookup, per-developer name sanitizer (twin of the Python one coming in

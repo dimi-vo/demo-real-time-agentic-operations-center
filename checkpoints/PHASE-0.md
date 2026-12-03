@@ -55,7 +55,7 @@ None.
 
 **Assumptions to confirm (listed first):**
 - D-003 resource naming prefix `RIVER-SHOP-DEMO` (attendee-visible).
-- D-004 CSP Hosted model default `anthropic.claude-sonnet-4-6`.
+- D-004 CSP Hosted model default `anthropic.claude-haiku-4-5`.
 - D-005 region default `us-east-1`.
 - D-009/D-010/D-011/D-016 — SQL feature support (verifiable only in your environment).
 
@@ -69,7 +69,7 @@ config), D-015 (single partition). **Deviation:** D-006 (see §2). Full text in
 
 See `PLAN.md` §5. The four that would change attendee-visible things or Phase 6:
 1. Resource naming prefix `RIVER-SHOP-DEMO` — OK?
-2. CSP Hosted model default — keep `anthropic.claude-sonnet-4-6`?
+2. CSP Hosted model default — keep `anthropic.claude-haiku-4-5`?
 3. Docs site — hand-author parallel HTML (matches the brief) or add a markdown→HTML
    generator (single source)?
 4. `runs/pre-provisioned/` as the home for `incidents.jsonl` and persisted state — OK?

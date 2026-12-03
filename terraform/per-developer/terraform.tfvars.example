@@ -20,4 +20,4 @@ developer_emails = [
 # Engine / Lightning Tables are available there (AWS only, ~11 regions).
 # region           = "us-east-1"
 # flink_max_cfu    = 10
-# csp_hosted_model = "anthropic.claude-sonnet-4-6"
+# csp_hosted_model = "anthropic.claude-haiku-4-5"

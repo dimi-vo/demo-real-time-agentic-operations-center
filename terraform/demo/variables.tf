@@ -56,5 +56,5 @@ variable "flink_max_cfu" {
 variable "csp_hosted_model" {
   description = "CSP Hosted model behind llm_textgen_model. Case-sensitive: the model service matches it exactly. Must be offered in var.region."
   type        = string
-  default     = "anthropic.claude-sonnet-4-6"
+  default     = "anthropic.claude-haiku-4-5"
 }

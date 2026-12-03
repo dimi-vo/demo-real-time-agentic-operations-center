@@ -19,7 +19,7 @@ variables {
   environment_name           = "John-Doe-c21e_env"
   region                     = "eu-central-1"
   flink_max_cfu              = 20
-  csp_hosted_model           = "anthropic.claude-sonnet-4-6"
+  csp_hosted_model           = "anthropic.claude-haiku-4-5"
   deploy_labs                = false
   patch_agent_url            = ""
   principal_id               = "u-abc123"
@@ -473,7 +473,7 @@ run "the_source_tables_and_model_are_created" {
   }
 
   assert {
-    condition     = can(regex("CREATE MODEL IF NOT EXISTS .*`llm_textgen_model`.*'confluent.model' = 'anthropic.claude-sonnet-4-6'", confluent_flink_statement.llm_textgen_model.statement))
+    condition     = can(regex("CREATE MODEL IF NOT EXISTS .*`llm_textgen_model`.*'confluent.model' = 'anthropic.claude-haiku-4-5'", confluent_flink_statement.llm_textgen_model.statement))
     error_message = "llm_textgen_model must be created on the configured CSP Hosted model"
   }
 }
