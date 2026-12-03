@@ -26,20 +26,28 @@ agent INSERTs run), it also reads that and prints:
 - coverage: agent calls against anomalous rows, each answered by its table's agent with the
   trigger its 4.3 INSERT works out (D-072).
 
-Ticket half (D-068): if `support_tickets` and `answer_key` have rows (ops-sim writes both), it
-also reads `p1_tickets` (lab 5.1), `ticket_triage` (lab 5.2) and `ticket_decisions` (lab 5.3),
-and prints a "Tickets" section for the P1 tickets created in the scored range:
+Ticket half (D-068, D-089): if `support_tickets` and `answer_key` have rows (ops-sim writes
+both), it also reads `ticket_verdicts` (lab 5.1, one classifier per SLA lane),
+`ticket_triage` and `ticket_backlog` (lab 5.2's router) and `ticket_decisions` (lab 5.3), and
+prints a "Tickets" section for the tickets created in the scored range:
 
-- classification: true severity by verdict, with INVALID and never-classified counts. A ticket
-  is really HIGH when `answer_key` has a record for it and really LOW when it has none (D-076),
-  so an answer key with no checkout record in range is no error: every ticket is LOW;
-- response: for really-HIGH tickets classified HIGH, answered or not and the expected action or
-  not; answers to really-LOW tickets (unexpected) and to tickets with no HIGH verdict (routing
-  errors);
-- filter leaks (P2 or P3 tickets in `p1_tickets` or `ticket_triage`), and the median ticket →
-  verdict and verdict → action times, from the records' Kafka timestamps;
-- acceptance: the classifier right on at least 95 % of the P1 tickets, the responder on at
-  least 95 % of its answers, no leaks; NO_DATA with no P1 ticket in range.
+- per lane, P1 and non-P1 (both lab 5.1, the non-P1 one on the P2 and P3 tickets): true
+  severity by verdict, with INVALID and never-classified counts. A ticket is really HIGH when `answer_key` has a
+  record for it and really LOW when it has none (D-076), so an answer key with no checkout record
+  in range is no error: every ticket is LOW. The non-P1 lane also reports its outages caught,
+  the really-HIGH P2 and P3 tickets called HIGH, and lists the missed ones by ticket id;
+- response: for really-HIGH tickets classified HIGH, at any priority, answered or not and the
+  expected action or not; answers to really-LOW tickets (unexpected) and to tickets with no HIGH
+  verdict (routing errors);
+- routing: tickets with more than one verdict, records in the wrong queue (LOW in
+  `ticket_triage`, HIGH or INVALID in `ticket_backlog`), and verdicts in neither queue 2 minutes
+  after they were written, with a hint naming the router;
+- the median ticket → verdict time per lane, and verdict → action, from the records' Kafka
+  timestamps;
+- acceptance: each classifier right on at least 95 % of its lane's tickets, the non-P1 lane
+  catching at least 95 % of its outages, the responder right on at least 95 % of its answers, and
+  no routing problem; NO_DATA for a lane with no ticket in range, and for outages caught with no
+  really-HIGH P2 or P3.
 
 Each use case has its own decisions table (D-073), so the metric decision half reads only the
 4.3 agents' answers and the ticket half only the responder's: neither has to sort out the
@@ -56,16 +64,16 @@ file without connecting (so a run can be shared and re-scored without credential
 `--dump-error-rate` / `--error-rate-rows` do the same for `service_error_rate`,
 `--dump-decisions` / `--decision-rows` for `remediation_decisions`, `--dump-answer-key` /
 `--answer-key-rows` for `answer_key` (every record, for both halves), and `--dump-tickets` /
-`--ticket-rows`, `--dump-p1-tickets` / `--p1-ticket-rows`, `--dump-triage` / `--triage-rows`
-and `--dump-ticket-decisions` / `--ticket-decision-rows` for the four ticket tables (each also
-has a `--…-topic` override, `answer_key` too). A dump of a decision table holds its rows after
-upsert semantics, so reading it back needs no keys. `--rows` or `--ticket-rows` means offline:
-nothing is read over Kafka. Offline, either needs `--answer-key-rows`: there is no other ground
-truth. Either detection table may be missing (the other is scored alone); with neither and no
-tickets, there is nothing to score. Records read over Kafka carry their Kafka timestamp
-(`kafka_timestamp`), and a dump keeps it. Definitions are in `scripts/evaluation/detection.py`
-(D-021), `scripts/evaluation/decisions.py` (D-032) and `scripts/evaluation/tickets.py` (D-068,
-D-073).
+`--ticket-rows`, `--dump-verdicts` / `--verdict-rows`, `--dump-triage` / `--triage-rows`,
+`--dump-backlog` / `--backlog-rows` and `--dump-ticket-decisions` / `--ticket-decision-rows` for
+the five ticket tables (each also has a `--…-topic` override, `answer_key` too). A dump of a
+decision table holds its rows after upsert semantics, so reading it back needs no keys. `--rows`
+or `--ticket-rows` means offline: nothing is read over Kafka. Offline, either needs
+`--answer-key-rows`: there is no other ground truth. Either detection table may be missing (the
+other is scored alone); with neither and no tickets, there is nothing to score. Records read
+over Kafka carry their Kafka timestamp (`kafka_timestamp`), and a dump keeps it. Definitions are
+in `scripts/evaluation/detection.py` (D-021), `scripts/evaluation/decisions.py` (D-032) and
+`scripts/evaluation/tickets.py` (D-068, D-073, D-089).
 """
 
 from __future__ import annotations
@@ -110,15 +118,19 @@ from scripts.evaluation.tickets import (
     FAIL,
     HIGH,
     LOW,
-    P1_TICKETS,
+    OUTAGES_CAUGHT_TARGET,
     RESPONDER_TARGET,
+    ROUTE_GRACE_SECONDS,
+    TICKET_BACKLOG,
     TICKET_DECISIONS,
     TICKET_TRIAGE,
+    TICKET_VERDICTS,
+    LaneReport,
     Ticket,
     TicketDecision,
     TicketReport,
     TicketTables,
-    Triage,
+    Verdict,
     answer_keys_from_records,
     score_tickets,
 )
@@ -130,9 +142,13 @@ REMEDIATION_DECISIONS = "remediation_decisions"
 ANSWER_KEY = "answer_key"  # D-076: the ground truth for both halves
 SUPPORT_TICKETS = "support_tickets"
 OPS_SIM = "Run ops-sim"
-FILL_P1_TICKETS = "Run the INSERT in sql/checkout/5.1_p1_tickets.sql"
-FILL_TICKET_TRIAGE = "Run the INSERT in sql/checkout/5.2_insert_ticket_classifier.sql"
-FILL_TICKET_DECISIONS = "Run the INSERT in sql/checkout/5.3_insert_ticket_responder.sql"
+# The lab files that fill the ticket tables (D-089): one classifier INSERT per lane writes
+# ticket_verdicts, and the router's statement set splits it into ticket_triage and ticket_backlog.
+P1_LANE_INSERT = "sql/checkout/5.1.2_insert_p1_ticket_classifier.sql"
+NON_P1_LANE_INSERT = "sql/checkout/5.1.3_insert_non_p1_ticket_classifier.sql"
+FILL_TICKET_VERDICTS = f"Run the INSERTs in {P1_LANE_INSERT} (P1 lane) and {NON_P1_LANE_INSERT} (non-P1 lane)"
+FILL_TICKET_QUEUES = "Run the statement set in sql/checkout/5.2_ticket_triage_and_backlog.sql"
+FILL_TICKET_DECISIONS = "Run the INSERT in sql/checkout/5.3.1_insert_ticket_responder.sql"
 FP_TARGET_PER_HOUR = 1.0
 FRESH_START_TARGET = 1
 
@@ -193,8 +209,9 @@ def _parse_args(argv):
     upserted = "rows after upsert semantics (the latest value per key, tombstoned keys left out, D-076)"
     for name, topic, rows, dump, kept in (
         ("tickets", SUPPORT_TICKETS, "--ticket-rows", "--dump-tickets", "records read"),
-        ("p1-tickets", P1_TICKETS, "--p1-ticket-rows", "--dump-p1-tickets", "records read"),
+        ("verdicts", TICKET_VERDICTS, "--verdict-rows", "--dump-verdicts", "records read"),
         ("triage", TICKET_TRIAGE, "--triage-rows", "--dump-triage", "records read"),
+        ("backlog", TICKET_BACKLOG, "--backlog-rows", "--dump-backlog", "records read"),
         ("ticket-decisions", TICKET_DECISIONS, "--ticket-decision-rows", "--dump-ticket-decisions", upserted),
     ):
         p.add_argument(f"--{name}-topic", default=topic, help=f"ticket table (default: {topic})")
@@ -374,16 +391,19 @@ def _load_filed_tickets(args, root: Path) -> list[dict] | None:
 def _load_tickets(args, root: Path, filed: list[dict] | None, answer_key: list[dict] | None) -> TicketTables | None:
     """The ticket tables, or None when the ticket half can't run: it needs the filed tickets and
     an answer key with rows. The answer key may hold no checkout record at all: every ticket is
-    then LOW (D-076), which is a run to score, not a missing table. `p1_tickets`,
-    `ticket_triage` and `ticket_decisions` may be missing or empty (each warned): the tickets
-    are then unrouted, never classified or never answered. A stack applied before D-073 has no
-    `ticket_decisions` yet, and gets the re-apply hint."""
+    then LOW (D-076), which is a run to score, not a missing table. `ticket_verdicts`,
+    `ticket_triage`, `ticket_backlog` and `ticket_decisions` may be missing or empty (each
+    warned): the tickets are then never classified, unrouted or never answered. A stack applied
+    before D-089 has no `ticket_verdicts` or `ticket_backlog` yet, and gets the re-apply hint.
+    The verdicts are read before the queues, so a verdict the router has copied is in its queue."""
     if filed is None or not answer_key:
         return None
-    p1 = _load_ticket_table(args, root, args.p1_tickets_topic, args.p1_ticket_rows, args.dump_p1_tickets)
-    _has_rows(args.p1_tickets_topic, p1, FILL_P1_TICKETS)
+    verdicts = _load_ticket_table(args, root, args.verdicts_topic, args.verdict_rows, args.dump_verdicts)
+    _has_rows(args.verdicts_topic, verdicts, FILL_TICKET_VERDICTS)
     triage = _load_ticket_table(args, root, args.triage_topic, args.triage_rows, args.dump_triage)
-    _has_rows(args.triage_topic, triage, FILL_TICKET_TRIAGE)
+    _has_rows(args.triage_topic, triage, FILL_TICKET_QUEUES)
+    backlog = _load_ticket_table(args, root, args.backlog_topic, args.backlog_rows, args.dump_backlog)
+    _has_rows(args.backlog_topic, backlog, FILL_TICKET_QUEUES)
     decisions = _load_ticket_table(
         args, root, args.ticket_decisions_topic, args.ticket_decision_rows, args.dump_ticket_decisions, upsert=True
     )
@@ -391,8 +411,9 @@ def _load_tickets(args, root: Path, filed: list[dict] | None, answer_key: list[d
     return TicketTables(
         tickets=[Ticket.from_record(r) for r in filed],
         answer_keys=answer_keys_from_records(answer_key),
-        p1_rows=[Ticket.from_record(r) for r in p1 or []],
-        triage=[Triage.from_record(r) for r in triage or []],
+        verdicts=[Verdict.from_record(r) for r in verdicts or []],
+        triage=[Verdict.from_record(r) for r in triage or []],
+        backlog=[Verdict.from_record(r) for r in backlog or []],
         decisions=[TicketDecision.from_record(r) for r in decisions or []],
     )
 
@@ -677,32 +698,30 @@ def _render_decisions(rep: DecisionReport, source: str, details: bool) -> None:
 
 
 def _render_tickets(rep: TicketReport, source: str, total_read: int, details: bool) -> None:
+    p1, non_p1 = rep.p1, rep.non_p1
     console.print(
-        f"\n[bold]Tickets[/bold] ({source}): {len(rep.results)} P1 tickets created in the scored range "
-        f"{_dt(rep.range_from)} → {_t(rep.range_to)} ({total_read} tickets read in total)\n"
+        f"\n[bold]Tickets[/bold] ({source}): {len(rep.results)} tickets created in the scored range "
+        f"{_dt(rep.range_from)} → {_t(rep.range_to)}, {len(p1.results)} P1 and {len(non_p1.results)} P2 or P3 "
+        f"({total_read} tickets read in total)\n"
     )
     if not rep.results:
-        console.print("[yellow]No P1 tickets in the scored range: the ticket half reports NO_DATA.[/yellow]")
+        console.print("[yellow]No tickets in the scored range: the ticket half reports NO_DATA.[/yellow]")
     else:
-        t = Table(title="Classification: true severity by verdict", title_justify="left")
-        for col in ("true severity", HIGH, LOW, INVALID, "never classified", "right"):
-            t.add_column(col, justify="right" if col != "true severity" else "left")
-        m = rep.matrix
-        for sev in (HIGH, LOW):
-            n = sum(v for (truth, _), v in m.items() if truth == sev)
-            t.add_row(
-                sev, *(str(m[(sev, v)]) for v in (HIGH, LOW)), _flag(m[(sev, INVALID)]), _flag(m[(sev, None)]),
-                f"{m[(sev, sev)]}/{n}",
-            )  # fmt: skip
-        console.print(t)
-        console.print(
-            f"[dim]verdict = ticket_triage's severity. never classified = no ticket_triage record by the end of "
-            f"the range plus {CLASSIFY_GRACE_SECONDS:.0f} s, usually because the 5.2 INSERT isn't running. "
-            f"INVALID and never classified count as wrong.[/dim]\n"
-        )
+        _render_lane(p1, "P1 classifier", "P1", P1_LANE_INSERT)
+        _render_lane(non_p1, "Non-P1 classifier", "P2 or P3", NON_P1_LANE_INSERT)
+        if non_p1.outages:
+            console.print(
+                f"[bold]Outages caught[/bold] (really HIGH P2 and P3 tickets the non-P1 classifier called HIGH): "
+                f"{non_p1.outages_caught}/{len(non_p1.outages)}"
+            )
+            if non_p1.missed_outages:
+                console.print(f"  [red]Missed outages: {', '.join(r.ticket.ticket_id for r in non_p1.missed_outages)}"
+                              f"[/red]")  # fmt: skip
+        elif non_p1.results:
+            console.print("[bold]Outages caught[/bold]: [dim]no really HIGH P2 or P3 ticket in range (NO_DATA)[/dim]")
 
         waiting = [r for r in rep.to_answer if r.decision is None]
-        console.print("[bold]Response[/bold] (really HIGH tickets classified HIGH)")
+        console.print("\n[bold]Response[/bold] (really HIGH tickets classified HIGH, at any priority)")
         console.print(
             f"  {len(rep.to_answer)} to answer: {len(rep.answered)} answered, {rep.right_actions} with the "
             f"expected action, {_flag(rep.invalid_actions)} INVALID"
@@ -718,35 +737,55 @@ def _render_tickets(rep: TicketReport, source: str, total_read: int, details: bo
             f"{_ids(rep.routing_errors)}"
         )
 
-    console.print(f"\n[bold]Filter leaks[/bold] (P2 or P3 tickets past lab 5.1's filter): {_flag(len(rep.leaks))}")
-    for table, tid, priority in rep.leaks if details else rep.leaks[:10]:
-        console.print(f"  {table:14} {tid} {priority}")
+    def listed(items: list) -> list:
+        return items if details else items[:10]
+
+    console.print(f"\n[bold]Routing[/bold] ({TICKET_VERDICTS} → {TICKET_TRIAGE} and {TICKET_BACKLOG})")
+    console.print(f"  Duplicate verdicts (tickets with more than one {TICKET_VERDICTS} record): "
+                  f"{_flag(len(rep.duplicates))}")  # fmt: skip
+    for tid, priority, n in listed(rep.duplicates):
+        console.print(f"    {tid} {priority} {n} verdicts")
+    console.print(f"  Wrong queue (LOW in {TICKET_TRIAGE}, HIGH or INVALID in {TICKET_BACKLOG}): "
+                  f"{_flag(len(rep.wrong_queue))}")  # fmt: skip
+    for table, tid, severity in listed(rep.wrong_queue):
+        console.print(f"    {table:14} {tid} {severity}")
+    console.print(f"  Unrouted verdicts (in neither queue {ROUTE_GRACE_SECONDS / 60:.0f} minutes after they were "
+                  f"written): {_flag(len(rep.unrouted))}")  # fmt: skip
+    for v in listed(rep.unrouted):
+        console.print(f"    {v.ticket_id} {v.priority} {v.severity}")
+    if rep.unrouted:
+        console.print(f"  [yellow]Is the router running? {FILL_TICKET_QUEUES} to route them.[/yellow]")
+    console.print(
+        "[dim]A duplicate verdict means a lane's filter leaks, so both classifiers judged the ticket, or an "
+        "INSERT ran twice. The router sends HIGH and INVALID to triage and LOW to the backlog. Unrouted is "
+        "measured against the newest record read.[/dim]"
+    )
 
     def secs(v: float | None) -> str:
         return "-" if v is None else f"{v:.1f} s"
 
     console.print(
-        f"\n[bold]Timing[/bold] (medians): ticket → verdict {secs(rep.median_to_verdict)}, "
-        f"verdict → action {secs(rep.median_to_action)}"
+        f"\n[bold]Timing[/bold] (medians): ticket → verdict {secs(p1.median_to_verdict)} in the P1 lane, "
+        f"{secs(non_p1.median_to_verdict)} in the non-P1 lane; verdict → action {secs(rep.median_to_action)}"
     )
-    console.print("[dim]From the ticket's event_time to the Kafka timestamps of its ticket_triage record and its "
-                  "ticket_decisions record.[/dim]")  # fmt: skip
+    console.print(f"[dim]From the ticket's event_time to the Kafka timestamps of its {TICKET_VERDICTS} record and "
+                  f"its {TICKET_DECISIONS} record. Verdict → action takes in the router's hop.[/dim]")  # fmt: skip
 
     wrong = [r for r in rep.results if not r.classified_right]
     if wrong:
         console.print("\n[bold]Wrong verdicts[/bold] (true severity vs verdict, with the classifier's own words)")
-        for r in wrong if details else wrong[:10]:
+        for r in listed(wrong):
             got = "never classified" if r.verdict is None else f"got {r.verdict}"
-            console.print(f"  [red]{r.ticket.ticket_id}[/red] really {r.truth}, {got}: "
+            console.print(f"  [red]{r.ticket.ticket_id}[/red] {r.ticket.priority} really {r.truth}, {got}: "
                           f"{r.ticket.subject or '-'}")  # fmt: skip
-            if r.triage is not None:
-                console.print(f"    reason: {r.triage.reason or '-'}")
+            if r.verdict_record is not None:
+                console.print(f"    reason: {r.verdict_record.reason or '-'}")
                 if details:
-                    console.print(f"    raw: {(r.triage.raw_response or '').strip()}")
+                    console.print(f"    raw: {(r.verdict_record.raw_response or '').strip()}")
     wrong_actions = [r for r in rep.answered if not r.answered_right]
     if wrong_actions:
         console.print("\n[bold]Wrong actions[/bold] (expected vs recommended, with the responder's own words)")
-        for r in wrong_actions if details else wrong_actions[:10]:
+        for r in listed(wrong_actions):
             console.print(f"  [red]{r.ticket.ticket_id}[/red] expected {r.expected_action}, got "
                           f"{r.decision.action}: {r.ticket.subject or '-'}")  # fmt: skip
             console.print(f"    reason: {r.decision.reason or '-'}")
@@ -761,18 +800,50 @@ def _render_tickets(rep: TicketReport, source: str, total_read: int, details: bo
             return "[dim]NO_DATA[/dim]"
         return f"[red]{text}[/red]" if status == FAIL else f"[green]{text}[/green]"
 
-    console.print("\n[bold]Acceptance (D-068)[/bold]")
-    n, share = len(rep.results), rep.classifier_accuracy
+    def share_line(label: str, status: str, text: str, share: float | None, target: float, none: str) -> None:
+        console.print(
+            f"  {label}: {status_text(status, text)}"
+            + (f" ({share:.0%}, target ≥ {target:.0%})" if share is not None else f" ({none})")
+        )
+
+    console.print("\n[bold]Acceptance (D-068, D-089)[/bold]")
+    lanes = ((p1, "P1 classifier", "no P1 tickets"), (non_p1, "Non-P1 classifier", "no P2 or P3 tickets"))
+    for lane, label, none in lanes:
+        share_line(label, lane.status, f"{lane.classified_right}/{len(lane.results)} right", lane.accuracy,
+                   CLASSIFIER_TARGET, none)  # fmt: skip
+    share_line("Outages caught", non_p1.outages_status, f"{non_p1.outages_caught}/{len(non_p1.outages)}",
+               non_p1.outages_caught_share, OUTAGES_CAUGHT_TARGET, "no really HIGH P2 or P3 tickets")  # fmt: skip
+    share_line("Responder", rep.responder_status, f"{rep.right_actions}/{len(rep.answered)} answers right",
+               rep.responder_accuracy, RESPONDER_TARGET, "no answers")  # fmt: skip
+    for label, status, problems in (
+        ("Duplicate verdicts", rep.duplicates_status, rep.duplicates),
+        ("Wrong queue", rep.wrong_queue_status, rep.wrong_queue),
+        ("Unrouted verdicts", rep.unrouted_status, rep.unrouted),
+    ):
+        console.print(f"  {label}: {status_text(status, str(len(problems)))} (target 0)")
+
+
+def _render_lane(lane: LaneReport, title: str, priorities: str, insert: str) -> None:
+    """One classifier lane's true severity by verdict (D-089)."""
+    if not lane.results:
+        console.print(f"[yellow]No {priorities} tickets in the scored range: the {title} reports NO_DATA.[/yellow]\n")
+        return
+    t = Table(title=f"{title}: true severity by verdict", title_justify="left")
+    for col in ("true severity", HIGH, LOW, INVALID, "never classified", "right"):
+        t.add_column(col, justify="right" if col != "true severity" else "left")
+    m = lane.matrix
+    for sev in (HIGH, LOW):
+        n = sum(v for (truth, _), v in m.items() if truth == sev)
+        t.add_row(
+            sev, *(str(m[(sev, v)]) for v in (HIGH, LOW)), _flag(m[(sev, INVALID)]), _flag(m[(sev, None)]),
+            f"{m[(sev, sev)]}/{n}",
+        )  # fmt: skip
+    console.print(t)
     console.print(
-        f"  Classifier: {status_text(rep.classifier_status, f'{rep.classified_right}/{n} right')}"
-        + (f" ({share:.0%}, target ≥ {CLASSIFIER_TARGET:.0%})" if share is not None else " (no P1 tickets)")
+        f"[dim]verdict = the ticket's {TICKET_VERDICTS} severity. never classified = no {TICKET_VERDICTS} record "
+        f"by the end of the range plus {CLASSIFY_GRACE_SECONDS:.0f} s, usually because the INSERT in {insert} "
+        f"isn't running. INVALID and never classified count as wrong.[/dim]\n"
     )
-    n, share = len(rep.answered), rep.responder_accuracy
-    console.print(
-        f"  Responder: {status_text(rep.responder_status, f'{rep.right_actions}/{n} answers right')}"
-        + (f" ({share:.0%}, target ≥ {RESPONDER_TARGET:.0%})" if share is not None else " (no answers)")
-    )
-    console.print(f"  Filter leaks: {status_text(rep.leaks_status, str(len(rep.leaks)))} (target 0)")
 
 
 def _ids(decisions: list[TicketDecision]) -> str:

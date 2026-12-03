@@ -2624,7 +2624,7 @@ latency ROLLBACK example is on payments too.
 **Amended by D-082.** Outside a bad deploy, web-gateway's errors are no longer always 0.5 %:
 error blips rise below lab 2.2's threshold between deploys.
 
-### D-068 · DECISION · checkout becomes a ticket pipeline; payments alone keeps ARIMA (partly superseded by D-072, D-073, D-076 and D-081)
+### D-068 · DECISION · checkout becomes a ticket pipeline; payments alone keeps ARIMA (partly superseded by D-072, D-073, D-076, D-081 and D-089)
 **What.** checkout and payments were detected the same way: the simulator produced per-second
 metrics, labs 2.3–2.5 windowed them, and `ML_DETECT_ANOMALIES` (ARIMA) flagged latency and
 traffic spikes and lows for the release and capacity agents. Two services told one story. The
@@ -2681,7 +2681,9 @@ the **verdict** is the classifier's (`INVALID` when its answer can't be parsed).
   `INC0041872`), with one counter per source in the generator state file (D-046), so a
   restart never reuses one. About 40 English templates in a checked-in module: 12 P1s that
   are really HIGH (4 per action, each with one clear cue), 12 P1s that are really LOW (4 of
-  them shouting) and 16 P2–P3; the user reviews them.
+  them shouting) and 16 P2–P3; the user reviews them. **Superseded in part by D-089:** a P2 or
+  P3 is really HIGH with probability 1/10, from six new templates, one per action at each of
+  P2 and P3, and the non-P1 classifier adds about 2.8 calls a minute.
 - **Tables.** Sources `support_tickets` (`event_time`, `ticket_id`, `source`, `service_name`,
   `priority`, `subject`, `description`) and `ticket_answer_key` (`event_time`, `ticket_id`,
   `true_severity`, `expected_action`), with `service_incidents`' options; outputs
@@ -2692,7 +2694,10 @@ the **verdict** is the classifier's (`INVALID` when its answer can't be parsed).
   person. `flink_max_cfu` stays 10. **Superseded in part by D-073:** the column is gone
   again, and the ticket decisions are in their own `ticket_decisions`. **Superseded in part
   by D-076:** `ticket_answer_key` is gone. A truly HIGH ticket has a record in `answer_key`,
-  with its expected action, and a LOW one has none.
+  with its expected action, and a LOW one has none. **Superseded in part by D-089:**
+  `p1_tickets` is gone. The classifiers write `ticket_verdicts`, which a router splits into
+  `ticket_triage` and `ticket_backlog`, all three with `ticket_triage`'s ten columns.
+  `flink_max_cfu` defaults to 50.
 - **Section 5, "A second architecture: support tickets".** 5.1 routes the P1s into
   `p1_tickets`. 5.2 is the `ticket_classifier` agent and its INSERT into `ticket_triage`
   (latest offset; `Severity:` and `Reason:`). 5.3 is the `ticket_responder` agent and its
@@ -2700,7 +2705,13 @@ the **verdict** is the classifier's (`INVALID` when its answer can't be parsed).
   classifier's reason; `Action:` and `Reason:`, no Target; agent `ticket_responder`, trigger
   `HIGH_SEVERITY_TICKET`, null target). Both prompts have the existing shape and no
   apostrophes, and use `llm_textgen_model`. **Superseded in part by D-073:** 5.3's INSERT
-  writes `ticket_decisions`, which has no agent, trigger or target column.
+  writes `ticket_decisions`, which has no agent, trigger or target column. **Superseded in
+  part by D-089:** the classifier no longer writes every verdict to `ticket_triage`. 5.1
+  builds both lanes: the agent, renamed `p1_ticket_classifier`, `non_p1_ticket_classifier` for
+  the P2 and P3 tickets, and an INSERT for each, which reads its tickets from `support_tickets`
+  and writes every verdict to `ticket_verdicts`; 5.2 is a router that sends HIGH and INVALID to
+  `ticket_triage` and LOW to `ticket_backlog`; 5.3's responder answers the HIGH tickets from
+  both lanes.
 - **Housekeeping.** The topic and table lists, `LAB_AGENTS`, `uv run reset` and `uv run
   reset-health` cover the new tables and agents. ops-sim's `DecisionFeed` decodes a ticket
   decision and resolves nothing with it. `sql/checks` name the ticket legs. `sweep.py` is
@@ -2732,11 +2743,15 @@ the **verdict** is the classifier's (`INVALID` when its answer can't be parsed).
 - **Tickets are a separate stream.** A ticket is an event with text, not a metric, and it is
   not an incident the simulator injected: in `service_metrics` or `service_incidents` it would
   blur both. Its own table makes routing on a field the lesson of 5.1, and its own rng keeps
-  every other stream's schedule where it was for a seed.
+  every other stream's schedule where it was for a seed. **Superseded in part by D-089:**
+  `p1_tickets` is gone, and the routing lesson moves to the 5.2 router, which routes on the
+  agent's verdict into two topics.
 - **Priority and severity differ** because reporters over-prioritise. The filter routes on
   what the reporter set, cheaply and deterministically; the classifier recovers the real
   impact, which is why an agent comes after the filter. P2 and P3 are always LOW, so the
-  filter never drops a real outage.
+  filter never drops a real outage. **Superseded in part by D-089:** some P2 and P3 tickets
+  are real outages, so a second classifier screens them. The priority now picks a ticket's
+  lane, not whether an agent reads it.
 - **The answer key is its own topic** so that nothing an agent reads carries the answer:
   `p1_tickets` and `ticket_triage` copy the ticket's columns, and they are the agents' input.
   Only the wall and `evaluate` read it, as with `service_incidents` for metric incidents
@@ -3373,6 +3388,17 @@ arrow down for the handoff, and no labels in the bars or words above the chart.
 each truly HIGH ticket, always a P1, with its expected action, and a ticket with no record is
 LOW. The wall reads that one topic, and `evaluate` scores every P1 ticket in range, LOW without
 a record. `ticket_decisions` is an upsert table keyed by `(event_time, ticket_id)`.
+
+**Partly superseded by D-089.** Two SLA lanes, both built in 5.1. `p1_ticket_classifier` (the
+old `ticket_classifier`) takes the P1s and `non_p1_ticket_classifier` the P2 and P3 tickets.
+Each reads `support_tickets` itself and writes every verdict to `ticket_verdicts`, and a 5.2
+router sends HIGH and INVALID to `ticket_triage` and LOW to `ticket_backlog`. `p1_tickets` and
+the old 5.1 are gone. A tenth of the P2 and P3 tickets are really HIGH, so `answer_key` holds P2
+and P3 outages too. `evaluate` scores each lane, the non-P1 lane's outages caught and the
+routing, where it checked the filter's leaks. The wall reads `ticket_verdicts` where it read
+`p1_tickets` and `ticket_triage`, and draws three lanes: "P1 classifier", "Non-P1 classifier"
+and "Responder". It says "Open tickets" and "Agents on tickets" (`openTickets`) where it said
+"Open P1" and "Agent resolving P1" (`openP1`).
 
 ### D-069 · DECISION · A demo environment: the platform team's Terraform starts the labs' statements behind `deploy_labs`
 **What.** Showing the finished pipeline meant starting the labs' twelve statements by hand,
@@ -4188,6 +4214,9 @@ branches that mattered:
 - `uv run reset-all` is the old `reset`, renamed and otherwise unchanged.
 - The six agent INSERTs (4.3 ×3, 5.2, 5.3, 6.4) read their table from the earliest offset, like
   2.2, 2.5, 5.1 and 6.1. The Terraform copies for a demo environment follow (D-069).
+  **Superseded in part by D-089:** section 5's agent INSERTs are 5.1's two, the classifiers
+  on `support_tickets`, and 5.3's, the responder; 5.2 is the router on `ticket_verdicts`. All
+  four read from the earliest offset.
 - `evaluate` expects a decision for every anomalous row, no longer only for those after the
   first decision.
 **Why.** A participant who changes their detection or an agent wants to see the new version
@@ -4241,6 +4270,11 @@ those decisions back out of the score. It empties the other five output topics a
 never touches the progress INSERT or `progress`. The ops-sim topics it never touches are five:
 `answer_key` replaced `service_incidents`, `ticket_answer_key` and `cve_answer_key`. A rebuilt
 agent INSERT now overwrites its decisions.
+
+**Superseded in part by D-089.** Section 5 is 5.1 to 5.3: the two classifiers and their
+INSERTs, the router, and the responder and its INSERT. Reset empties `ticket_verdicts` and
+`ticket_backlog` where it emptied `p1_tickets`, deletes the router, and drops
+`p1_ticket_classifier` and `non_p1_ticket_classifier` where it dropped `ticket_classifier`.
 
 ### D-072 · DECISION · One agent per use case: the release agent for web-gateway, a health agent for payments
 **What.** Section 4 has two use cases, each with its own detector and table: web-gateway's
@@ -4485,7 +4519,10 @@ of `remediation_decisions` would have misread its rows. Spec:
   ended, and reads a `ticket_decisions` one the same way. No Real-Time Context Engine:
   `rtce_topics` stays `[patch_decisions]`, since nothing asks about ticket decisions over MCP.
   The file name is load-bearing: `tests/test_agent_sql.py` finds the columns an INSERT writes
-  in `sink_<table>.sql`.
+  in `sink_<table>.sql`. **Superseded in part by D-089:** `priority` is no longer always P1,
+  since the responder answers the HIGH P2 and P3 tickets too. The table still has no
+  `priority` column: the wall and `evaluate` take it from `support_tickets`. The wall reads
+  the verdicts' Kafka timestamps from `ticket_verdicts`, not `ticket_triage`.
 - **`remediation_decisions` goes back to its pre-D-068 shape** and keeps its name: eight
   columns, `ticket_id` dropped. Its comments: `agent_name` `release_agent` or `health_agent`;
   `trigger` `LATENCY_HIGH`, `ERROR_RATE_HIGH`, `TRAFFIC_HIGH` or `TRAFFIC_LOW`; `action`
@@ -4673,6 +4710,10 @@ timestamp, and `uv run reset` writes a tombstone for every key instead of emptyi
 14 tables (5 source, 8 output and `progress`), 16 statements and 23 resources per developer, 32
 statements and 39 resources with `deploy_labs`, and 14 topics on the wall, where this entry has
 15 tables and 15 topics.
+
+**Superseded in part by D-089.** A ticket decision's priority is no longer a constant: the
+responder answers every HIGH verdict, P2 and P3 tickets included. `ticket_decisions` keeps its
+seven columns.
 
 ### D-074 · DECISION · checkout's timeline redrawn on the security row's design, one renderer for both rows
 **What.** checkout's "Tickets and agent runs" (spec decision 34) was still the div timeline of
@@ -5168,6 +5209,10 @@ the use case. The score's semantics don't change: that service's `correct`, `wro
 progress INSERT scores every team, a plain `reset` refuses, and `reset-all` refuses without
 `--presenter`.
 
+**Superseded in part by D-089.** A truly HIGH ticket is no longer always a P1: a tenth of the
+P2 and P3 tickets are too, and each gets its `answer_key` record under the same rule. `evaluate`
+scores every ticket in range, at any priority, each in its lane.
+
 ### D-077 · DECISION · Every Terraform statement has a fixed name: its resource name with hyphens
 **What.** The platform team's Terraform left `statement_name` unset, so the provider gave each
 statement a generated `tf-…` name. The Console, `confluent flink statement list` and `uv run
@@ -5540,6 +5585,13 @@ Terraform creates its connection), D-076 (its out-of-scope per-service reset is 
 **Amended by D-085.** Terraform no longer creates lab 6.2's connection in the shared
 environment, and no reset keeps it there: the code-security team creates it.
 
+**Superseded in part by D-089.** checkout's scoped reset deletes the INSERTs into
+`ticket_verdicts` and `ticket_decisions`, the router into `ticket_triage` and `ticket_backlog`,
+and the three CREATE AGENTs; drops `p1_ticket_classifier`, `ticket_responder` and
+`non_p1_ticket_classifier`; empties `ticket_verdicts`, `ticket_triage` and `ticket_backlog`; and
+tombstones all of `ticket_decisions`. `flink_max_cfu` defaults to 50, so the quota check is for
+four pools of up to 50 CFUs each.
+
 ### D-080 · DECISION · sql/ holds only the end-to-end statements, one folder per service
 **What.** `sql/` held the walkthrough's stepping stones beside the statements the end-to-end
 flow runs: the 2.1 joins, the 2.2 error-rate query without its INSERT, the 2.3 windowing and
@@ -5832,3 +5884,126 @@ Kafka timestamp makes the wait show on the wall or eat into its 60 s give-up: is
 `opsgen/sinks.py`, `opsgen/driver.py` and their tests; lab 6.1, `sink_cve_findings.sql`,
 `sink_critical_cves.sql`'s header, `statements.tf` and its tests, `scripts/reset.py`,
 `docs/data-flow.md` and the SQL tests. Amends D-070 (what a finding is, the generator, lab 6.1).
+
+### D-089 · DECISION · checkout runs two SLA lanes: a classifier per lane, then a router after the agents
+**What.** checkout's pipeline routed almost nothing. Lab 5.1 copied the P1 tickets into
+`p1_tickets`, and the P2 and P3 tickets stopped there; lab 5.2's classifier wrote every verdict,
+HIGH or LOW, to `ticket_triage`, where the responder picked out the HIGH ones. Nothing separated
+what needs triage from what can wait, and nothing read a P2 or P3, which was safe only because
+the generator never made one truly HIGH (D-068: "the filter never drops a real outage"). Real
+service desks run two SLAs: a fast path for the P1s, and the rest screened too, because
+reporters sometimes file a real outage low. The user asked on 2026-12-03 for the architecture to
+show that. Spec: `.scratch/checkout-sla-lanes/spec.md`.
+**Options.** Decided with the user in a grilling session on 2026-12-03 (four rounds, then
+dropping `p1_tickets`). The branches that mattered:
+- One classifier for every priority, or one per SLA lane. → One per lane, each its own Flink
+  statement, so the P1s never wait behind the busier P2/P3 stream.
+- Where the verdicts split into queues: in each classifier's INSERT, or after the agents. →
+  After. A Confluent Cloud INSERT has exactly one target, and no column picks the topic: the
+  `topic` metadata column is read-only. A statement set whose INSERTs each called the agent
+  would call it once per INSERT: Flink never reuses `LATERAL TABLE` (correlate) sub-plans (its
+  own `SubplanReuseTest` has a TODO for exactly that), and Confluent Cloud allows no
+  `table.optimizer.*` option. Writing every verdict once and routing it afterwards is the only
+  layout with one model call per ticket, and it is the example in Confluent's statement-set
+  documentation.
+- Where INVALID goes. → To triage, to fail safe: a failed call on what might be a real outage
+  lands in the queue that people and the responder watch, not in the backlog.
+- The router as two INSERTs or one statement set. → One `EXECUTE STATEMENT SET`: both legs
+  start, stop, fail and restart together, from the same offsets, so every verdict lands in
+  exactly one queue for as long as the router runs. With two INSERTs one leg can be stopped, or
+  never started, while the other runs. It is also one shared scan and one job.
+- Keep `p1_tickets`, or let each classifier read `support_tickets`. → Drop it. D-068 kept it
+  because "its own table makes routing on a field the lesson of 5.1"; that lesson moves to the
+  router, which routes on the agent's verdict, and the lane with the SLA loses a hop.
+- Renumber section 5, or keep 5.3 and add the second lane as 5.4. → Renumber. 5.1 builds both
+  lanes, the P1 lane and the non-P1 lane, each its own statement; 5.2 routes their verdicts;
+  5.3's responder answers the HIGH tickets from both lanes. The file numbers are the order to
+  run them in: 5.1.0 and 5.1.1 the two agents, 5.1.2 and 5.1.3 their INSERTs, 5.2 the router,
+  5.3.0 and 5.3.1 the responder and its INSERT. The grilling first kept 5.3 and added the lane
+  as 5.4; the user renumbered after testing the statements on Confluent Cloud.
+- A `priority` column in `ticket_decisions`, a wall badge for an escalated P2 or P3, per-lane
+  medians on the wall. → None: the wall and `evaluate` know the priority from
+  `support_tickets`, and the per-lane comparison lives in `evaluate`.
+**Choice.**
+- Labs, in `sql/checkout/`, numbered in the order to run them. 5.1, both lanes:
+  `5.1.0_p1_ticket_classifier.sql`, `p1_ticket_classifier`, the old `ticket_classifier` renamed
+  with its prompt and options unchanged; `5.1.1_non_p1_ticket_classifier.sql`,
+  `non_p1_ticket_classifier`, with the same output format and rules, the framing flipped (calm
+  wording, a provider blamed or the low priority itself never make a ticket LOW) and three P2/P3
+  examples written for the prompt; then their INSERTs, `5.1.2_insert_p1_ticket_classifier.sql`,
+  `WHERE priority = 'P1'` in a derived table under the lateral join, and
+  `5.1.3_insert_non_p1_ticket_classifier.sql`, `WHERE priority <> 'P1'`. 5.2:
+  `5.2_ticket_triage_and_backlog.sql`, the router and the repo's first statement set, `severity
+  <> 'LOW'` into `ticket_triage` and `severity = 'LOW'` into `ticket_backlog`; the filters are
+  complementary and `severity` is NOT NULL, so every verdict lands in exactly one queue. 5.3:
+  the responder, `5.3.0_ticket_responder.sql` and `5.3.1_insert_ticket_responder.sql`, its
+  wiring unchanged and still `WHERE severity = 'HIGH'`, so it spends no call on INVALID; it
+  answers the HIGH tickets from both lanes, its prompt no longer assumes a P1, and its ROLLBACK
+  example is a P3. Both classifier INSERTs write every verdict to `ticket_verdicts`, with the
+  old 5.2 INSERT's columns and parsing. Every one of these INSERTs reads from the earliest
+  offset (D-071). `5.1_p1_tickets.sql` and `sink_p1_tickets.sql` are deleted, the old 5.2 files
+  are renamed to 5.1.0 and 5.1.2, and the old 5.3 files to 5.3.0 and 5.3.1.
+- Tables: `ticket_verdicts` and `ticket_backlog` are new, with `ticket_triage`'s ten columns and
+  options. `ticket_triage` now holds HIGH and INVALID only, `ticket_backlog` LOW only, and
+  `p1_tickets` is gone. `ticket_decisions` changes only in its comments: its header no longer
+  says the priority is always P1.
+- ops-sim: `NON_P1_HIGH_SHARE = 0.1`, so 10 % of P2 and P3 tickets are truly HIGH, about 0.28 a
+  minute, beside the P1s' 0.5. The severity draw runs for every ticket, so each seed's ticket
+  stream changes, and no other stream moves. Six new HIGH templates, one per action at P2 and
+  at P3, each written calmly by a reporter who files it low yet still saying that many customers
+  can't buy right now. `answer_key` is unchanged: it already writes a record for every truly
+  HIGH ticket, whatever its priority.
+- The score: `progress` counts every truly HIGH ticket at any priority, with no logic change. A
+  team that hasn't run 5.1's non-P1 lane sees the non-P1 outages as misses.
+- `evaluate` reads `ticket_verdicts`, `ticket_triage`, `ticket_backlog` and `ticket_decisions`
+  (`--verdicts-topic`, `--verdict-rows`, `--dump-verdicts` and their backlog twins are new, and
+  the three `p1_tickets` options go). One matrix per lane, each against 95 %; the non-P1 lane
+  also reports its outages caught (truly HIGH P2/P3 called HIGH, against 95 %, with the missed
+  ids), since a model that always answers LOW scores 90 % accuracy. The responder is scored on
+  every truly HIGH ticket called HIGH. Routing checks replace the filter leaks, each with a
+  target of none: duplicate verdicts in `ticket_verdicts`, a verdict in the wrong queue, and a
+  verdict in neither queue after a 2-minute grace, with a hint naming the router. Ticket →
+  verdict medians are per lane.
+- The wall reads `ticket_verdicts` where it read `p1_tickets` and `ticket_triage`: 13 topics.
+  Three lanes, "P1 classifier", "Non-P1 classifier" and "Responder": a run starts at the
+  ticket's `support_tickets` Kafka timestamp, in the lane of its priority, and a HIGH verdict in
+  either hands off to the responder. "Open tickets" and "Agents on tickets" (`openTickets`)
+  replace "Open P1" and "Agent resolving P1" (`openP1`). The score's medians stay over truly
+  HIGH P1s.
+- Terraform creates `ticket_verdicts` and `ticket_backlog` and no `p1_tickets`: 20 statements
+  in every environment. `deploy_labs` copies 5.1 ×4, 5.2 and 5.3 ×2, chained in file order, so
+  the demo has 19 lab statements, six of them agents, and 39 in all.
+  `uv run reset --use-case checkout` empties the three verdict tables, tombstones
+  `ticket_decisions`, deletes the lab statements and drops the three agents; it finds the router
+  by the `INSERT INTO` targets inside `EXECUTE STATEMENT SET … END`.
+  `flink_max_cfu` defaults to 50 in per-developer, shared-env and demo (the spec named the first
+  two; demo runs every lab statement, so it follows).
+**Why.** One agent and one lane can't show a service desk's two SLAs: a fast path for the P1s
+and a screen for the outages filed low. The lanes keep the cost with the stream, since a P2 or
+P3 costs no P1-classifier call and the other way round, and splitting after the agents keeps one
+model call per ticket. INVALID in triage means a failed call never hides an outage in the
+backlog.
+**Not checked live.** The user checked on 2026-12-03 that Confluent Cloud accepts and runs a
+two-INSERT statement set. Not checked: that Terraform's `confluent_flink_statement` takes the
+router's `EXECUTE STATEMENT SET`; that reset deletes a running router; the non-P1 classifier's
+accuracy and outages caught on the understated templates, with Haiku; that `flink_max_cfu = 50`
+fits the organisation's Flink quota (in the shared environment, three team pools and the
+platform pool, each up to 50); the replay of about 4,000 calls when 5.1.3 starts on 24 hours of
+tickets; the latency of the router's extra hop.
+**Impact.** `opsgen/tickets.py`, `opsgen/ticket_templates.py`, `opsgen/driver.py` (the banner's
+`P2/P3-HIGH=10%`), `opsgen/cli.py`'s docstring and their tests; `sql/checkout/` (above), the
+comments of `sink_ticket_triage.sql`, `sink_ticket_decisions.sql`, `source_support_tickets.sql`,
+`source_answer_key.sql`, `insert_progress.sql` and `6.4_insert_security_agent.sql`, and
+`all-sql-statements.txt`; `terraform/modules/workshop_stack/` (`statements.tf`, `outputs.tf`),
+the three roots' `variables.tf`, tfvars examples and READMEs, and the `.tftest.hcl` counts;
+`scripts/common/topics.py`, `lab_objects.py`, `scripts/reset.py` (`_insert_targets`),
+`reset_all.py`, `scripts/preprovisioned/provision.py`; `scripts/evaluate.py` and
+`scripts/evaluation/tickets.py`; `scripts/opswall/consumer.py`, `app.py`, `state.py`,
+`static/opswall.js` and `opswall.css`; the SQL, reset, evaluate and wall tests;
+`docs/data-flow.md` and `.html`. `uv run pytest`: 1250 after issue 01, 1332 after issue 04.
+Amends D-069 (the labs' statements behind `deploy_labs`), D-074 (checkout's timeline has three
+lanes) and D-080 (`sql/checkout/` holds four tables and labs 5.1 to 5.3). Partly supersedes
+D-068 (P2 and P3 always LOW, `p1_tickets` and its routing lesson, every verdict in
+`ticket_triage`, `flink_max_cfu` at 10), D-071 (its lab list), D-073 (`ticket_decisions`'
+priority always P1), D-076 (a truly HIGH ticket always a P1) and D-079 (checkout's scoped
+reset, the pools' default ceiling).

@@ -21,12 +21,13 @@ from scripts.common.topic_reader import decode_key, schema_registry
 
 # The five topics the generator writes to (checkout's tickets since D-068, the scanner's
 # findings since D-070, and answer_key, the one answer key for every use case since D-076, which
-# replaced service_incidents, ticket_answer_key and cve_answer_key), and the nine the labs'
+# replaced service_incidents, ticket_answer_key and cve_answer_key), and the ten the labs'
 # INSERTs write to (lab 2.2's error-rate rule, D-067; the ARIMA detection; the section 4 agents'
-# decisions; lab 5.1's P1 tickets and lab 5.2's verdicts, D-068, and lab 5.3's ticket
-# decisions, D-073; lab 6.1's findings, each kept once, D-088, and its critical findings, and
-# lab 6.4's patch decisions, D-070). All fourteen, and PROGRESS_TOPIC below, are created by the
-# platform team's Terraform (D-050).
+# decisions; the two ticket classifiers' verdicts, lab 5.1's two lanes, and the two queues lab
+# 5.2's router fills from them, D-089, and lab 5.3's ticket decisions, D-073; lab 6.1's
+# findings, each kept once, D-088, and its critical findings, and lab 6.4's patch decisions,
+# D-070). All fifteen, and PROGRESS_TOPIC below, are created by the platform team's Terraform
+# (D-050).
 SOURCE_TOPICS = (
     "service_metrics",
     "service_deployments",
@@ -38,8 +39,9 @@ OUTPUT_TOPICS = (
     "service_error_rate",
     "service_health",
     "remediation_decisions",
-    "p1_tickets",
+    "ticket_verdicts",
     "ticket_triage",
+    "ticket_backlog",
     "ticket_decisions",
     "cve_findings",
     "critical_cves",
@@ -47,7 +49,7 @@ OUTPUT_TOPICS = (
 )
 # The three output topics behind upsert tables, keyed by their leading columns (D-076): the
 # section 4 agents' decisions, lab 5.3's and lab 6.4's. `reset` tombstones them and empties only
-# the other six; `reset-all` empties all nine, since it deletes every statement downstream too.
+# the other seven; `reset-all` empties all ten, since it deletes every statement downstream too.
 DECISION_TOPICS = ("remediation_decisions", "ticket_decisions", "patch_decisions")
 # The platform's running score (D-076): one row per use case, written by an INSERT the platform
 # team's Terraform starts and keeps running. It is in none of the lists above, so `reset` never

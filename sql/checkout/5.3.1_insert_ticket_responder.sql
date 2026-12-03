@@ -2,10 +2,12 @@
 -- ticket_decisions.
 --
 -- The filter on HIGH lives here, in a derived table below the LATERAL join, the way
--- 4.3_insert_release_agent.sql reads error_status = 'HIGH'. Lab 5.2 writes every
--- verdict to ticket_triage, LOW and INVALID ones included, and there is no high-severity
--- topic. So the responder is called once per HIGH ticket, about 0.6 a minute, and a customer
--- shouting about a discount code stops at the classifier.
+-- 4.3_insert_release_agent.sql reads error_status = 'HIGH'. Lab 5.2's router writes the HIGH
+-- and the INVALID verdicts to ticket_triage: INVALID goes there to fail safe, for people to
+-- look at, but a failed classifier call gives the responder nothing to start from. So the
+-- responder is called once per HIGH ticket, from both lanes, at any priority: about 0.6 a
+-- minute for the P1s, and about 0.3 more for the P2 and P3 outages from the non-P1 lane. A
+-- customer shouting about a discount code stops at the classifier, in ticket_backlog.
 --
 -- It reads ticket_triage from the earliest offset (D-071), so the HIGH verdicts written before
 -- it started get a decision too: a start replays up to 24 hours of verdicts, one model call per
@@ -30,7 +32,7 @@
 -- the first match, so if the model echoed its input, a label with "Reason:" in it would be
 -- parsed instead of its own Reason line. That reason is null when the classifier's answer had
 -- no Reason line, and CONCAT returns null when any argument is null, so it falls back to N/A,
--- as the subject and the description do in 5.2.
+-- as the subject and the description do in 5.1's two INSERTs.
 INSERT INTO `ticket_decisions`
 SELECT
   tr.`event_time`,

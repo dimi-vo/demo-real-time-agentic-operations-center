@@ -1,7 +1,7 @@
 # =============================================================================
 # A shared workshop environment (D-079): one environment for every team, with the
 # workshop (../modules/workshop_stack) in it, built once by the platform team: the Kafka
-# cluster, the platform's Flink compute pool, the fifteen tables, the model, the INSERT that
+# cluster, the platform's Flink compute pool, the sixteen tables, the model, the INSERT that
 # keeps the running score in progress (D-076), and the Real-Time Context Engine on
 # patch_decisions. Never the labs' statements, which participants write, lab 6.2's connection
 # to a patch agent included (D-085). Beside the platform pool, each

@@ -1,17 +1,17 @@
 # The workshop's tables and model, created as the platform team: the five source tables
 # (service_metrics, service_deployments, answer_key, the one answer key for every use case,
-# D-076, checkout's support_tickets, D-068, and the scanner's cve_scans, D-070), the nine
+# D-076, checkout's support_tickets, D-068, and the scanner's cve_scans, D-070), the ten
 # output tables the labs fill with INSERT statements (service_error_rate, service_health,
-# remediation_decisions; section 5's p1_tickets and ticket_triage, D-068, and
-# ticket_decisions, D-073; section 6's cve_findings, D-088, critical_cves and patch_decisions,
-# D-070), progress, the running score, the model, the INSERT that keeps progress filled
-# (D-076), and the setup check, hackathon_ready and the INSERT that writes its one record: 19
-# statements. patch_decisions also gets its RTCE topic (D-070). With main.tf's three resources
-# (the cluster, the pool and the settle pause), that is 23 resources in this module; a
-# per-developer stack (modules/developer) adds the environment, its binding and the root's name
-# suffix, 26 resources per developer. A demo environment (demo/, deploy_labs = true, D-069,
-# D-084) also gets the labs' 17 statements, at the end of this file: 36 statements, 40
-# resources here, 42 in the demo root (it has no name suffix). A shared environment (shared-env/,
+# remediation_decisions; section 5's ticket_verdicts, ticket_triage and ticket_backlog, D-089,
+# and ticket_decisions, D-073; section 6's cve_findings, D-088, critical_cves and
+# patch_decisions, D-070), progress, the running score, the model, the INSERT that keeps
+# progress filled (D-076), and the setup check, hackathon_ready and the INSERT that writes its
+# one record: 20 statements. patch_decisions also gets its RTCE topic (D-070). With main.tf's
+# three resources (the cluster, the pool and the settle pause), that is 24 resources in this
+# module; a per-developer stack (modules/developer) adds the environment, its binding and the
+# root's name suffix, 27 resources per developer. A demo environment (demo/, deploy_labs = true,
+# D-069, D-084) also gets the labs' 19 statements, at the end of this file: 39 statements, 43
+# resources here, 45 in the demo root (it has no name suffix). A shared environment (shared-env/,
 # D-079) gets none of them: its participants write them all, lab 6.2's connection included
 # (D-085).
 # Each statement is signed with the Global key and runs as that key's owner (principal_id).
@@ -38,7 +38,7 @@
 # hangs off the chain, after patch_decisions' table. tests/test_platform_team_sync.py checks
 # the chain. A lab statement that is off (count 0) still holds its place: Terraform orders the
 # resource blocks, not their instances, so lab 6.2's connection on its own (D-079) still waits
-# for the setup check's INSERT, through the thirteen empty statements before it.
+# for the setup check's INSERT, through the fifteen empty statements before it.
 
 resource "confluent_flink_statement" "create_service_metrics_table" {
   organization { id = data.confluent_organization.main.id }
@@ -188,7 +188,7 @@ resource "confluent_flink_statement" "create_support_tickets_table" {
       `ticket_id` STRING COMMENT 'The ticket id in its source: ZD-48215 for Zendesk, INC0041872 for ServiceNow',
       `source` STRING COMMENT 'Where the ticket was filed: ZENDESK or SERVICENOW',
       `service_name` STRING COMMENT 'The service the ticket is about: always checkout',
-      `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it; lab 5.1 routes the P1 tickets',
+      `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it; lab 5.1 classifies the P1 tickets in one lane and the others in a second',
       `subject` STRING COMMENT 'The ticket subject line',
       `description` STRING COMMENT 'The ticket text: one to three sentences in English',
       WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
@@ -402,7 +402,7 @@ resource "confluent_flink_statement" "create_remediation_decisions_table" {
   depends_on = [confluent_flink_statement.create_service_health_table]
 }
 
-resource "confluent_flink_statement" "create_p1_tickets_table" {
+resource "confluent_flink_statement" "create_ticket_verdicts_table" {
   organization { id = data.confluent_organization.main.id }
   environment { id = var.environment_id }
   compute_pool { id = confluent_flink_compute_pool.main.id }
@@ -414,14 +414,17 @@ resource "confluent_flink_statement" "create_p1_tickets_table" {
   }
 
   statement = <<-EOT
-    CREATE TABLE IF NOT EXISTS `p1_tickets` (
+    CREATE TABLE IF NOT EXISTS `ticket_verdicts` (
       `event_time` TIMESTAMP(3) COMMENT 'When the ticket was created, copied from support_tickets',
       `ticket_id` STRING COMMENT 'The ticket id in its source: ZD-48215 for Zendesk, INC0041872 for ServiceNow',
       `source` STRING COMMENT 'Where the ticket was filed: ZENDESK or SERVICENOW',
       `service_name` STRING COMMENT 'The service the ticket is about: always checkout',
-      `priority` STRING COMMENT 'Always P1: lab 5.1 copies only the P1 tickets, so a P2 or P3 here is a filter leak',
+      `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it: lab 5.1 writes the P1 rows from its P1 lane and the others from its non-P1 lane',
       `subject` STRING COMMENT 'The ticket subject line',
       `description` STRING COMMENT 'The ticket text: one to three sentences in English',
+      `severity` STRING NOT NULL COMMENT 'The classifier verdict: HIGH or LOW, or INVALID when the call failed or the answer did not parse',
+      `reason` STRING COMMENT 'The classifier explanation, one or two sentences; lab 5.3 passes it to the responder',
+      `raw_response` STRING COMMENT 'The full classifier answer, kept for debugging when parsing returns null',
       WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
     )
     DISTRIBUTED INTO 1 BUCKETS
@@ -458,14 +461,14 @@ resource "confluent_flink_statement" "create_ticket_triage_table" {
 
   statement = <<-EOT
     CREATE TABLE IF NOT EXISTS `ticket_triage` (
-      `event_time` TIMESTAMP(3) COMMENT 'When the ticket was created, copied from p1_tickets',
+      `event_time` TIMESTAMP(3) COMMENT 'When the ticket was created, copied from ticket_verdicts',
       `ticket_id` STRING COMMENT 'The ticket id in its source: ZD-48215 for Zendesk, INC0041872 for ServiceNow',
       `source` STRING COMMENT 'Where the ticket was filed: ZENDESK or SERVICENOW',
       `service_name` STRING COMMENT 'The service the ticket is about: always checkout',
-      `priority` STRING COMMENT 'Always P1, as in p1_tickets',
+      `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it, copied from ticket_verdicts',
       `subject` STRING COMMENT 'The ticket subject line',
       `description` STRING COMMENT 'The ticket text: one to three sentences in English',
-      `severity` STRING NOT NULL COMMENT 'The classifier verdict: HIGH or LOW, or INVALID when the call failed or the answer did not parse',
+      `severity` STRING NOT NULL COMMENT 'The classifier verdict: HIGH, or INVALID when the call failed or the answer did not parse; lab 5.2 routes LOW to ticket_backlog',
       `reason` STRING COMMENT 'The classifier explanation, one or two sentences; lab 5.3 passes it to the responder',
       `raw_response` STRING COMMENT 'The full classifier answer, kept for debugging when parsing returns null',
       WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
@@ -488,7 +491,53 @@ resource "confluent_flink_statement" "create_ticket_triage_table" {
     "sql.current-database" = confluent_kafka_cluster.main.display_name
   }
 
-  depends_on = [confluent_flink_statement.create_p1_tickets_table]
+  depends_on = [confluent_flink_statement.create_ticket_verdicts_table]
+}
+
+resource "confluent_flink_statement" "create_ticket_backlog_table" {
+  organization { id = data.confluent_organization.main.id }
+  environment { id = var.environment_id }
+  compute_pool { id = confluent_flink_compute_pool.main.id }
+  principal { id = var.principal_id }
+  rest_endpoint = data.confluent_flink_region.main.rest_endpoint
+  credentials {
+    key    = var.confluent_cloud_api_key
+    secret = var.confluent_cloud_api_secret
+  }
+
+  statement = <<-EOT
+    CREATE TABLE IF NOT EXISTS `ticket_backlog` (
+      `event_time` TIMESTAMP(3) COMMENT 'When the ticket was created, copied from ticket_verdicts',
+      `ticket_id` STRING COMMENT 'The ticket id in its source: ZD-48215 for Zendesk, INC0041872 for ServiceNow',
+      `source` STRING COMMENT 'Where the ticket was filed: ZENDESK or SERVICENOW',
+      `service_name` STRING COMMENT 'The service the ticket is about: always checkout',
+      `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it, copied from ticket_verdicts',
+      `subject` STRING COMMENT 'The ticket subject line',
+      `description` STRING COMMENT 'The ticket text: one to three sentences in English',
+      `severity` STRING NOT NULL COMMENT 'The classifier verdict: always LOW, since lab 5.2 routes only the LOW verdicts here',
+      `reason` STRING COMMENT 'The classifier explanation, one or two sentences',
+      `raw_response` STRING COMMENT 'The full classifier answer, kept for debugging when parsing returns null',
+      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+    )
+    DISTRIBUTED INTO 1 BUCKETS
+    WITH (
+      'changelog.mode' = 'append',
+      'connector' = 'confluent',
+      'kafka.cleanup-policy' = 'delete',
+      'kafka.consumer.isolation-level' = 'read-uncommitted',
+      'kafka.message-timestamp-type' = 'create-time',
+      'kafka.retention.time' = '24 h',
+      'scan.startup.mode' = 'earliest-offset',
+      'value.format' = 'avro-registry'
+    );
+  EOT
+
+  properties = {
+    "sql.current-catalog"  = var.environment_name
+    "sql.current-database" = confluent_kafka_cluster.main.display_name
+  }
+
+  depends_on = [confluent_flink_statement.create_ticket_triage_table]
 }
 
 resource "confluent_flink_statement" "create_ticket_decisions_table" {
@@ -533,7 +582,7 @@ resource "confluent_flink_statement" "create_ticket_decisions_table" {
     "sql.current-database" = confluent_kafka_cluster.main.display_name
   }
 
-  depends_on = [confluent_flink_statement.create_ticket_triage_table]
+  depends_on = [confluent_flink_statement.create_ticket_backlog_table]
 }
 
 resource "confluent_flink_statement" "create_cve_findings_table" {
@@ -700,7 +749,7 @@ resource "confluent_rtce_topic" "patch_decisions" {
 }
 
 # progress, the platform's running score (D-076): one row per use case, kept by the INSERT
-# below. It comes after the nine output tables, since its INSERT reads answer_key and the three
+# below. It comes after the ten output tables, since its INSERT reads answer_key and the three
 # decision tables, and before the model, so the tables stay together.
 resource "confluent_flink_statement" "create_progress_table" {
   organization { id = data.confluent_organization.main.id }
@@ -965,30 +1014,32 @@ resource "confluent_flink_statement" "insert_hackathon_ready" {
   depends_on = [confluent_flink_statement.create_hackathon_ready_table]
 }
 
-# The labs' seventeen statements, for a demo environment only (D-069): off unless deploy_labs
+# The labs' nineteen statements, for a demo environment only (D-069): off unless deploy_labs
 # is true, because attendees write these statements themselves in the workshop, in a shared
 # environment too (D-085). Each is copied from its sql/ file, from the statement's first line
 # to its end (lab 6.1's file holds two, the deduplication and the filter, D-088, and lab 6.2's
-# two, the connection and the tool, D-070), and
-# tests/test_platform_team_sync.py checks the copies character for character. The one difference is lab 6.2's endpoint, patch_agent_url.
+# two, the connection and the tool, D-070; lab 5.2's router is one statement set, D-089), and
+# tests/test_platform_team_sync.py checks the copies character for character. The one
+# difference is lab 6.2's endpoint, patch_agent_url.
 #
 # Turn deploy_labs on only while the environment's output topics are empty: in the apply that
 # creates the environment, or right after `uv run reset` (or `uv run reset-all`, which empties
-# the source topics too). Every INSERT reads from the earliest offset (D-071): 2.2, 2.5, 5.1
-# and 6.1 replay their sources, up to the 24 hours they keep, and the agent INSERTs (4.3, 5.2,
-# 5.3 and 6.4) replay what those write, so the agents call the model for every replayed
-# anomaly, P1 and critical finding, and 6.4 the patch agent for every PATCH. depends_on waits
-# only until the statement before is RUNNING, not until it has caught up, which no longer
-# matters: each agent INSERT catches up on whatever its table holds.
+# the source topics too). Every INSERT reads from the earliest offset (D-071): 2.2, 2.5 and 6.1
+# replay their sources, up to the 24 hours they keep, and so do the two classifier INSERTs
+# (lab 5.1's two lanes) on support_tickets, through the model; the router (5.2) and the other agent
+# INSERTs (4.3, 5.3 and 6.4) replay what those write. So the agents call the model for every
+# replayed anomaly, ticket and critical finding, and 6.4 the patch agent for every PATCH.
+# depends_on waits only until the statement before is RUNNING, not until it has caught up,
+# which no longer matters: each agent INSERT catches up on whatever its table holds.
 #
 # Every statement here is replaced when its SQL changes (the provider's statement argument
 # forces a new resource): a replaced INSERT replays into its output topic, and a replaced
 # CREATE AGENT, CREATE TOOL or CREATE CONNECTION fails while its object exists, since an
 # agent, like a table, outlives the statement that created it. They have no IF NOT EXISTS
 # here, as in sql/. `uv run reset` deletes these statements, the completed CREATEs included,
-# and drops the agents, the tool and the connection, so a plain apply runs all seventeen
+# and drops the agents, the tool and the connection, so a plain apply runs all nineteen
 # again. `uv run reset-all` drops the same objects but deletes only the running statements,
-# so after it re-apply with -replace on the five create_*_agent statements and lab 6.2's
+# so after it re-apply with -replace on the six CREATE AGENT statements and lab 6.2's
 # connection and tool: platform-team/demo/README.md, "Starting the demo over".
 
 # Lab 2.2 (sql/web-gateway/2.2_service_error_rate.sql): web-gateway's error-rate rule, written to service_error_rate.
@@ -1447,8 +1498,8 @@ resource "confluent_flink_statement" "insert_health_agent" {
   depends_on = [confluent_flink_statement.insert_release_agent]
 }
 
-# Lab 5.1 (sql/checkout/5.1_p1_tickets.sql): the P1 tickets, copied to p1_tickets.
-resource "confluent_flink_statement" "insert_p1_tickets" {
+# Lab 5.1 (sql/checkout/5.1.0_p1_ticket_classifier.sql): the P1 ticket classifier, the P1 lane's agent (D-089).
+resource "confluent_flink_statement" "create_p1_ticket_classifier" {
   count = var.deploy_labs ? 1 : 0
 
 
@@ -1463,37 +1514,7 @@ resource "confluent_flink_statement" "insert_p1_tickets" {
   }
 
   statement = <<-EOT
-    INSERT INTO `p1_tickets`
-    SELECT `event_time`, `ticket_id`, `source`, `service_name`, `priority`, `subject`, `description`
-    FROM `support_tickets`
-    WHERE `priority` = 'P1';
-  EOT
-
-  properties = {
-    "sql.current-catalog"  = var.environment_name
-    "sql.current-database" = confluent_kafka_cluster.main.display_name
-  }
-
-  depends_on = [confluent_flink_statement.insert_health_agent]
-}
-
-# Lab 5.2 (sql/checkout/5.2_ticket_classifier.sql): the ticket classifier.
-resource "confluent_flink_statement" "create_ticket_classifier" {
-  count = var.deploy_labs ? 1 : 0
-
-
-  organization { id = data.confluent_organization.main.id }
-  environment { id = var.environment_id }
-  compute_pool { id = confluent_flink_compute_pool.main.id }
-  principal { id = var.principal_id }
-  rest_endpoint = data.confluent_flink_region.main.rest_endpoint
-  credentials {
-    key    = var.confluent_cloud_api_key
-    secret = var.confluent_cloud_api_secret
-  }
-
-  statement = <<-EOT
-    CREATE AGENT `ticket_classifier`
+    CREATE AGENT `p1_ticket_classifier`
     USING MODEL `llm_textgen_model`
     USING PROMPT 'OUTPUT FORMAT — respond with exactly these 2 labeled lines, in this order. Plain text only: no markdown, no bold, no bullet points, no blank lines, nothing before or after.
 
@@ -1548,11 +1569,12 @@ resource "confluent_flink_statement" "create_ticket_classifier" {
     "sql.current-database" = confluent_kafka_cluster.main.display_name
   }
 
-  depends_on = [confluent_flink_statement.insert_p1_tickets]
+  depends_on = [confluent_flink_statement.insert_health_agent]
 }
 
-# Lab 5.2 (sql/checkout/5.2_insert_ticket_classifier.sql): every P1 to the classifier, its verdict to ticket_triage.
-resource "confluent_flink_statement" "insert_ticket_classifier" {
+# Lab 5.1 (sql/checkout/5.1.1_non_p1_ticket_classifier.sql): the non-P1 ticket classifier, the second lane's
+# agent (D-089).
+resource "confluent_flink_statement" "create_non_p1_ticket_classifier" {
   count = var.deploy_labs ? 1 : 0
 
 
@@ -1567,7 +1589,82 @@ resource "confluent_flink_statement" "insert_ticket_classifier" {
   }
 
   statement = <<-EOT
-    INSERT INTO `ticket_triage`
+    CREATE AGENT `non_p1_ticket_classifier`
+    USING MODEL `llm_textgen_model`
+    USING PROMPT 'OUTPUT FORMAT — respond with exactly these 2 labeled lines, in this order. Plain text only: no markdown, no bold, no bullet points, no blank lines, nothing before or after.
+
+    Severity: [HIGH | LOW]
+    Reason: [one or two sentences]
+
+    Correct HIGH example:
+    TICKET INC0041893 from SERVICENOW
+    Priority: P3
+    Subject: Terms box at the last checkout step will not tick
+    Description: Sorry if someone already reported this. Since 12:15 the box to accept the terms at the last step of checkout will not tick, for everyone who has tried, our own staff included, and the Pay button stays off without it. Not sure it needs anyone today.
+    Answer:
+    Severity: HIGH
+    Reason: Since 12:15 nobody can tick the terms box, so the Pay button stays off for everyone and many customers cannot pay right now. The calm wording and the P3 do not make it LOW.
+
+    Correct LOW example:
+    TICKET ZD-48236 from ZENDESK
+    Priority: P2
+    Subject: Card declined once by the payment provider
+    Description: My first payment for order RS-488204 was declined by the payment provider, and it went through when I tried the same card again a minute later. Is something wrong with my card?
+    Answer:
+    Severity: LOW
+    Reason: One customer had one payment declined and could pay on the second try, so checkout works. Naming the payment provider does not make it HIGH.
+
+    Correct LOW example:
+    TICKET ZD-48240 from ZENDESK
+    Priority: P3
+    Subject: Delivery note box cuts my text short
+    Description: The delivery instructions box at checkout stops at 50 characters, so I could not fit both the gate code and the floor number. Could it take a little more?
+    Answer:
+    Severity: LOW
+    Reason: One customer wants room for a longer delivery note and could still buy, so checkout works.
+
+    ---
+
+    You are the service desk triage engineer for River Shop, an online store, and you look after its checkout service. Each input below is one support ticket about checkout, from Zendesk or ServiceNow: its id and source, its priority, its subject and its description. Every ticket below was filed as P2 or P3 by whoever filed it, and reporters sometimes file a real outage low: they word it calmly, or blame a provider and leave it at that. Decide how severe each ticket really is.
+
+    DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
+    1. HIGH — the ticket reports that many customers cannot complete checkout or pay, right now. It speaks for many customers (everyone, every order, every payment, a queue of callers), not only for the person who filed it. Calm wording, blaming a provider or the P2 or P3 itself never make a ticket LOW.
+    2. LOW — everything else: one customer, a question, a request, something cosmetic. A problem only the reporter has is LOW, even when they cannot buy. A provider named in a ticket about one customer does not make it HIGH.
+
+    STRICT VALUES — the Severity line must be exactly HIGH or LOW, with no extra words. Use only what the ticket says; never invent customers, numbers or causes.'
+    WITH (
+      'handle_exception' = 'continue',
+      'max_consecutive_failures' = '3',
+      'request_timeout' = '60'
+    );
+  EOT
+
+  properties = {
+    "sql.current-catalog"  = var.environment_name
+    "sql.current-database" = confluent_kafka_cluster.main.display_name
+  }
+
+  depends_on = [confluent_flink_statement.create_p1_ticket_classifier]
+}
+
+# Lab 5.1 (sql/checkout/5.1.2_insert_p1_ticket_classifier.sql): every P1 to the P1 classifier, its verdict to
+# ticket_verdicts.
+resource "confluent_flink_statement" "insert_p1_ticket_classifier" {
+  count = var.deploy_labs ? 1 : 0
+
+
+  organization { id = data.confluent_organization.main.id }
+  environment { id = var.environment_id }
+  compute_pool { id = confluent_flink_compute_pool.main.id }
+  principal { id = var.principal_id }
+  rest_endpoint = data.confluent_flink_region.main.rest_endpoint
+  credentials {
+    key    = var.confluent_cloud_api_key
+    secret = var.confluent_cloud_api_secret
+  }
+
+  statement = <<-EOT
+    INSERT INTO `ticket_verdicts`
     SELECT
       t.`event_time`, t.`ticket_id`, t.`source`, t.`service_name`, t.`priority`, t.`subject`, t.`description`,
       CASE
@@ -1581,10 +1678,11 @@ resource "confluent_flink_statement" "insert_ticket_classifier" {
       a.`agent_response`
     FROM (
       SELECT *
-      FROM `p1_tickets` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+      FROM `support_tickets` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+      WHERE `priority` = 'P1'
     ) t,
     LATERAL TABLE(AI_RUN_AGENT(
-      'ticket_classifier',
+      'p1_ticket_classifier',
       CONCAT(
         'TICKET ', t.`ticket_id`, ' from ', t.`source`, '\n',
         'Priority: ', t.`priority`, '\n',
@@ -1599,10 +1697,104 @@ resource "confluent_flink_statement" "insert_ticket_classifier" {
     "sql.current-database" = confluent_kafka_cluster.main.display_name
   }
 
-  depends_on = [confluent_flink_statement.create_ticket_classifier]
+  depends_on = [confluent_flink_statement.create_non_p1_ticket_classifier]
 }
 
-# Lab 5.3 (sql/checkout/5.3_ticket_responder.sql): the ticket responder.
+# Lab 5.1 (sql/checkout/5.1.3_insert_non_p1_ticket_classifier.sql): every P2 and P3 to the non-P1 classifier,
+# its verdict to ticket_verdicts.
+resource "confluent_flink_statement" "insert_non_p1_ticket_classifier" {
+  count = var.deploy_labs ? 1 : 0
+
+
+  organization { id = data.confluent_organization.main.id }
+  environment { id = var.environment_id }
+  compute_pool { id = confluent_flink_compute_pool.main.id }
+  principal { id = var.principal_id }
+  rest_endpoint = data.confluent_flink_region.main.rest_endpoint
+  credentials {
+    key    = var.confluent_cloud_api_key
+    secret = var.confluent_cloud_api_secret
+  }
+
+  statement = <<-EOT
+    INSERT INTO `ticket_verdicts`
+    SELECT
+      t.`event_time`, t.`ticket_id`, t.`source`, t.`service_name`, t.`priority`, t.`subject`, t.`description`,
+      CASE
+        WHEN a.`agent_status` = 'SUCCESS'
+          AND UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Severity:\*{0,2}\s*([^\n]+)', 1)))
+              IN ('HIGH', 'LOW')
+          THEN UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Severity:\*{0,2}\s*([^\n]+)', 1)))
+        ELSE 'INVALID'
+      END,
+      TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Reason:\*{0,2}\s*([\s\S]+?)$', 1)),
+      a.`agent_response`
+    FROM (
+      SELECT *
+      FROM `support_tickets` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+      WHERE `priority` <> 'P1'
+    ) t,
+    LATERAL TABLE(AI_RUN_AGENT(
+      'non_p1_ticket_classifier',
+      CONCAT(
+        'TICKET ', t.`ticket_id`, ' from ', t.`source`, '\n',
+        'Priority: ', t.`priority`, '\n',
+        'Subject: ', COALESCE(t.`subject`, 'N/A'), '\n',
+        'Description: ', COALESCE(t.`description`, 'N/A')
+      )
+    )) AS a(`agent_status`, `agent_response`);
+  EOT
+
+  properties = {
+    "sql.current-catalog"  = var.environment_name
+    "sql.current-database" = confluent_kafka_cluster.main.display_name
+  }
+
+  depends_on = [confluent_flink_statement.insert_p1_ticket_classifier]
+}
+
+# Lab 5.2 (sql/checkout/5.2_ticket_triage_and_backlog.sql): the router, one statement set, HIGH and INVALID to
+# ticket_triage and LOW to ticket_backlog (D-089). Its one statement runs both INSERTs. Not
+# checked live: that the provider accepts a statement set (Confluent Cloud ran one on
+# 2026-12-03).
+resource "confluent_flink_statement" "insert_ticket_triage_and_backlog" {
+  count = var.deploy_labs ? 1 : 0
+
+
+  organization { id = data.confluent_organization.main.id }
+  environment { id = var.environment_id }
+  compute_pool { id = confluent_flink_compute_pool.main.id }
+  principal { id = var.principal_id }
+  rest_endpoint = data.confluent_flink_region.main.rest_endpoint
+  credentials {
+    key    = var.confluent_cloud_api_key
+    secret = var.confluent_cloud_api_secret
+  }
+
+  statement = <<-EOT
+    EXECUTE STATEMENT SET
+    BEGIN
+      INSERT INTO `ticket_triage`
+      SELECT `event_time`, `ticket_id`, `source`, `service_name`, `priority`, `subject`, `description`, `severity`, `reason`, `raw_response`
+      FROM `ticket_verdicts` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+      WHERE `severity` <> 'LOW';
+
+      INSERT INTO `ticket_backlog`
+      SELECT `event_time`, `ticket_id`, `source`, `service_name`, `priority`, `subject`, `description`, `severity`, `reason`, `raw_response`
+      FROM `ticket_verdicts` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+      WHERE `severity` = 'LOW';
+    END;
+  EOT
+
+  properties = {
+    "sql.current-catalog"  = var.environment_name
+    "sql.current-database" = confluent_kafka_cluster.main.display_name
+  }
+
+  depends_on = [confluent_flink_statement.insert_non_p1_ticket_classifier]
+}
+
+# Lab 5.3 (sql/checkout/5.3.0_ticket_responder.sql): the ticket responder.
 resource "confluent_flink_statement" "create_ticket_responder" {
   count = var.deploy_labs ? 1 : 0
 
@@ -1628,14 +1820,14 @@ resource "confluent_flink_statement" "create_ticket_responder" {
     There is no Target line: there is never a version or a replica count to give.
 
     Correct ROLLBACK example:
-    TICKET ZD-48211 from ZENDESK
-    Priority: P1
-    Subject: Blank checkout page after the release
-    Description: Since the release at 09:15, the checkout page goes blank after the address step for everyone we have asked. 45 customers have called in the last half hour and none of them could place an order.
-    Classifier said: Since 09:15 the checkout page goes blank for everyone, and none of the 45 customers who called could place an order, so many customers cannot buy right now.
+    TICKET ZD-48244 from ZENDESK
+    Priority: P3
+    Subject: Tapping Pay in the app does nothing
+    Description: Since the app update went out at 06:45, tapping Pay in the River Shop app does nothing for anyone we have asked, so nobody can order from the app. The website still works, so I filed it low.
+    Classifier said: Since 06:45 tapping Pay does nothing for every app customer, so many customers cannot pay right now.
     Answer:
     Action: ROLLBACK
-    Reason: Checkout has gone blank for everyone since the release at 09:15, so the release is the cause. Rolling it back is the fastest fix.
+    Reason: Paying in the app has failed for everyone since the app update went out at 06:45, so that release is the cause. Rolling it back is the fastest fix.
 
     Correct SCALE_OUT example:
     TICKET INC0041864 from SERVICENOW
@@ -1659,7 +1851,7 @@ resource "confluent_flink_statement" "create_ticket_responder" {
 
     ---
 
-    You are the incident commander for River Shop, an online store, and you own its checkout service. Each input below is one support ticket about checkout, from Zendesk or ServiceNow: its id and source, its priority, its subject, its description and what the classifier said. Each ticket below has already been classified high severity by the classifier, whose reason comes with it: many customers cannot complete checkout or pay, right now. Recommend the one action that fixes it fastest.
+    You are the incident commander for River Shop, an online store, and you own its checkout service. Each input below is one support ticket about checkout, from Zendesk or ServiceNow: its id and source, its priority, its subject, its description and what the classifier said. Each ticket below has already been classified high severity by a classifier, whose reason comes with it: many customers cannot complete checkout or pay, right now. Whatever priority its reporter gave it, it is an outage, and the priority never changes the fix. Recommend the one action that fixes it fastest.
 
     DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
     1. ROLLBACK — the failure is tied to a release, an update, a deploy or a new version. Undoing the change is the fastest fix.
@@ -1679,10 +1871,10 @@ resource "confluent_flink_statement" "create_ticket_responder" {
     "sql.current-database" = confluent_kafka_cluster.main.display_name
   }
 
-  depends_on = [confluent_flink_statement.insert_ticket_classifier]
+  depends_on = [confluent_flink_statement.insert_ticket_triage_and_backlog]
 }
 
-# Lab 5.3 (sql/checkout/5.3_insert_ticket_responder.sql): every HIGH verdict to the responder, its answer to ticket_decisions (D-073).
+# Lab 5.3 (sql/checkout/5.3.1_insert_ticket_responder.sql): every HIGH verdict to the responder, its answer to ticket_decisions (D-073).
 resource "confluent_flink_statement" "insert_ticket_responder" {
   count = var.deploy_labs ? 1 : 0
 

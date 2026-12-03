@@ -875,13 +875,16 @@ function runInfo(r) {
   };
 }
 
-// The runs of each item on a row's timeline, by its id: [the first lane's, the second lane's].
+// The runs of each item on a row's timeline, by its id: one per lane, in the order of svc.lanes (top
+// to bottom), null where the item has no run: [the first lane's, the second lane's, …]. A run whose
+// lane the snapshot doesn't list is left out.
 function runsByItem(svc, idOf) {
-  const second = (svc.lanes || [])[1]?.key, byId = new Map();
+  const lanes = svc.lanes || [], at = new Map(lanes.map((lane, k) => [lane.key, k])), byId = new Map();
   for (const r of svc.runs || []) {
-    const id = idOf(r);
-    if (!byId.has(id)) byId.set(id, [null, null]);
-    byId.get(id)[r.lane === second ? 1 : 0] = r;
+    const id = idOf(r), k = at.get(r.lane);
+    if (k == null) continue;
+    if (!byId.has(id)) byId.set(id, lanes.map(() => null));
+    byId.get(id)[k] = r;
   }
   return byId;
 }
@@ -909,7 +912,7 @@ const ROW_INFO = {
     return { data, flags: w.flags || [] };
   },
   ticket: (t, svc, runs) => {
-    const [c, r] = runs.get(t.id) || [], lanes = svc.lanes || [];
+    const mine = runs.get(t.id) || [], lanes = svc.lanes || [];
     return {
       data: {
         id: t.id,
@@ -917,8 +920,8 @@ const ROW_INFO = {
         subject: t.subject ?? null,
         source: t.sourceName ?? t.source ?? null,
         received_at: isoLocal(t.eventTime),
-        [snake(lanes[0]?.name || "classifier")]: runInfo(c),
-        [snake(lanes[1]?.name || "responder")]: runInfo(r),
+        // each lane's run, by the lane's name: p1_classifier or non_p1_classifier, then responder (D-089)
+        ...Object.fromEntries(lanes.map((lane, k) => [snake(lane.name), runInfo(mine[k])])),
       },
       flags: t.priority === "P1" ? ["priority"] : [],
     };
@@ -1260,18 +1263,18 @@ function createTicketBody(row, svcSources) {
     merge: q(".tk-merge"), seen: null,  // the ids on the previous snapshot; null before the first
   };
   const detail = row.querySelector(".detail");
-  detail.innerHTML = '<span>Open P1 <span class="open-p1"></span></span>';
-  row._tk.openP1 = detail.querySelector(".open-p1");
+  detail.innerHTML = '<span>Open tickets <span class="open-tickets"></span></span>';
+  row._tk.open = detail.querySelector(".open-tickets");
 }
 
 function updateTicketRow(row, svc) {
   if (!row._tk) createTicketBody(row, svc.sources || []);
   const tk = row._tk, list = (svc.tickets && svc.tickets.newest) || [];
 
-  // Header: open P1 tickets, in the accent above 0.
-  const openP1 = svc.openP1 || 0;
-  setText(tk.openP1, String(openP1));
-  setClass(tk.openP1, openP1 ? "open-p1 some" : "open-p1");
+  // Header: the tickets an agent works on, in any of the three lanes (D-089), in the accent above 0.
+  const open = svc.openTickets || 0;
+  setText(tk.open, String(open));
+  setClass(tk.open, open ? "open-tickets some" : "open-tickets");
 
   // The ids this snapshot brings that the page hasn't seen: they animate (not on the first).
   const fresh = freshItems(tk, list, t => t.id, t => t.eventTime);
@@ -1309,46 +1312,52 @@ function updateTicketRow(row, svc) {
 
 // A ticket's one tooltip, as HTML for #tip and as text for its diamond's aria-label: its subject,
 // its priority, id and source; then each agent's run, as its lane names it (svc.lanes), with its
-// label and its verdict or action, or that it is still waiting or gave no answer, and its reason.
+// label and its verdict or action (the lane's answer in TICKET_TIMELINE), or that it is still
+// waiting or gave no answer, and its reason.
 function ticketTip(it, lanes) {
-  const [c, r] = it.runs, mark = it.mark || {}, listed = it.listed || {}, run = c || r || {};
+  const mark = it.mark || {}, listed = it.listed || {}, run = it.runs.find(r => r) || {};
   const priority = mark.priority || run.priority || listed.priority, source = mark.sourceName || listed.sourceName;
   const parts = [["strong", mark.subject || run.subject || listed.subject || it.id],
                  ["", `${priority ? `${priority} ` : ""}${it.id}${source ? ` from ${source}` : ""}`]];
-  [[c, lanes[0]?.name || "Classifier", "Verdict"], [r, lanes[1]?.name || "Responder", "Action"]].forEach(([x, agent, what]) => {
+  it.runs.forEach((x, k) => {
     if (!x) return;
+    const agent = lanes[k]?.name || "Agent", what = TICKET_TIMELINE.lanes[k]?.answer || "Answer";
+    const the = agent.replace(/^[A-Z](?![A-Z0-9])/, c => c.toLowerCase());  // "the non-P1 classifier", "the P1 classifier"
     const answer = x.outcome != null ? `${what}: ${x.outcome}.`
-      : x.open ? `Waiting for the ${agent.toLowerCase()}.` : `The ${agent.toLowerCase()} gave no answer.`;
+      : x.open ? `Waiting for the ${the}.` : `The ${the} gave no answer.`;
     parts.push(["em", `${agent} · ${x.label}. ${answer}`]);
     if (x.reason) parts.push(["reason", clip(String(x.reason), 180)]);
   });
   return tipWords(parts);
 }
 
-// A P1 ticket's group: the dotted link from its diamond, the classifier's bar and the responder's,
-// each with its cap, the arrow down between them and its hit strip, then its diamond.
+// A ticket's group: the dotted link from its diamond (a P1's), a bar per lane, each with its cap,
+// the arrow down to the responder and its hit strip, then its diamond.
 function createTicket() {
   const g = s("g", { class: "tl-f" });
   const part = (tag, cls) => s(tag, { class: cls }, g);
   g._p = {
     link: part("line", "tl-link"),
-    bars: [0, 1].map(() => ({ run: part("rect", "tl-run"), cap: part("rect", "tl-cap") })),
+    bars: TICKET_TIMELINE.lanes.map(() => ({ run: part("rect", "tl-run"), cap: part("rect", "tl-cap") })),
     call: part("path", "tl-call"), callHit: part("rect", "tl-hit call"), ...createMark(g),
   };
   return g;
 }
 
-// The classifier's bar and the responder's, each solid accent on its own track (both agents are
-// Streaming Agents, and neither waits on the other, so neither is hatched), and, for a ticket the
-// responder took over (a HIGH verdict), one arrow down at the moment it did, from the classifier's
-// bar's bottom edge to the responder's bar's top edge. An arrow before the window is left out.
-function updateTicket(g, it, X) {
-  const P = g._p, Y = TL_Y, [c, r] = it.runs;
+// The classifier's bar, in the lane of the ticket's priority (the P1 lane, or the non-P1 lane under
+// it, D-089), and the responder's, each solid accent on its own track (all three agents are
+// Streaming Agents, and none waits on another, so none is hatched), and, for a ticket the responder
+// took over (a HIGH verdict in either lane), one arrow down at the moment it did, from the
+// classifier's bar's bottom edge to the responder's bar's top edge; a P1's crosses the non-P1 lane.
+// An arrow before the window is left out.
+function updateTicket(g, it, X, Y) {
+  const P = g._p, runs = it.runs, last = runs.length - 1, r = runs[last];
   setAttr(g, "data-fid", it.id);
   setAttr(g, "data-tip", it.tip.html);
   const mx = updateMark(P, it, X);
-  const a = drawBar(P.bars[0], c, Y.aTop, X), b = drawBar(P.bars[1], r, Y.bTop, X);
-  updateLink(P, mx, c, a.x0, a.y);
+  const bars = P.bars.map((bar, k) => drawBar(bar, runs[k], Y.lanes[k][0], X));
+  const k = Math.max(0, runs.slice(0, last).findIndex(x => x)), a = bars[k], b = bars[last];  // the classifier's
+  updateLink(P, mx, runs[k], a.x0, a.y);
   arrow(P.call, P.callHit, !!(r && r.start > 0), b.x0, a.y + a.h, b.y);
 }
 
@@ -1496,14 +1505,14 @@ function createFinding() {
 // gave it our run's), the band over the gap, the call down at its start and the reply up at its
 // end, from our bar's bottom to its top (an arrow on the plot's edge is a call or a reply before
 // the window, and is left out).
-function updateFinding(g, it, X) {
-  const P = g._p, Y = TL_Y, [r, e] = it.runs;
+function updateFinding(g, it, X, Y) {
+  const P = g._p, [r, e] = it.runs;
   setAttr(g, "data-fid", it.id);
   setAttr(g, "data-tip", it.tip.html);
   const mx = updateMark(P, it, X);
-  const ours = drawBar(P, r, Y.aTop, X);
+  const ours = drawBar(P, r, Y.lanes[0][0], X);
   updateLink(P, mx, r, ours.x0, ours.y);
-  const ext = drawBar({ run: P.ext }, e, Y.bTop, X), top = ours.y + ours.h;
+  const ext = drawBar({ run: P.ext }, e, Y.lanes[1][0], X), top = ours.y + ours.h;
   segment(P.band, ext.x0, ext.x1, top, ext.y - top);
   arrow(P.call, P.callHit, !!(e && e.start > 0), ext.x0, top, ext.y);
   arrow(P.reply, P.replyHit, !!(e && e.end < AXIS), ext.x1, ext.y, top);
@@ -1518,26 +1527,32 @@ function updateFinding(g, it, X) {
 // words, the lane names and their chips, so no text sits in the plot. Top to bottom: a pill per
 // important item (a P1 ticket, a critical finding), two lines (its id, and the label of the run
 // the row names, word for word, in the colour of the state's r.tone), a diamond for it on the event
-// track, the first lane, a gap for the handoff, the second lane, a tick per other item, and the
-// axis. A run that overlaps another in its lane is half height on its track for its whole length
+// track, the lanes before the handoff (the security row's one, checkout's two classifier lanes,
+// D-089), a gap for the handoff, the last lane, a tick per other item, and the axis. A run that overlaps another in its lane is half height on its track for its whole length
 // (r.track, r.split: the state's). Hovering any part of an item, or focusing its diamond, shows its
 // one tooltip and dims every other item. The diamond is its one tab stop, so an item whose pill has
 // dropped can still be reached. Under prefers-reduced-motion nothing moves (CSS).
 // A row's config says: its title, the chart's label and the legend at the right of the title line,
-// if any; the gutter's words for the event track, the gap and the strip of other items; its two
-// lanes, top to bottom, each with its square, ours (a Streaming Agent, accent) or ext (an external
-// agent, lavender), and whether it has a chip, else the lane's detail under its name; the id its
-// <defs> are named by, and any more defs (the hatch); how an item is built from the snapshot (which
-// marks are important, which run belongs to which item, the list for a tooltip without a run), its
-// tooltip, what its pill says; and how an item's group is made and drawn (the bars and the handoff).
+// if any; the gutter's words for the event track, the gap and the strip of other items; its lanes,
+// top to bottom, as many as the snapshot's svc.lanes, each with its square, ours (a Streaming Agent,
+// accent) or ext (an external agent, lavender), and whether it has a chip, else the lane's detail
+// under its name; its bands (see TL_Y_BASE); the id its <defs> are named by, and any more defs (the
+// hatch); how an item is built from the snapshot (which marks are important, which run belongs to
+// which item, the list for a tooltip without a run), its tooltip, what its pill says; and how an
+// item's group is made and drawn (the bars and the handoff).
+// checkout's three lanes (D-089): the P1 classifier, the non-P1 one close under it, since a ticket
+// runs in one of the two, then the gap and the responder, which either hands its HIGH tickets to.
 const TICKET_TIMELINE = {
   id: "tk", title: "Tickets and agent runs", legend: "",
-  label: "Tickets over the last 2 minutes, with the runs of the two agents P1 tickets start",
+  label: "Tickets over the last 2 minutes, with the runs of the P1 and non-P1 classifiers and of the responder",
   gutter: { event: "P1 tickets", gap: "↓ High verdict", other: "Other tickets" },
-  lanes: [{ square: "ours", chip: true }, { square: "ours", chip: true }],  // both Streaming Agents
+  // all three Streaming Agents, and the word for what each answers, for the tooltip
+  lanes: [{ square: "ours", chip: true, answer: "Verdict" }, { square: "ours", chip: true, answer: "Verdict" },
+          { square: "ours", chip: true, answer: "Action" }],
+  bands: { lanes: [80, 124, 212], otherTop: 260, otherBot: 270, axis: 278, label: 296, H: 304 },
   major: m => m.priority === "P1", idOf: r => r.ticketId, listed: svc => (svc.tickets || {}).newest,
   tip: ticketTip,
-  pill: it => ({ head: it.id, run: it.runs[1] || it.runs[0] }),  // the latest run: the responder's, if it took over
+  pill: it => ({ head: it.id, run: it.runs.findLast(r => r) }),  // the latest run: the responder's, if it took over
   createItem: createTicket, updateItem: updateTicket,
 };
 const SECURITY_TIMELINE = {
@@ -1555,6 +1570,7 @@ const SECURITY_TIMELINE = {
         </span>`,
   gutter: { event: "Findings", gap: "↓ call · ↑ reply", other: "Other findings" },
   lanes: [{ square: "ours", chip: true }, { square: "ext", chip: false }],
+  bands: { lanes: [80, 168], otherTop: 216, otherBot: 226, axis: 234, label: 252, H: 260 },
   defs: hatchPattern,
   major: m => m.critical, idOf: r => r.findingId, listed: svc => (svc.findings || {}).newest,
   tip: findingTip,
@@ -1563,12 +1579,18 @@ const SECURITY_TIMELINE = {
 };
 
 // The timeline's bands, top to bottom, in px at 100 %: the pills (two lines each), the event track,
-// the first lane, the gap, the second lane, the strip of other items, the axis line and its labels.
-// The security row's design, tightened from its 294 px to 260. TL_Y is them at the text size (see
-// "Text size"): taller text needs taller pills and lanes.
-const TL_Y_BASE = { pill: 4, pillH: 38, event: 62, aTop: 80, aBot: 116, bTop: 168, bBot: 204,
-                    otherTop: 216, otherBot: 226, axis: 234, label: 252, H: 260 };
+// and every lane's height, the same on both rows; then each row's own (its config's bands): each
+// lane's top (the gap for the handoff is the space above the last), the strip of other items, the
+// axis line and its labels, and the height. The security row's design, tightened from its 294 px to
+// 260; checkout's has a lane more (D-089), so 304. TL_Y is the shared ones at the text size (see
+// "Text size"), and timelineY() a row's: taller text needs taller pills and lanes.
+const TL_Y_BASE = { pill: 4, pillH: 38, event: 62, lane: 36 };
 const TL_Y = { ...TL_Y_BASE };
+function timelineY(cfg) {
+  const at = v => Math.round(v * FS * 2) / 2, b = cfg.bands;
+  return { ...TL_Y, lanes: b.lanes.map(top => [at(top), at(top) + TL_Y.lane]), otherTop: at(b.otherTop),
+           otherBot: at(b.otherBot), axis: at(b.axis), label: at(b.label), H: at(b.H) };
+}
 let TL_GUTTER = 118;    // the lane names' column, left of the plot, times the text size
 const TL_RIGHT = 8;     // between the plot and the panel's edge
 // A bar's inset in its lane (centring it, whatever the lane's height), its height, and a split bar's.
@@ -1620,7 +1642,7 @@ function timelineChart(host, cfg) {
   const ground = s("g", {}, svg);
   const p = {
     svg, clip,
-    lanes: [s("rect", { class: "tl-lane", rx: 6 }, ground), s("rect", { class: "tl-lane", rx: 6 }, ground)],
+    lanes: cfg.lanes.map(() => s("rect", { class: "tl-lane", rx: 6 }, ground)),
     track: s("line", { class: "tl-track" }, ground),
     grid: [1, 2, 3].map(() => s("line", { class: "tl-grid" }, ground)),
     axis: s("line", { class: "tl-track" }, ground),
@@ -1629,13 +1651,14 @@ function timelineChart(host, cfg) {
     names: [], chips: [], details: [],
   };
   // The gutter: fixed text, never inside the plot. Each lane's square and name, and under the name
-  // its chip or its detail; the gap's words between the lanes.
-  const Y = TL_Y, mids = [(Y.aTop + Y.aBot) / 2, (Y.bTop + Y.bBot) / 2], gap = (Y.aBot + Y.bTop) / 2;
+  // its chip or its detail; the gap's words between the last two lanes.
+  const Y = timelineY(cfg), last = cfg.lanes.length - 1, mids = Y.lanes.map(([top, bot]) => (top + bot) / 2);
+  const gap = (Y.lanes[last - 1][1] + Y.lanes[last][0]) / 2;
   const gutter = s("g", { class: "tl-gutter" }, svg);
   s("text", { class: "tl-gl", x: 0, y: Y.event + 4 * FS }, gutter).textContent = cfg.gutter.event;
   cfg.lanes.forEach((lane, k) => {
     const mid = mids[k];
-    if (k) s("text", { class: "tl-gs", x: 0, y: gap + 4 * FS }, gutter).textContent = cfg.gutter.gap;
+    if (k === last) s("text", { class: "tl-gs", x: 0, y: gap + 4 * FS }, gutter).textContent = cfg.gutter.gap;
     // Each offset is the design's at 100 %, times the text size, as the text it sits by is.
     const f = FS;
     if (lane.square === "ext") s("rect", { class: "tl-sq ext", x: 0.5, y: mid - 12.5 * f, width: 8 * f, height: 8 * f, rx: 2 }, gutter);
@@ -1674,21 +1697,21 @@ function applyHot(p) {
   for (const n of marks) n.classList.toggle("hot", live && n.getAttribute("data-fid") === hot);
 }
 
-// The items as the timeline draws them, from the snapshot: each important mark (svc.marks), the
-// runs in the two lanes (svc.runs, by the item they belong to; the lanes top to bottom in
-// svc.lanes), and its list row, if it is among the newest, for a tooltip without a run. In the
-// order they happened.
+// The items as the timeline draws them, from the snapshot: each important mark (svc.marks), its runs,
+// one per lane (svc.runs, by the item they belong to, as runsByItem() puts them: the lanes top to
+// bottom in svc.lanes), and its list row, if it is among the newest, for a tooltip without a run. In
+// the order they happened.
 function timelineItems(svc, cfg) {
-  const second = (svc.lanes || [])[1]?.key;
   const listed = new Map((cfg.listed(svc) || []).map(x => [x.id, x]));
+  const runs = runsByItem(svc, cfg.idOf), none = (svc.lanes || []).map(() => null);
   const items = new Map();
   const item = id => {
-    if (!items.has(id)) items.set(id, { id, mark: null, runs: [null, null], listed: listed.get(id) });
+    if (!items.has(id)) items.set(id, { id, mark: null, runs: runs.get(id) || none, listed: listed.get(id) });
     return items.get(id);
   };
   for (const m of svc.marks || []) if (cfg.major(m)) item(m.id).mark = m;
-  for (const r of svc.runs || []) item(cfg.idOf(r)).runs[r.lane === second ? 1 : 0] = r;
-  const at = it => (it.mark ? it.mark.t : (it.runs[0] || it.runs[1]).start);
+  for (const id of runs.keys()) item(id);
+  const at = it => (it.mark ? it.mark.t : it.runs.find(r => r).start);
   return [...items.values()].sort((a, b) => at(a) - at(b) || (a.id < b.id ? -1 : 1));
 }
 
@@ -1704,17 +1727,16 @@ function tipWords(parts) {
 function drawTimeline(host) {
   const svc = host._svc, cfg = host._cfg;
   if (!svc) return;
-  const p = timelineChart(host, cfg), Y = TL_Y;
+  const p = timelineChart(host, cfg), Y = timelineY(cfg);
   const W = hostWidth(host), pl = TL_GUTTER, pr = Math.max(pl + 40, W - TL_RIGHT), pw = pr - pl;
   const X = t => pl + (Math.max(0, Math.min(t, AXIS)) / AXIS) * pw;
   put(p.svg, { width: W, height: Y.H, viewBox: `0 0 ${W} ${Y.H}` });
   put(p.clip, { x: pl, y: 0, width: pw, height: Y.H });
 
-  // The plot's ground: the two lanes, the event track, the dashed grid, the axis and its labels.
-  put(p.lanes[0], { x: pl, y: Y.aTop, width: pw, height: Y.aBot - Y.aTop });
-  put(p.lanes[1], { x: pl, y: Y.bTop, width: pw, height: Y.bBot - Y.bTop });
+  // The plot's ground: the lanes, the event track, the dashed grid, the axis and its labels.
+  p.lanes.forEach((n, k) => put(n, { x: pl, y: Y.lanes[k][0], width: pw, height: Y.lane }));
   put(p.track, { x1: pl, x2: pr, y1: Y.event, y2: Y.event });
-  p.grid.forEach((n, k) => { const x = X(AXIS * (k + 1) / 4); put(n, { x1: x, x2: x, y1: Y.aTop, y2: Y.axis }); });
+  p.grid.forEach((n, k) => { const x = X(AXIS * (k + 1) / 4); put(n, { x1: x, x2: x, y1: Y.lanes[0][0], y2: Y.axis }); });
   put(p.axis, { x1: pl, x2: pr, y1: Y.axis, y2: Y.axis });
   // −90s and −30s only where the five labels have room, which large text can take (see "Text size")
   p.labels.forEach((n, i) => {
@@ -1736,7 +1758,7 @@ function drawTimeline(host) {
     setText(chip.text, state);
   });
 
-  // A tick per other item, in the strip under the second lane.
+  // A tick per other item, in the strip under the last lane.
   sync(p.ticks, (svc.marks || []).filter(m => !cfg.major(m)), m => m.id, () => s("line", { class: "tl-tick" }), (n, m) => {
     const x = X(m.t);
     put(n, { x1: x, x2: x, y1: Y.otherTop, y2: Y.otherBot });
@@ -1746,7 +1768,7 @@ function drawTimeline(host) {
   // the window that fits, the newest kept.
   const items = timelineItems(svc, cfg);
   for (const it of items) it.tip = cfg.tip(it, lanes);
-  sync(p.items, items, it => it.id, cfg.createItem, (g, it) => cfg.updateItem(g, it, X));
+  sync(p.items, items, it => it.id, cfg.createItem, (g, it) => cfg.updateItem(g, it, X, Y));
   sync(p.pills, placePills(items.filter(it => it.mark), cfg, X, pl, pr), q => q.it.id, createPill, updatePill);
   applyHot(p);
 }
@@ -2220,7 +2242,7 @@ function sizeText(fs) {
   FS = fs;
   document.documentElement.style.setProperty("--fs", String(fs));
   for (const k in TL_Y_BASE) TL_Y[k] = Math.round(TL_Y_BASE[k] * fs * 2) / 2;
-  TL_BAR.pad = (TL_Y.aBot - TL_Y.aTop - TL_BAR.h) / 2;
+  TL_BAR.pad = (TL_Y.lane - TL_BAR.h) / 2;
   TL_GUTTER = Math.round(118 * fs);
   PILL_BAND = 8 + TL_Y.pillH + 6;
   LABEL_CHAR = 6.6 * fs;

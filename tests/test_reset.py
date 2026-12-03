@@ -33,11 +33,12 @@ def statement(name: str, sql: str, phase: str = "RUNNING") -> dict:
 HEALTH = "INSERT INTO `service_health`\nWITH enriched AS (SELECT 1) SELECT * FROM enriched;"
 ERRORS = "INSERT INTO `service_error_rate`\nWITH enriched AS (SELECT 1) SELECT * FROM enriched;"  # lab 2.2, D-067
 AGENT = "INSERT INTO `remediation_decisions` SELECT 1;"
-# Section 5 (D-068): the P1 filter, the classifier, and the responder, which writes its own
-# ticket_decisions (D-073).
-P1_FILTER = "INSERT INTO `p1_tickets`\nSELECT * FROM `support_tickets` WHERE `priority` = 'P1';"
-CLASSIFIER = "-- 5.2\nINSERT INTO `ticket_triage` SELECT 1;"
-RESPONDER = "-- 5.3\nINSERT INTO `ticket_decisions` SELECT 1;"
+# Section 5 (D-068, D-089): the two classifier lanes, the router, a statement set that names no
+# agent, and the responder, which writes its own ticket_decisions (D-073).
+P1_LANE = "-- 5.1.2\nINSERT INTO `ticket_verdicts` SELECT 1;"
+NON_P1_LANE = "-- 5.1.3\nINSERT INTO `ticket_verdicts` SELECT 1;"
+ROUTER = (ROOT / "sql/checkout/5.2_ticket_triage_and_backlog.sql").read_text()  # the file, as pasted
+RESPONDER = "-- 5.3.1\nINSERT INTO `ticket_decisions` SELECT 1;"
 # Section 6 (D-070): the critical filter and the security agent, which writes its own table, and
 # before the filter the deduplication into cve_findings (D-088).
 FINDINGS_DEDUP = (
@@ -54,21 +55,23 @@ CREATE_TOOL = "CREATE TOOL `patch_agent_tool`\nUSING CONNECTION `patch_agent_con
 DROPS = [
     "DROP AGENT IF EXISTS `release_agent`;",
     "DROP AGENT IF EXISTS `health_agent`;",
-    "DROP AGENT IF EXISTS `ticket_classifier`;",
+    "DROP AGENT IF EXISTS `p1_ticket_classifier`;",
     "DROP AGENT IF EXISTS `ticket_responder`;",
+    "DROP AGENT IF EXISTS `non_p1_ticket_classifier`;",
     "DROP AGENT IF EXISTS `security_agent`;",
     "DROP TOOL IF EXISTS `patch_agent_tool`;",
     "DROP CONNECTION IF EXISTS `patch_agent_connection`;",
 ]
 
 
-def test_the_output_topics_are_the_nine_the_labs_write():
+def test_the_output_topics_are_the_ten_the_labs_write():
     assert OUTPUT_TOPICS == (
         "service_error_rate",
         "service_health",
         "remediation_decisions",
-        "p1_tickets",
+        "ticket_verdicts",
         "ticket_triage",
+        "ticket_backlog",
         "ticket_decisions",
         "cve_findings",
         "critical_cves",
@@ -76,16 +79,17 @@ def test_the_output_topics_are_the_nine_the_labs_write():
     )
 
 
-def test_the_decision_topics_are_the_three_upsert_tables_and_the_other_six_are_emptied():
-    # D-076: the decision tables are keyed upsert tables, so reset tombstones them; the other six
+def test_the_decision_topics_are_the_three_upsert_tables_and_the_other_seven_are_emptied():
+    # D-076: the decision tables are keyed upsert tables, so reset tombstones them; the other seven
     # output topics are append tables, emptied with delete-records as before.
     assert DECISION_TOPICS == ("remediation_decisions", "ticket_decisions", "patch_decisions")
     assert set(DECISION_TOPICS) < set(OUTPUT_TOPICS)
     assert EMPTIED_TOPICS == (
         "service_error_rate",
         "service_health",
-        "p1_tickets",
+        "ticket_verdicts",
         "ticket_triage",
+        "ticket_backlog",
         "cve_findings",
         "critical_cves",
     )
@@ -112,8 +116,16 @@ def test_the_decision_topics_are_the_three_upsert_tables_and_the_other_six_are_e
         "-- c\n/* d */\n-- e\n  INSERT INTO remediation_decisions SELECT 1",
         "  \n INSERT INTO service_health SELECT 1",
         "INSERT INTO `service_error_rate` SELECT 1",
-        "INSERT INTO `p1_tickets` SELECT * FROM `support_tickets`",
+        "INSERT INTO `ticket_verdicts` SELECT * FROM `support_tickets`",
         "-- 5.2\nINSERT INTO my_env.my_cluster.ticket_triage SELECT 1",
+        # A statement set (D-089): matched by the INSERTs inside it, however it is written.
+        ROUTER,
+        ROUTER[ROUTER.index("EXECUTE STATEMENT SET\nBEGIN") :],
+        "execute statement set begin insert into TICKET_BACKLOG select 1; end;",
+        "EXECUTE STATEMENT SET\nBEGIN\n  INSERT INTO other_table SELECT 1;\n"
+        "  INSERT INTO `env`.`c`.`ticket_triage` SELECT 1;\nEND;",
+        "-- the router\n/* both legs */ EXECUTE  STATEMENT\n SET BEGIN -- the first\n"
+        " INSERT INTO ticket_triage SELECT 1; END;",
         "INSERT INTO `cve_findings` SELECT * FROM (SELECT *, ROW_NUMBER() OVER (ORDER BY `event_time`) AS rn FROM t)",
         "INSERT INTO `critical_cves` SELECT * FROM `cve_findings` WHERE `cvss_score` >= 9.0",
         "-- 6.4\nINSERT INTO my_env.my_cluster.patch_decisions SELECT 1",
@@ -138,7 +150,12 @@ def test_matches_every_way_of_writing_an_insert_into_an_output_table(sql):
         "-- INSERT INTO service_health\nSELECT 1",
         "/* INSERT INTO service_health */ SELECT 1",
         "",
-        "SELECT * FROM `p1_tickets`",
+        "SELECT * FROM `ticket_verdicts`",
+        "INSERT INTO p1_tickets SELECT 1",  # gone since D-089: no lab writes it
+        "EXECUTE STATEMENT SET BEGIN INSERT INTO other_table SELECT 1; INSERT INTO progress SELECT 1; END;",
+        "EXECUTE STATEMENT SET BEGIN INSERT INTO other_table SELECT 'x; INSERT INTO ticket_triage'; END;",
+        "-- EXECUTE STATEMENT SET BEGIN INSERT INTO ticket_triage SELECT 1; END;\nSELECT 1",
+        "SELECT 1; INSERT INTO ticket_triage SELECT 1",  # one statement, a SELECT: no statement set
         "INSERT INTO support_tickets SELECT 1",  # a source table: the generator's, not a lab's
         "INSERT INTO answer_key SELECT 1",  # the generator's too (D-076)
         "SELECT * FROM `critical_cves`",
@@ -164,7 +181,8 @@ def test_ignores_everything_else(sql):
         CREATE_TOOL,
         "CREATE CONNECTION patch_agent_connection WITH ('type' = 'a2a');",
         "CREATE AGENT `security_agent` USING MODEL m USING TOOLS `patch_agent_tool`;",
-        "select * from lateral table(ai_run_agent('TICKET_CLASSIFIER', 'x', 1))",
+        "select * from lateral table(ai_run_agent('P1_TICKET_CLASSIFIER', 'x', 1))",
+        "SELECT * FROM t, LATERAL TABLE(AI_RUN_AGENT('non_p1_ticket_classifier', 'x', 1))",
         "SELECT * FROM t, LATERAL TABLE(AI_RUN_AGENT(`ticket_responder`, 'x', 1))",
         "-- a comment first\nSELECT AI_RUN_AGENT('release_agent', 'x', 1)",
         "SELECT AI_RUN_AGENT('release_agent', 'a -- not a comment', 1)",
@@ -185,6 +203,7 @@ def test_matches_every_statement_that_names_a_lab_object(sql):
         "CREATE AGENT `my_release_agent` USING MODEL m",
         "CREATE AGENT `release_agent_v2` USING MODEL m",
         "SELECT AI_RUN_AGENT('patch_agent', 'x', 1)",
+        "SELECT AI_RUN_AGENT('ticket_classifier', 'x', 1)",  # D-089 renamed it p1_ticket_classifier
         "",
         # The platform team's DDL names agents in COMMENT clauses (sink_remediation_decisions.sql):
         # deleting its CREATE TABLE statement would take a Terraform resource away (D-050).
@@ -202,6 +221,18 @@ def test_ignores_comment_mentions_and_other_names(sql):
 def test_the_platform_team_ddl_is_not_a_target(table):
     (ddl,) = (ROOT / "sql").rglob(f"sink_{table}.sql")
     assert not is_target(ddl.read_text())
+
+
+def test_the_router_is_matched_by_its_inserts_though_it_names_no_agent():
+    """D-089, spec decision 32: lab 5.2's router starts with EXECUTE STATEMENT SET and names no
+    agent, so only its INSERTs into ticket_triage and ticket_backlog make it a target: of the plain
+    reset and of checkout's, and of no other use case's."""
+    assert ROUTER.lstrip().startswith("--") and "\nEXECUTE STATEMENT SET\nBEGIN\n" in ROUTER
+    assert not uses_lab_object(ROUTER)
+    assert reset._insert_targets(ROUTER) == ["ticket_triage", "ticket_backlog"]
+    assert writes_output_table(ROUTER, ("ticket_triage",)) and writes_output_table(ROUTER, ("ticket_backlog",))
+    assert is_target(ROUTER)
+    assert [use_case for use_case in reset.USE_CASES if is_target(ROUTER, use_case)] == ["checkout"]
 
 
 PROGRESS_INSERT = (ROOT / "sql/insert_progress.sql").read_text()
@@ -426,13 +457,15 @@ def test_deletes_the_output_inserts_and_whatever_uses_a_lab_object_but_not_other
 
 
 def test_deletes_the_section_5_and_6_inserts_too(run):
-    # D-068, D-070 and D-073: the P1 and critical filters, the classifier, the responder and the
-    # security agent each write their own table, and so does 6.1's deduplication (D-088).
+    # D-068, D-070, D-073 and D-089: the two classifier lanes, the router, the responder, the
+    # critical filter and the security agent each write their own table, and so does 6.1's
+    # deduplication (D-088).
     h = run(
         statements=[
-            statement("p1-filter", P1_FILTER),
-            statement("classifier", CLASSIFIER),
+            statement("p1-lane", P1_LANE),
+            statement("router", ROUTER),
             statement("responder", RESPONDER),
+            statement("non-p1-lane", NON_P1_LANE),
             statement("findings-dedup", FINDINGS_DEDUP),
             statement("critical-filter", CRITICAL_FILTER),
             statement("security", SECURITY),
@@ -440,7 +473,15 @@ def test_deletes_the_section_5_and_6_inserts_too(run):
             statement("scans-watch", "SELECT * FROM `cve_scans` WHERE `cvss_score` >= 9.0"),
         ],
     )
-    assert deleted(h) == {"p1-filter", "classifier", "responder", "findings-dedup", "critical-filter", "security"}
+    assert deleted(h) == {
+        "p1-lane",
+        "router",
+        "responder",
+        "non-p1-lane",
+        "findings-dedup",
+        "critical-filter",
+        "security",
+    }
     assert set(h.session.statements) == {"tickets-watch", "scans-watch"}
 
 
@@ -459,13 +500,13 @@ def test_deletes_statements_that_have_already_finished_too(run):
     assert set(h.session.statements) == {"old-select"}
 
 
-def test_names_all_nine_tables_when_it_deletes(run, capsys):
+def test_names_all_ten_tables_when_it_deletes(run, capsys):
     run(statements=[statement("security", SECURITY)])
     out = capsys.readouterr().out
     assert (
-        "write service_error_rate, service_health, remediation_decisions, p1_tickets, ticket_triage, "
-        "ticket_decisions, cve_findings, critical_cves or patch_decisions, or use a lab agent, tool or connection:"
-        in out
+        "write service_error_rate, service_health, remediation_decisions, ticket_verdicts, ticket_triage, "
+        "ticket_backlog, ticket_decisions, cve_findings, critical_cves or patch_decisions, or use a lab agent, "
+        "tool or connection:" in out
     )
 
 
@@ -582,7 +623,7 @@ def test_a_drop_that_fails_is_a_problem_and_the_rest_still_happen(install_fakes,
         reset.main(["--creds", h.card])
     assert exit_.value.code == 1
     out = capsys.readouterr().out
-    assert len(h.session.submitted) == 7
+    assert len(h.session.submitted) == 8
     assert f"  {failing}: FAILED" in out
     assert f"reset finished with problems: drop {failing}" in out
     assert sorted(h.admin.emptied) == sorted(EMPTIED_TOPICS)
@@ -606,7 +647,7 @@ def test_prints_each_deleted_statement_then_the_drops_then_what_was_tombstoned_a
     assert "--- agent-1 ---" in out and AGENT in out
     positions = [
         out.index("health-1"),
-        out.index("Dropping the 5 agents..."),
+        out.index("Dropping the 6 agents..."),
         out.index("  security_agent: dropped"),
         out.index("Dropping lab 6.2's tool and connection..."),
         out.index("  patch_agent_connection: dropped"),
@@ -633,11 +674,13 @@ def test_the_next_steps_name_every_create_and_insert_in_lab_order(run, capsys):
         "4.2_health_agent.sql",
         "4.3_insert_release_agent.sql",
         "4.3_insert_health_agent.sql",
-        "5.1_p1_tickets.sql",
-        "5.2_ticket_classifier.sql",
-        "5.2_insert_ticket_classifier.sql",
-        "5.3_ticket_responder.sql",
-        "5.3_insert_ticket_responder.sql",
+        "5.1.0_p1_ticket_classifier.sql",
+        "5.1.1_non_p1_ticket_classifier.sql",
+        "5.1.2_insert_p1_ticket_classifier.sql",
+        "5.1.3_insert_non_p1_ticket_classifier.sql",
+        "5.2_ticket_triage_and_backlog.sql",
+        "5.3.0_ticket_responder.sql",
+        "5.3.1_insert_ticket_responder.sql",
         "6.1_cve_findings_and_critical_cves.sql",
         "uv run patch-agent",
         "6.2_patch_agent_tool.sql",
@@ -647,7 +690,7 @@ def test_the_next_steps_name_every_create_and_insert_in_lab_order(run, capsys):
     steps = [tail.index(f) for f in files]
     assert steps == sorted(steps)
     # The steps name no other file, and every one they name is in sql/: D-072 renamed two.
-    named = set(re.findall(r"\b\d\.\d_\w+\.sql\b", tail))
+    named = set(re.findall(r"\b\d\.\d(?:\.\d)?_\w+\.sql\b", tail))
     assert named == {f for f in files if f.endswith(".sql")}
     assert all(any((ROOT / "sql").rglob(name)) for name in named)
     # D-071: every INSERT reads from the earliest offset, so only CREATE before INSERT matters.
@@ -671,7 +714,7 @@ def test_help_explains_the_command(capsys):
     out = " ".join(capsys.readouterr().out.split())  # argparse wraps to the terminal's width
     assert "service_health" in out and "remediation_decisions" in out and "ticket_decisions" in out
     assert "cve_findings" in out and "critical_cves" in out and "patch_decisions" in out
-    assert "with a tombstone" in out and "empty the other six topics" in out
+    assert "with a tombstone" in out and "empty the other seven topics" in out
     assert "source topics" in out and "ops-sim" in out
     assert "Run" in out
 
@@ -685,10 +728,14 @@ def _statements_in(path: Path) -> list[tuple[str, str]]:
     """(name, SQL) of each statement in a sql/ file, with the comments above it, as an attendee
     pastes it. A file holds one, named by the file, except 6.1 and 6.2: 6.1's deduplication and its
     filter (D-088), and 6.2's connection and its tool, split at the blank line after the first one's
-    semicolon, are `file#1` and `file#2`."""
+    semicolon, are `file#1` and `file#2`. Lab 5.2's router is one statement, a statement set, though
+    a blank line parts its two INSERTs (D-089)."""
+    text = path.read_text()
+    if re.search(r"^EXECUTE STATEMENT SET$", text, re.MULTILINE):
+        return [(path.name, text)]
     parts = [
         part
-        for part in re.split(r"(?<=;)\n\s*\n", path.read_text())
+        for part in re.split(r"(?<=;)\n\s*\n", text)
         if any(line.strip() and not line.lstrip().startswith("--") for line in part.splitlines())
     ]
     if len(parts) == 1:
@@ -696,7 +743,7 @@ def _statements_in(path: Path) -> list[tuple[str, str]]:
     return [(f"{path.name}#{n}", part) for n, part in enumerate(parts, 1)]
 
 
-# Every lab statement under sql/, the platform's (its fifteen CREATE TABLEs and its progress INSERT
+# Every lab statement under sql/, the platform's (its sixteen CREATE TABLEs and its progress INSERT
 # from sql/, and its model, which only its Terraform holds), and two that no use case owns.
 EVERY_STATEMENT = [
     *(s for path in sorted((ROOT / "sql").rglob("*.sql")) for s in _statements_in(path)),
@@ -714,11 +761,13 @@ SCOPED_TARGETS = {
     "web-gateway": {"2.2_service_error_rate.sql", "4.2_release_agent.sql", "4.3_insert_release_agent.sql"},
     "payments": {"2.5_service_health.sql", "4.2_health_agent.sql", "4.3_insert_health_agent.sql"},
     "checkout": {
-        "5.1_p1_tickets.sql",
-        "5.2_ticket_classifier.sql",
-        "5.2_insert_ticket_classifier.sql",
-        "5.3_ticket_responder.sql",
-        "5.3_insert_ticket_responder.sql",
+        "5.1.0_p1_ticket_classifier.sql",
+        "5.1.1_non_p1_ticket_classifier.sql",
+        "5.1.2_insert_p1_ticket_classifier.sql",
+        "5.1.3_insert_non_p1_ticket_classifier.sql",
+        "5.2_ticket_triage_and_backlog.sql",  # the router: by its INSERTs, since it names no agent (D-089)
+        "5.3.0_ticket_responder.sql",
+        "5.3.1_insert_ticket_responder.sql",
     },
     "code-security": {
         "6.1_cve_findings_and_critical_cves.sql#1",
@@ -825,7 +874,14 @@ def test_a_scoped_reset_deletes_its_statements_and_leaves_every_other_one(run, r
     [
         ("web-gateway", ["DROP AGENT IF EXISTS `release_agent`;"]),
         ("payments", ["DROP AGENT IF EXISTS `health_agent`;"]),
-        ("checkout", ["DROP AGENT IF EXISTS `ticket_classifier`;", "DROP AGENT IF EXISTS `ticket_responder`;"]),
+        (
+            "checkout",
+            [
+                "DROP AGENT IF EXISTS `p1_ticket_classifier`;",
+                "DROP AGENT IF EXISTS `ticket_responder`;",
+                "DROP AGENT IF EXISTS `non_p1_ticket_classifier`;",
+            ],
+        ),
         (
             # D-070's order: the agent uses the tool, and the tool the connection.
             "code-security",
@@ -846,7 +902,7 @@ def test_a_scoped_reset_drops_its_own_objects_in_order(run, registry, use_case, 
     [
         ("web-gateway", ["service_error_rate"]),
         ("payments", ["service_health"]),
-        ("checkout", ["p1_tickets", "ticket_triage"]),
+        ("checkout", ["ticket_verdicts", "ticket_triage", "ticket_backlog"]),
         ("code-security", ["cve_findings", "critical_cves"]),
     ],
 )
@@ -937,8 +993,8 @@ def test_a_scoped_reset_says_whose_statements_it_deletes(run, registry, capsys):
     run(use_case="web-gateway", registry=registry)
     out = " ".join(capsys.readouterr().out.split())
     assert (
-        "Deleting 1 checkout statement(s) that write p1_tickets, ticket_triage or ticket_decisions, or use "
-        "ticket_classifier or ticket_responder:" in out
+        "Deleting 1 checkout statement(s) that write ticket_verdicts, ticket_triage, ticket_backlog or "
+        "ticket_decisions, or use p1_ticket_classifier, ticket_responder or non_p1_ticket_classifier:" in out
     )
     assert "No web-gateway statement writes service_error_rate, or uses release_agent." in out
 
@@ -959,11 +1015,13 @@ SCOPED_FILES = {
     "web-gateway": ("2.2_service_error_rate.sql", "4.2_release_agent.sql", "4.3_insert_release_agent.sql"),
     "payments": ("2.5_service_health.sql", "4.2_health_agent.sql", "4.3_insert_health_agent.sql"),
     "checkout": (
-        "5.1_p1_tickets.sql",
-        "5.2_ticket_classifier.sql",
-        "5.2_insert_ticket_classifier.sql",
-        "5.3_ticket_responder.sql",
-        "5.3_insert_ticket_responder.sql",
+        "5.1.0_p1_ticket_classifier.sql",
+        "5.1.1_non_p1_ticket_classifier.sql",
+        "5.1.2_insert_p1_ticket_classifier.sql",
+        "5.1.3_insert_non_p1_ticket_classifier.sql",
+        "5.2_ticket_triage_and_backlog.sql",
+        "5.3.0_ticket_responder.sql",
+        "5.3.1_insert_ticket_responder.sql",
     ),
     "code-security": (
         "6.1_cve_findings_and_critical_cves.sql",
@@ -983,7 +1041,7 @@ def test_the_scoped_next_steps_name_the_use_case_its_files_in_lab_order_and_its_
     assert f"Next, run {use_case}'s statements again" in flat and "CREATE before INSERT" in flat
     steps = [tail.index(f) for f in SCOPED_FILES[use_case]]
     assert steps == sorted(steps)
-    named = set(re.findall(r"\b\d\.\d_\w+\.sql\b", tail))
+    named = set(re.findall(r"\b\d\.\d(?:\.\d)?_\w+\.sql\b", tail))
     assert named == set(SCOPED_FILES[use_case])  # and no other use case's
     assert all(any((ROOT / "sql").rglob(name)) for name in named)
     # Decision 17: its row in the score drops back, then climbs as the replay comes through.

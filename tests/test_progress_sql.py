@@ -35,7 +35,7 @@ PROGRESS_COLUMNS = ("service_name", "anomalies", "correct", "wrong_action", "fal
 # services' incidents (D-072), checkout's tickets (D-073) and the critical findings (D-070).
 WRITERS = {
     "remediation_decisions": ("4.3_insert_release_agent.sql", "4.3_insert_health_agent.sql"),
-    "ticket_decisions": ("5.3_insert_ticket_responder.sql",),
+    "ticket_decisions": ("5.3.1_insert_ticket_responder.sql",),
     "patch_decisions": ("6.4_insert_security_agent.sql",),
 }
 DECISION_TABLES = tuple(WRITERS)
@@ -207,7 +207,7 @@ def test_the_anomalies_are_counted_once_by_their_first_record():
 
 
 def test_it_counts_everything_the_topics_hold_with_no_offset_hint():
-    """Like labs 5.1 and 6.1, it relies on the tables' own earliest-offset default."""
+    """Like lab 6.1, it relies on the tables' own earliest-offset default."""
     assert "/*+" not in _statement()
     for ddl in ("source_answer_key.sql", *(f"sink_{table}.sql" for table in DECISION_TABLES)):
         assert "'scan.startup.mode' = 'earliest-offset'" in read(ddl), ddl

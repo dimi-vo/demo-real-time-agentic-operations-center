@@ -1,7 +1,7 @@
 # =============================================================================
 # One developer's stack: their own environment and their EnvironmentAdmin binding on it,
 # and in it the workshop (modules/workshop_stack): the Kafka cluster, the platform's Flink
-# compute pool, the fifteen tables, patch_decisions' RTCE topic, the model, the progress
+# compute pool, the sixteen tables, patch_decisions' RTCE topic, the model, the progress
 # INSERT (D-076), and with deploy_labs the labs' statements (D-069).
 #
 # No service accounts, no API keys: the platform team's one Global key signs

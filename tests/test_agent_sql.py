@@ -6,15 +6,20 @@ from one INSERT into `remediation_decisions`. `uv run evaluate` reads that table
 list, the allowed actions, the output format and the routing rules exist in several places at
 once (two prompts, two INSERTs, one DDL, one scorer). These tests fail when they drift apart.
 
-Section 5 (D-068) adds the ticket classifier (5.2). Its prompt answers a Severity and a
-Reason, with a HIGH, a plain LOW and a shouting LOW example filled in from the approved
-ticket templates. Its INSERT writes every P1 ticket's verdict to `ticket_triage`, parsed the
-way the 4.3 INSERTs parse an action. The ticket responder (5.3) answers an Action and a Reason,
-never a Target, with one example per action, also filled in from the templates. Its INSERT
-writes its own table, `ticket_decisions` (D-073): one decision per HIGH verdict, the ticket's
-time, id, source and subject, then the action, the reason and the raw answer. Only the two 4.3
-INSERTs write `remediation_decisions`. The rules each INSERT follows are keyed by its file, and
-the output lines and allowed answers by its agent.
+Section 5 (D-068) has two ticket classifiers, one per SLA lane (D-089), both in lab 5.1: the
+P1 classifier (5.1.0) and the non-P1 classifier (5.1.1). Each prompt answers a Severity and a Reason, with the
+same output format and the same rules. The P1 one has a HIGH, a plain LOW and a shouting LOW
+example filled in from the approved ticket templates; the non-P1 one is told that every ticket
+was filed as P2 or P3, and has a P2 or P3 HIGH, written calmly, and two LOW examples, none of
+them taken from the templates. Each INSERT reads `support_tickets` with its own priority filter
+below the LATERAL join and writes every verdict to `ticket_verdicts`, parsed the way the 4.3
+INSERTs parse an action; lab 5.2's router (tests/test_sql_pipeline.py) splits them. The ticket
+responder (5.3) answers an Action and a Reason, never a Target, with one example per action: two
+P1s filled in from the templates and a P3 written for the prompt. Its INSERT writes its own
+table, `ticket_decisions` (D-073): one decision per HIGH verdict, the ticket's time, id, source
+and subject, then the action, the reason and the raw answer. Only the two 4.3 INSERTs write
+`remediation_decisions`. The rules each INSERT follows are keyed by its file, and the output
+lines and allowed answers by its agent.
 
 Section 6 (D-070) adds the security agent (6.3), the only agent with a tool. Its prompt
 answers an Action, `PATCH` or `DISMISS`, a Reason and a Patch line. On `PATCH` it calls lab
@@ -28,9 +33,11 @@ patterns, then a patch status it works out itself. Its tests run the INSERT's ex
 answers, with a small evaluator of the SQL it uses.
 """
 
+import difflib
 import itertools
 import re
 import string
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -58,56 +65,64 @@ from scripts.patchagent.reply import REPLY_COMMIT, REPLY_FINISHED, REPLY_STARTED
 ROOT = Path(__file__).resolve().parents[1]
 SQL = ROOT / "sql"
 
-TICKET_CLASSIFIER = "ticket_classifier"  # lab 5.2 (D-068)
+P1_CLASSIFIER = "p1_ticket_classifier"  # lab 5.1, the P1 lane (D-068, D-089)
+NON_P1_CLASSIFIER = "non_p1_ticket_classifier"  # lab 5.1 too, the P2 and P3 lane (D-089)
+CLASSIFIERS = (P1_CLASSIFIER, NON_P1_CLASSIFIER)
 SECURITY_AGENT = "security_agent"  # lab 6.3 (D-070)
 AGENT_FILES = {
     RELEASE_AGENT: "4.2_release_agent.sql",
     HEALTH_AGENT: "4.2_health_agent.sql",
-    TICKET_CLASSIFIER: "5.2_ticket_classifier.sql",
-    TICKET_RESPONDER: "5.3_ticket_responder.sql",
+    P1_CLASSIFIER: "5.1.0_p1_ticket_classifier.sql",
+    NON_P1_CLASSIFIER: "5.1.1_non_p1_ticket_classifier.sql",
+    TICKET_RESPONDER: "5.3.0_ticket_responder.sql",
     SECURITY_AGENT: "6.3_security_agent.sql",
 }
 TOOL_FILE = "6.2_patch_agent_tool.sql"  # the connection and the tool the security agent calls
 # Each INSERT: the agent it calls and the table it reads. Lab 4.3 is one INSERT per use case
 # (D-072): web-gateway's error-rate breaches (lab 2.2's table, D-067) to the release agent, and
-# every payments anomaly (lab 2.5's) to the health agent. The classifier reads lab 5.1's P1
-# tickets, and the responder the classifier's verdicts (D-068). The security agent reads lab
-# 6.1's critical findings (D-070).
+# every payments anomaly (lab 2.5's) to the health agent. Both classifiers read support_tickets,
+# each with its own priority filter (D-089), and the responder the verdicts lab 5.2 routes to
+# ticket_triage (D-068). The security agent reads lab 6.1's critical findings (D-070).
 INSERTS = {
     "4.3_insert_release_agent.sql": (RELEASE_AGENT, "service_error_rate"),
     "4.3_insert_health_agent.sql": (HEALTH_AGENT, "service_health"),
-    "5.2_insert_ticket_classifier.sql": (TICKET_CLASSIFIER, "p1_tickets"),
-    "5.3_insert_ticket_responder.sql": (TICKET_RESPONDER, "ticket_triage"),
+    "5.1.2_insert_p1_ticket_classifier.sql": (P1_CLASSIFIER, "support_tickets"),
+    "5.1.3_insert_non_p1_ticket_classifier.sql": (NON_P1_CLASSIFIER, "support_tickets"),
+    "5.3.1_insert_ticket_responder.sql": (TICKET_RESPONDER, "ticket_triage"),
     "6.4_insert_security_agent.sql": (SECURITY_AGENT, "critical_cves"),
 }
-RELEASE_INSERT, HEALTH_INSERT, CLASSIFIER_INSERT, RESPONDER_INSERT, SECURITY_INSERT = INSERTS
+RELEASE_INSERT, HEALTH_INSERT, P1_INSERT, NON_P1_INSERT, RESPONDER_INSERT, SECURITY_INSERT = INSERTS
 # The 4.3 INSERTs: one decision per flagged window, into remediation_decisions.
 METRIC_INSERTS = (RELEASE_INSERT, HEALTH_INSERT)
-# The INSERTs whose agent sees only some of the rows they read: the 4.3 INSERTs, and the
-# responder (HIGH verdicts only). The classifier and the security agent have no filter: labs
-# 5.1 and 6.1 kept only the P1s and the critical findings.
-FILTERED_INSERTS = (*METRIC_INSERTS, RESPONDER_INSERT)
+# Each classifier INSERT and the priority filter that makes its lane (D-089).
+CLASSIFIER_INSERTS = {P1_INSERT: "`priority` = 'P1'", NON_P1_INSERT: "`priority` <> 'P1'"}
+# The INSERTs whose agent sees only some of the rows they read: the 4.3 INSERTs, the two
+# classifiers (one priority lane each) and the responder (HIGH verdicts only). The security
+# agent has no filter: lab 6.1 kept only the critical findings.
+FILTERED_INSERTS = (*METRIC_INSERTS, *CLASSIFIER_INSERTS, RESPONDER_INSERT)
 TABLE_FILE = "sink_remediation_decisions.sql"
 TICKET_TABLE_FILE = "sink_ticket_decisions.sql"  # lab 5.3's own table (D-073)
 
 # Each agent's answer, line by line: brief section 5.5, cut down in D-034, for the metric
-# agents; a severity and a reason for the classifier, and an action and a reason for the
+# agents; a severity and a reason for each classifier, and an action and a reason for the
 # responder, which never has a target (D-068); an action, a reason and the patch agent's reply
 # for the security agent, which lab 6.4 parses (D-070).
 OUTPUT_LINES = {
     RELEASE_AGENT: ("Action:", "Target:", "Reason:"),
     HEALTH_AGENT: ("Action:", "Target:", "Reason:"),
-    TICKET_CLASSIFIER: ("Severity:", "Reason:"),
+    P1_CLASSIFIER: ("Severity:", "Reason:"),
+    NON_P1_CLASSIFIER: ("Severity:", "Reason:"),
     TICKET_RESPONDER: ("Action:", "Reason:"),
     SECURITY_AGENT: ("Action:", "Reason:", "Patch:"),
 }
 # What the first line may say: a metric agent's action as the scorer accepts it (the release
-# agent's two, the health agent's three, D-072), the classifier's verdict, the responder's
+# agent's two, the health agent's three, D-072), a classifier's verdict, the responder's
 # action (its three, scored with its own table since D-073), or the security agent's action,
 # which the CVE answer key also uses.
 ALLOWED_ANSWERS = {
     **ALLOWED_ACTIONS,
-    TICKET_CLASSIFIER: (HIGH, LOW),
+    P1_CLASSIFIER: (HIGH, LOW),
+    NON_P1_CLASSIFIER: (HIGH, LOW),
     TICKET_RESPONDER: RESPONDER_ACTIONS,
     SECURITY_AGENT: (PATCH, DISMISS),
 }
@@ -313,33 +328,77 @@ def test_the_health_agent_knows_payments_its_three_triggers_and_that_no_surge_co
     assert "No traffic surge is expected" in role
 
 
-# --- lab 5.2: the ticket classifier (D-068) ------------------------------------------------
+# --- lab 5.1: the ticket classifiers, one per SLA lane (D-068, D-089) ------------------------
 
 
-def test_the_classifier_answers_a_severity_and_a_reason():
-    """Spec decision 20: two labelled lines, plain text."""
-    assert "Severity: [HIGH | LOW]\nReason: [one or two sentences]\n" in read(AGENT_FILES[TICKET_CLASSIFIER])
+@pytest.mark.parametrize("agent", CLASSIFIERS)
+def test_each_classifier_answers_a_severity_and_a_reason(agent):
+    """Spec decision 20 (D-068), decision 9 (D-089): two labelled lines, plain text."""
+    assert "Severity: [HIGH | LOW]\nReason: [one or two sentences]\n" in read(AGENT_FILES[agent])
 
 
-def test_the_classifier_calls_high_only_when_many_customers_cannot_buy_right_now():
-    """Spec decision 21: rule 1 is HIGH, rule 2 is LOW for everything else, however the ticket
-    is worded. Every ticket it reads is a P1, and reporters over-prioritise."""
-    prompt = read(AGENT_FILES[TICKET_CLASSIFIER])
+def _rules(agent: str) -> tuple[str, str, str]:
+    """A classifier prompt's rule 1 (HIGH), rule 2 (LOW) and strict values, in that order."""
+    prompt = read(AGENT_FILES[agent])
     high, low, strict = (prompt.index(s) for s in ("1. HIGH — ", "2. LOW — ", "STRICT VALUES"))
     assert high < low < strict
-    assert "many customers cannot complete checkout or pay, right now" in prompt[high:low]
-    rule_low = prompt[low:strict]
-    for wording in ("one customer", "a question", "a request", "something cosmetic",
-                    "Capitals", "exclamation marks", "urgent", "the P1 itself"):  # fmt: skip
+    return prompt[high:low], prompt[low:strict], prompt[strict:]
+
+
+@pytest.mark.parametrize("agent", CLASSIFIERS)
+def test_each_classifier_calls_high_only_when_many_customers_cannot_buy_right_now(agent):
+    """Spec decision 21 (D-068), kept for both lanes (D-089 decision 9): rule 1 is HIGH, rule 2 is
+    LOW for everything else, however the ticket is worded or filed."""
+    rule_high, rule_low, _ = _rules(agent)
+    assert "many customers cannot complete checkout or pay, right now" in rule_high
+    assert "not only for the person who filed it" in rule_high
+    for wording in ("one customer", "a question", "a request", "something cosmetic"):
+        assert wording in rule_low, wording
+    assert "A problem only the reporter has is LOW, even when they cannot buy." in rule_low
+
+
+def test_the_p1_classifier_sees_through_capitals_and_the_p1():
+    """Every ticket it reads is a P1, and reporters over-prioritise."""
+    prompt = read(AGENT_FILES[P1_CLASSIFIER])
+    _, rule_low, _ = _rules(P1_CLASSIFIER)
+    for wording in ("Capitals", "exclamation marks", "urgent", "the P1 itself"):
         assert wording in rule_low, wording
     assert "never make a ticket HIGH" in rule_low
     assert "marked P1 by whoever filed it" in prompt and "over-prioritise" in prompt
 
 
+def test_the_non_p1_classifier_sees_through_calm_wording_and_a_low_priority():
+    """D-089 decision 9: the framing flips. Every ticket it reads was filed as P2 or P3, reporters
+    sometimes file a real outage low, calmly or blaming a provider, and a low priority never makes
+    a ticket LOW by itself. Nothing tells it to see through capitals: that is the P1 lane's trap."""
+    prompt = _agent_prompt(NON_P1_CLASSIFIER)
+    rule_high, rule_low, _ = _rules(NON_P1_CLASSIFIER)
+    assert "Every ticket below was filed as P2 or P3 by whoever filed it" in prompt
+    assert "reporters sometimes file a real outage low" in prompt
+    assert "they word it calmly, or blame a provider" in prompt
+    assert "Calm wording, blaming a provider or the P2 or P3 itself never make a ticket LOW." in rule_high
+    assert "A provider named in a ticket about one customer does not make it HIGH." in rule_low
+    assert "never make a ticket HIGH" not in prompt and "over-prioritise" not in prompt
+    assert "P1" not in prompt
+
+
+def test_the_two_classifiers_share_the_output_format_the_rules_and_the_with_block():
+    """D-089 decision 9: the non-P1 prompt is the P1 one with the framing flipped, so the format
+    above the examples, the strict values and the WITH options are word for word the same, and
+    rule 1 starts the same way."""
+    p1, non_p1 = (read(AGENT_FILES[agent]) for agent in CLASSIFIERS)
+    head = _prompt(p1)[: _prompt(p1).index("Correct HIGH example:")]
+    assert _prompt(non_p1).startswith(head)
+    assert _rules(P1_CLASSIFIER)[2] == _rules(NON_P1_CLASSIFIER)[2]
+    first = _rules(P1_CLASSIFIER)[0].split(". ")[0]
+    assert _rules(NON_P1_CLASSIFIER)[0].startswith(first)
+    assert p1[p1.index("'\nWITH (\n") :] == non_p1[non_p1.index("'\nWITH (\n") :]
+
+
 # An example shows its ticket as the INSERT shows one, then the answer. A responder example
 # also shows the classifier's reason, as 5.3's INSERT passes it on.
 _EXAMPLE_TICKET = re.compile(
-    r"\nTICKET (?:ZD-\d{5}|INC\d{7}) from (?:ZENDESK|SERVICENOW)\nPriority: P1\n"
+    r"\nTICKET (?:ZD-\d{5}|INC\d{7}) from (?:ZENDESK|SERVICENOW)\nPriority: (?P<priority>P[123])\n"
     r"Subject: (?P<subject>[^\n]+)\nDescription: (?P<description>[^\n]+)\n"
     r"(?:Classifier said: (?P<triage>[^\n]+)\n)?Answer:\n"
 )
@@ -355,70 +414,141 @@ def _filled(text: str) -> re.Pattern:
     return re.compile(pattern)
 
 
-def _ticket_examples(agent: str) -> list[tuple[str, Template, str | None, str]]:
-    """(answer, the approved template its ticket fills in, what the classifier said or None, the
-    answer's Reason) for each example of a ticket agent."""
+@dataclass(frozen=True)
+class _TicketExample:
+    answer: str  # the first answer line's value: a severity or an action
+    priority: str
+    subject: str
+    description: str
+    triage: str | None  # what the classifier said, for a responder example
+    reason: str  # the answer's Reason
+
+    @property
+    def template(self) -> Template | None:
+        """The approved template the ticket fills in, if it is one."""
+        found = [
+            t
+            for t in TEMPLATES
+            if _filled(t.subject).fullmatch(self.subject) and _filled(t.description).fullmatch(self.description)
+        ]
+        assert len(found) <= 1, self.subject
+        return found[0] if found else None
+
+
+def _ticket_examples(agent: str) -> list[_TicketExample]:
+    """Each example of a ticket agent, in the prompt's order."""
     found = []
     for answer, text in _examples(read(AGENT_FILES[agent])):
         ticket = _EXAMPLE_TICKET.match(text)
         assert ticket, text
-        [template] = [
-            t
-            for t in TEMPLATES
-            if _filled(t.subject).fullmatch(ticket["subject"])
-            and _filled(t.description).fullmatch(ticket["description"])
-        ]
-        found.append((answer, template, ticket["triage"], _reason(text[ticket.end() :]).strip()))
+        found.append(_TicketExample(answer, **ticket.groupdict(), reason=_reason(text[ticket.end() :]).strip()))
     return found
 
 
-def _classifier_examples() -> list[tuple[str, Template, str]]:
-    """(severity, the approved template its ticket fills in, Reason) for each example."""
-    found = []
-    for severity, template, triage, reason in _ticket_examples(TICKET_CLASSIFIER):
-        assert triage is None, "the classifier is the first agent: nothing has triaged the ticket"
-        found.append((severity, template, reason))
-    return found
+def _similarity(a: str, b: str) -> float:
+    """How alike two texts are, 0 to 1, a template's placeholders counted as text."""
+    return difflib.SequenceMatcher(None, a, b).ratio()
 
 
-def test_the_classifier_examples_are_approved_p1_tickets_filled_in():
+# The most alike two approved templates' descriptions are is about 0.55 (two P1 SCALE_OUT ones),
+# and a filled-in template scores near 1, so below this an example is no paraphrase of one.
+_NOT_A_PARAPHRASE = 0.6
+
+
+def _assert_written_for_the_prompt(example: _TicketExample) -> None:
+    """D-089: an agent never sees a live template as its example, filled in or closely reworded,
+    or ops-sim's tickets that match it would score on recall of the example."""
+    assert example.template is None, example.subject
+    for t in TEMPLATES:
+        assert _similarity(example.subject, t.subject) < _NOT_A_PARAPHRASE, (example.subject, t.subject)
+        assert _similarity(example.description, t.description) < _NOT_A_PARAPHRASE, (example.subject, t.subject)
+
+
+@pytest.mark.parametrize("agent", CLASSIFIERS)
+def test_a_classifier_example_is_the_first_agent_to_see_its_ticket(agent):
+    for example in _ticket_examples(agent):
+        assert example.triage is None, "a classifier is the first agent: nothing has triaged the ticket"
+
+
+def test_the_p1_classifier_examples_are_approved_p1_templates_filled_in():
     """One HIGH, one plain LOW and one shouting LOW, each a P1 template the user approved
     (issue 03) with its placeholders filled from their pools, answered with its true severity."""
-    examples = _classifier_examples()
-    for severity, template, _ in examples:
-        assert (template.priority, template.true_severity) == ("P1", severity), template.subject
-    assert sorted((severity, t.shouting) for severity, t, _ in examples) == [(HIGH, False), (LOW, False), (LOW, True)]
+    examples = _ticket_examples(P1_CLASSIFIER)
+    for example in examples:
+        assert example.template, example.subject
+        assert example.priority == example.template.priority == "P1", example.subject
+        assert example.template.true_severity == example.answer, example.subject
+    assert sorted((e.answer, e.template.shouting) for e in examples) == [(HIGH, False), (LOW, False), (LOW, True)]
 
 
-def test_each_classifier_example_reason_names_the_deciding_fact():
+def test_the_non_p1_classifier_examples_are_p2_or_p3_tickets_written_for_the_prompt():
+    """D-089 decision 9: one HIGH, an outage filed low and written calmly, and two LOW ones, all
+    P2 or P3, and none a template, filled in or reworded."""
+    examples = _ticket_examples(NON_P1_CLASSIFIER)
+    assert sorted(e.answer for e in examples) == [HIGH, LOW, LOW]
+    for example in examples:
+        assert example.priority in ("P2", "P3"), example.subject
+        _assert_written_for_the_prompt(example)
+    [high] = [e for e in examples if e.answer == HIGH]
+    assert "!" not in high.subject + high.description and not re.search(r"\b[A-Z]{3,}\b", high.description)
+
+
+@pytest.mark.parametrize("agent", CLASSIFIERS)
+def test_each_classifier_example_reason_names_the_deciding_fact(agent):
     """How many customers, and whether they can still buy or pay."""
-    examples = _classifier_examples()
+    examples = _ticket_examples(agent)
     assert examples
-    for severity, _, reason in examples:
-        assert "customer" in reason.lower(), (severity, reason)
-        assert re.search(r"\b(buy|pay)\b", reason), (severity, reason)
+    for example in examples:
+        assert "customer" in example.reason.lower(), (example.answer, example.reason)
+        assert re.search(r"\b(buy|pay)\b", example.reason), (example.answer, example.reason)
 
 
 def test_the_shouting_example_is_low_for_one_customer_while_checkout_works():
-    [reason] = [reason for _, template, reason in _classifier_examples() if template.shouting]
+    [reason] = [e.reason for e in _ticket_examples(P1_CLASSIFIER) if e.template.shouting]
     assert reason.startswith("One customer ") and "checkout works" in reason
     assert "capitals" in reason.lower() and "urgen" in reason.lower(), "why the wording does not count"
 
 
-def test_the_classifier_insert_writes_every_p1_ticket_to_ticket_triage():
-    """One statement; every P1 is classified and written, LOW ones included, so the wall and
-    `evaluate` see each verdict. The earliest offset is checked with the other INSERTs."""
-    sql = read(CLASSIFIER_INSERT)
+def test_the_understated_example_is_high_whatever_its_wording_and_its_priority():
+    """The non-P1 lane's HIGH example says why the calm wording and the low priority do not count,
+    as the shouting P1 example says why the capitals do not."""
+    [high] = [e for e in _ticket_examples(NON_P1_CLASSIFIER) if e.answer == HIGH]
+    assert "many customers cannot" in high.reason
+    assert f"The calm wording and the {high.priority} do not make it LOW." in high.reason
+    lows = [e for e in _ticket_examples(NON_P1_CLASSIFIER) if e.answer == LOW]
+    assert all(e.reason.startswith("One customer ") and "checkout works" in e.reason for e in lows)
+
+
+@pytest.mark.parametrize("name", CLASSIFIER_INSERTS)
+def test_each_classifier_insert_writes_its_lanes_verdicts_to_ticket_verdicts(name):
+    """D-089 decisions 3 and 5: one statement, reading support_tickets with its lane's priority
+    filter, its only WHERE, below the LATERAL join; every verdict is written, LOW ones included,
+    so the router, the wall and `evaluate` see each one. The earliest offset and the filter below
+    the join are checked with the other INSERTs."""
+    sql = read(name)
     body = sql[sql.index("INSERT INTO") :]
-    assert body.startswith("INSERT INTO `ticket_triage`\nSELECT\n")
-    assert "FROM `p1_tickets` /*+" in body and "WHERE" not in body
+    assert body.startswith("INSERT INTO `ticket_verdicts`\nSELECT\n")
+    assert "FROM `support_tickets` /*+" in body
+    assert body.count("WHERE") == 1 and f"  WHERE {CLASSIFIER_INSERTS[name]}\n) t,\n" in body
     assert body.count(";") == 1 and body.rstrip().endswith(");")
 
 
-def test_the_classifier_insert_writes_the_ticket_triage_columns_in_order():
+def test_the_two_classifier_inserts_differ_in_their_filter_and_their_agent_alone():
+    """D-089 decision 5: the same columns, parsing and input, so the two lanes write one table in
+    one shape; 5.1.3's INSERT is 5.1.2's with the opposite filter and its own agent."""
+    p1, non_p1 = (read(name)[read(name).index("INSERT INTO") :] for name in CLASSIFIER_INSERTS)
+    expected = p1.replace(CLASSIFIER_INSERTS[P1_INSERT], CLASSIFIER_INSERTS[NON_P1_INSERT]).replace(
+        f"'{P1_CLASSIFIER}'", f"'{NON_P1_CLASSIFIER}'"
+    )
+    assert expected != p1
+    assert non_p1 == expected
+
+
+@pytest.mark.parametrize("name", CLASSIFIER_INSERTS)
+def test_each_classifier_insert_writes_the_ticket_verdicts_columns_in_order(name):
     """The seven ticket columns as they came, then the verdict, the reason and the raw answer
-    (spec decision 16)."""
-    sql = read(CLASSIFIER_INSERT)
+    (spec decision 16, D-089 decision 10)."""
+    sql = read(name)
     columns, items = _written_columns(sql), _select_items(sql)
     assert columns[7:] == ["severity", "reason", "raw_response"]
     assert items[:7] == [f"t.`{c}`" for c in columns[:7]]
@@ -432,13 +562,14 @@ def _severity_or_action(sql: str) -> str:
     return sql[sql.index("  CASE\n") : sql.index("  END,\n")]
 
 
-def test_the_classifier_parses_its_severity_as_the_metric_inserts_parse_an_action():
+@pytest.mark.parametrize("name", CLASSIFIER_INSERTS)
+def test_each_classifier_parses_its_severity_as_the_metric_inserts_parse_an_action(name):
     """The same agent_status handling and the same regex, on the Severity line: HIGH and LOW
     are the only values, and anything else is INVALID."""
     release = _severity_or_action(read(RELEASE_INSERT))
     expected = release.replace("Action:", "Severity:").replace("IN ('ROLLBACK', 'OBSERVE')", "IN ('HIGH', 'LOW')")
     assert "Severity:" in expected and "IN ('HIGH', 'LOW')" in expected
-    assert _severity_or_action(read(CLASSIFIER_INSERT)) == expected
+    assert _severity_or_action(read(name)) == expected
 
 
 def test_every_insert_parses_the_reason_the_same_way():
@@ -458,11 +589,12 @@ def test_every_insert_parses_the_reason_the_same_way():
     assert found == {True: {to_the_end}, False: {to_the_line_end}}
 
 
-def test_the_classifier_input_names_the_ticket_and_survives_a_null_text():
+@pytest.mark.parametrize("name", CLASSIFIER_INSERTS)
+def test_each_classifier_input_names_the_ticket_and_survives_a_null_text(name):
     """Its id, source, priority, subject and description, labelled as in the prompt examples.
     CONCAT returns null when any argument is null, so the two free-text columns fall back to
     N/A, as Last Change does in 4.3."""
-    sql = read(CLASSIFIER_INSERT)
+    sql = read(name)
     concat = sql[sql.index("  CONCAT(\n") : sql.index(")) AS a(")]
     for line in ("'TICKET ', t.`ticket_id`, ' from ', t.`source`, '\\n',",
                  "'Priority: ', t.`priority`, '\\n',",
@@ -484,7 +616,8 @@ def test_the_responder_answers_an_action_and_a_reason_and_never_a_target():
 
 def test_the_responder_rolls_back_a_release_then_scales_out_a_load_then_looks_upstream():
     """Spec decision 22: the rules in order, each on its cue. Every ticket it reads was already
-    classified HIGH, and the classifier's reason comes with it."""
+    classified HIGH, at any priority (D-089 decision 7), and the classifier's reason comes with
+    it."""
     prompt = read(AGENT_FILES[TICKET_RESPONDER])
     rules = ("1. ROLLBACK — ", "2. SCALE_OUT — ", "3. INVESTIGATE_UPSTREAM — ", "STRICT VALUES")
     rollback, scale_out, upstream, strict = (prompt.index(s) for s in rules)
@@ -495,18 +628,35 @@ def test_the_responder_rolls_back_a_release_then_scales_out_a_load_then_looks_up
         assert cue in prompt[scale_out:upstream], cue
     assert "payments fail at a payment provider or a payment gateway" in prompt[upstream:strict]
     assert "stop at the first one that matches" in prompt
-    assert "already been classified high severity by the classifier" in prompt
+    assert "already been classified high severity by a classifier" in prompt
     assert "Recommend the one action that fixes it fastest." in prompt
     assert "Use only what the ticket and the classifier say" in prompt[strict:]
 
 
-def test_the_responder_examples_are_approved_high_tickets_filled_in():
-    """One per action, each a really-HIGH P1 template the user approved (issue 03) that expects
-    that action, with its placeholders filled from their pools."""
+def test_the_responder_prompt_never_assumes_a_p1():
+    """D-089 decision 7: the responder answers the HIGH tickets from both lanes, P2 and P3 outages
+    too, so its role says the priority never changes the fix, and only the examples name a
+    priority."""
+    prompt = _agent_prompt(TICKET_RESPONDER)
+    role = prompt[prompt.index("\n---\n") :]
+    assert "Whatever priority its reporter gave it, it is an outage, and the priority never changes the fix." in role
+    assert not re.search(r"\bP[123]\b", role)
+
+
+def test_the_responder_examples_are_two_approved_p1_templates_and_a_p3_written_for_the_prompt():
+    """One per action. Two are really-HIGH P1 templates the user approved (issue 03) that expect
+    that action, with their placeholders filled from their pools. D-089 decision 7 made the third
+    a P3, an outage filed low, written for the prompt: no template, filled in or reworded."""
     examples = _ticket_examples(TICKET_RESPONDER)
-    assert sorted(action for action, *_ in examples) == sorted(ALLOWED_ANSWERS[TICKET_RESPONDER])
-    for action, template, _, _ in examples:
-        assert (template.priority, template.true_severity, template.expected_action) == ("P1", HIGH, action)
+    assert sorted(e.answer for e in examples) == sorted(ALLOWED_ANSWERS[TICKET_RESPONDER])
+    assert sorted(e.priority for e in examples) == ["P1", "P1", "P3"]
+    for example in examples:
+        if example.priority == "P1":
+            assert example.template, example.subject
+            assert (example.template.priority, example.template.true_severity) == ("P1", HIGH), example.subject
+            assert example.template.expected_action == example.answer, example.subject
+        else:
+            _assert_written_for_the_prompt(example)
 
 
 def test_each_responder_example_carries_a_triage_reason_the_classifier_would_give():
@@ -514,9 +664,9 @@ def test_each_responder_example_carries_a_triage_reason_the_classifier_would_giv
     who cannot buy or pay."""
     examples = _ticket_examples(TICKET_RESPONDER)
     assert examples
-    for action, _, triage, _ in examples:
-        assert triage, f"the {action} example has no Classifier said line"
-        assert "customers" in triage and re.search(r"\b(buy|pay)\b", triage), (action, triage)
+    for example in examples:
+        assert example.triage, f"the {example.answer} example has no Classifier said line"
+        assert "customers" in example.triage and re.search(r"\b(buy|pay)\b", example.triage), example.triage
 
 
 # The cue each action's example names in its Reason (spec decision 10): the release, the load,
@@ -527,14 +677,15 @@ RESPONDER_CUES = {ROLLBACK: "release", SCALE_OUT: "load", INVESTIGATE_UPSTREAM: 
 def test_each_responder_example_reason_names_its_cue():
     examples = _ticket_examples(TICKET_RESPONDER)
     assert examples
-    for action, _, _, reason in examples:
-        assert RESPONDER_CUES[action] in reason, (action, reason)
+    for example in examples:
+        assert RESPONDER_CUES[example.answer] in example.reason, (example.answer, example.reason)
 
 
 def test_the_responder_insert_turns_every_high_verdict_into_a_decision():
     """One statement, from ticket_triage into ticket_decisions (D-073). The HIGH filter is here,
-    as the release INSERT's is: 5.2 writes every verdict, and there is no high-severity topic.
-    The earliest offset and the filter below the join are checked with the other INSERTs."""
+    as the release INSERT's is: lab 5.2's router writes the INVALID verdicts to ticket_triage too
+    (D-089 decision 7). The earliest offset and the filter below the join are checked with the
+    other INSERTs."""
     sql = read(RESPONDER_INSERT)
     body = sql[sql.index("INSERT INTO") :]
     assert body.startswith("INSERT INTO `ticket_decisions`\nSELECT\n")
@@ -1217,7 +1368,7 @@ def test_no_4_3_insert_writes_a_ticket():
 
 @pytest.mark.parametrize("agent", sorted(AGENT_FILES))
 def test_prompt_allows_exactly_the_answers_the_scorer_accepts(agent):
-    """The Action line of a metric agent or the responder, the Severity line of the classifier."""
+    """The Action line of a metric agent or the responder, the Severity line of a classifier."""
     prompt = read(AGENT_FILES[agent])
     label = OUTPUT_LINES[agent][0].rstrip(":")
     stated = re.search(rf"the {label} line must be exactly ([^.]+)\.", prompt)
@@ -1255,10 +1406,11 @@ def test_insert_calls_its_own_agent_by_name_as_a_string(name):
 
 @pytest.mark.parametrize("name", FILTERED_INSERTS)
 def test_insert_filters_below_the_lateral_join(name):
-    """The agent must be called once per anomalous row (or HIGH verdict), not once per
-    window (or ticket): the WHERE sits in a derived table that is the left input of the
-    LATERAL join. (The classifier and the security agent have no filter: labs 5.1 and 6.1 already
-    kept only the P1s and the critical findings.)"""
+    """The agent must be called once per anomalous row (or ticket of its lane, or HIGH
+    verdict), not once per window (or ticket): the WHERE sits in a derived table that is the left
+    input of the LATERAL join, so a P2 or P3 ticket costs the P1 classifier no call, and the other
+    way round (D-089 decision 3). (The security agent has no filter: lab 6.1 already kept only the
+    critical findings.)"""
     _, table = INSERTS[name]
     sql = read(name)
     where = sql.index("WHERE")
@@ -1491,7 +1643,7 @@ def _named(text: str) -> set[str]:
 
 def test_the_column_comments_name_the_two_agents_that_write_and_nothing_else(table_sql):
     """Two agents write the table, one per use case (4.3, D-072). The ticket responder writes
-    ticket_decisions (D-073) and the classifier ticket_triage, never this table, so the
+    ticket_decisions (D-073) and the classifiers ticket_verdicts, never this table, so the
     comments name the two agents, their four triggers and their actions, and a window_end is
     only ever a window's."""
     assert _comment(table_sql, "agent_name") == f"{RELEASE_AGENT} or {HEALTH_AGENT}"

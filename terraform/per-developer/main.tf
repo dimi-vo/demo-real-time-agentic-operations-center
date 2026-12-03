@@ -3,7 +3,7 @@
 # developer (../modules/developer): a new, empty environment with a direct
 # EnvironmentAdmin role binding for the developer's own user account, and in it the
 # workshop (../modules/workshop_stack): a Kafka cluster, a Flink compute pool, the workshop's
-# fifteen tables and model, the INSERT that keeps the running score in progress (D-076),
+# sixteen tables and model, the INSERT that keeps the running score in progress (D-076),
 # and the Real-Time Context Engine on patch_decisions. Never the labs' statements, which
 # attendees write themselves: a demo environment, with them running, is ../demo/'s (D-084).
 #

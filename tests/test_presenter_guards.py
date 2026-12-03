@@ -163,7 +163,7 @@ def test_ops_sim_help_shows_presenter_as_a_shared_environment_flag(capsys):
 
 @pytest.fixture
 def fakes(install_fakes, monkeypatch):
-    """`install_fakes(module)` over all fifteen topics, with every client the command builds
+    """`install_fakes(module)` over all sixteen topics, with every client the command builds
     logged in `h.clients`: a FlinkSession, a Kafka admin, consumer or producer. A refusal leaves
     it empty."""
     from scripts.common import topics as topics_mod
@@ -199,7 +199,7 @@ def test_reset_all_refuses_with_a_shared_card_and_touches_nothing(fakes, tmp_pat
     assert "insert-progress" in h.session.statements
     assert state.read_text() == '{"incident_counter": 7}'  # the generator's state stays too
     # Why: every team's statements and topics. Instead: the scoped reset, or the presenter.
-    assert "every team's statements" in message and "15 topics" in message
+    assert "every team's statements" in message and "16 topics" in message
     assert "uv run reset --use-case <web-gateway|payments|checkout|code-security>" in message
     assert "--presenter" in message
 
@@ -208,7 +208,7 @@ def test_reset_all_goes_ahead_with_presenter_on_a_shared_card(fakes, tmp_path):
     h = fakes(reset_all)
     reset_all.main(["--creds", write_card(tmp_path, "SHARED.env", SHARED), "--presenter"])
     assert sorted(h.admin.emptied) == sorted(ALL_TOPICS)
-    assert len(h.session.submitted) == 7  # the five agents, the tool and the connection (D-085)
+    assert len(h.session.submitted) == 8  # the six agents, the tool and the connection (D-085, D-089)
 
 
 # Lab 6.2's connection as a team creates it: a CREATE that has COMPLETED.
@@ -234,7 +234,7 @@ def test_reset_all_presenter_on_a_shared_card_drops_the_connection_too(fakes, tm
 def test_reset_all_on_a_per_developer_card_still_drops_the_connection(fakes, tmp_path, capsys, text, presenter):
     h = fakes(reset_all, statements=[LAB_CONNECTION])
     reset_all.main(["--creds", write_card(tmp_path, "DEMO.env", text), *presenter])
-    assert len(h.session.submitted) == 7
+    assert len(h.session.submitted) == 8
     assert h.session.submitted[-1] == "DROP CONNECTION IF EXISTS `patch_agent_connection`;"
     out = capsys.readouterr().out
     assert "kept" not in out
@@ -309,13 +309,14 @@ def test_reset_with_a_use_case_goes_ahead_on_a_shared_card(fakes, tmp_path):
     h = fakes(
         reset,
         statements=[
-            {"name": "p1-filter", "sql": "INSERT INTO `p1_tickets` SELECT 1"},
+            {"name": "p1-lane", "sql": "INSERT INTO `ticket_verdicts` SELECT 1"},
+            {"name": "router", "sql": "EXECUTE STATEMENT SET BEGIN INSERT INTO `ticket_triage` SELECT 1; END;"},
             {"name": "insert-health", "sql": "INSERT INTO `service_health` SELECT 1"},
         ],
     )
     reset.main(["--creds", write_card(tmp_path, "SHARED.env", SHARED), "--use-case", "checkout"])
     assert set(h.session.statements) == {"insert-health"}  # payments' work stays
-    assert h.admin.emptied == ["p1_tickets", "ticket_triage"]
+    assert h.admin.emptied == ["ticket_verdicts", "ticket_triage", "ticket_backlog"]
 
 
 @pytest.mark.parametrize("text", PER_DEVELOPER_CARDS)

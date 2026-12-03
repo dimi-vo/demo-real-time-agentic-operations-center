@@ -13,12 +13,13 @@ the source of truth for `docs/data-flow.html`, the drawing, which
 | Purple dashed box, `external agent · A2A` tag | An agent outside Confluent Cloud, called over A2A |
 | Grey outlined box, `app` tag | A process outside Confluent Cloud: ops-sim, the ops wall, `evaluate` |
 | ○ outline circle | A Flink statement that joins topics (and windows and detects, or counts, as its caption says) |
-| ◇ outline diamond | A Flink statement that filters one topic into another |
+| ◇ outline diamond | A Flink statement that filters one topic into another, or routes one topic into two by a column (out of its top and bottom corners, with what goes each way captioned on its right) |
+| Caption on an edge | A filter inside the next statement's INSERT, not a statement of its own |
 | Coloured dashed outline | A use case; it wraps everything that belongs to it, and two outlines overlap where a topic belongs to both |
 | Faint solid outline, label on its edge | A group that is not a use case: the ground truth, and the score |
 | Faint solid frame | Confluent Cloud: everything inside it runs there |
 
-The ops wall reads every topic but `cve_findings`, so it has no edges. `evaluate` scores the agents' outputs against
+The ops wall reads every topic but `cve_findings`, `ticket_triage` and `ticket_backlog`, so it has no edges. `evaluate` scores the agents' outputs against
 `answer_key`.
 
 ## Outside Confluent Cloud
@@ -30,7 +31,8 @@ The ops wall reads every topic but `cve_findings`, so it has no edges. `evaluate
 - **patch agent** (`uv run patch-agent`, on the participant's laptop) patches a CVE when the
   security agent asks, and replies with the commit.
 - **ops wall · evaluate** read `answer_key`. The wall reads every other topic too but
-  `cve_findings`, and `progress` fills its score table.
+  `cve_findings`, `ticket_triage` and `ticket_backlog` (its ticket verdicts come from
+  `ticket_verdicts`), and `progress` fills its score table.
 
 ## The four use cases
 
@@ -59,14 +61,29 @@ Only anomalous windows reach the agent (not drawn, as above).
 ### checkout · support tickets
 
 ```
-support_tickets ─→ ◇ priority = P1 ─→ p1_tickets
-p1_tickets ─→ ticket_classifier [HIGH · LOW] ─→ ticket_triage
+support_tickets ─┬─ (priority = P1) ─→ p1_ticket_classifier [HIGH · LOW] ─────┐
+                 └─ (priority ≠ P1) ─→ non_p1_ticket_classifier [HIGH · LOW] ─┴─→ ticket_verdicts
+ticket_verdicts ─→ ◇ route by severity ─┬─ HIGH · INVALID ─→ ticket_triage
+                                        └─ LOW ────────────→ ticket_backlog
 ticket_triage ─→ ticket_responder [ROLLBACK · SCALE_OUT · INVESTIGATE_UPSTREAM] ─→ ticket_decisions
 ```
 
-Only HIGH verdicts reach the responder (not drawn). `ticket_decisions` is the responder's own
-table (D-073): each row is the ticket's time, id, source and subject, then the decision. ops-sim
-never reads it.
+Two lanes, one per SLA (D-089). Each classifier reads `support_tickets` itself: the P1 one with
+`priority = P1`, the non-P1 one with `priority ≠ P1`. Each filter is a WHERE inside the
+classifier's own INSERT, so the drawing shows it as a caption on the edge rather than as a
+diamond. Each classifier runs as its own Flink statement, so the P1s never wait behind the busier
+P2/P3 stream. Reporters over-prioritise in one lane and file real outages too low in the other.
+There is no `p1_tickets` any more.
+
+Both classifiers write every verdict to `ticket_verdicts`. A router then splits them: a single
+Flink statement set that sends HIGH and INVALID to `ticket_triage`, so a failed call never hides
+an outage, and LOW to `ticket_backlog`. The split happens after the agents rather than inside
+their INSERTs, for two reasons: an INSERT has exactly one target, and a statement set that
+repeated the agent call would run it once per INSERT. This way each ticket costs one model call.
+
+Only HIGH verdicts reach the responder (not drawn), whatever the ticket's priority.
+`ticket_decisions` is the responder's own table (D-073): each row is the ticket's time, id,
+source and subject, then the decision. ops-sim never reads it.
 
 ### Code security incidents · critical CVEs
 
@@ -129,7 +146,9 @@ ops-sim ─┤ │ service_deployments ┄┄ (band shared by web-gateway and pa
          │ │ service_metrics                                                   ▼      │   │ │
          │ └payments──────○ ── service_health ── health_agent ──────→ remediation_decisions ┘
          │                                                                      (2 overlap)
-         │  checkout:  support_tickets ◇ p1_tickets ▸ ticket_classifier ▸ ticket_triage ▸ ticket_responder ▸ ticket_decisions
+         │  checkout:          ┌─ P1 ─────▸ p1_ticket_classifier ─┐                  ┌▸ ticket_triage ▸ ticket_responder ▸ ticket_decisions
+         │    support_tickets ─┤                                   ├▸ ticket_verdicts ◇
+         │                     └─ non-P1 ▸ non_p1_ticket_classifier ┘                  └▸ ticket_backlog
          │  code security:  cve_scans ◇ cve_findings ◇ critical_cves ▸ security_agent ▸ patch_decisions ─┐
          │                                                                                               │
          │  ground truth:  answer_key ─┐     ⇅ (tab down)     score: the 3 decision tables ▸ ○ ▸ progress
@@ -141,8 +160,14 @@ ops-sim ─┤ │ service_deployments ┄┄ (band shared by web-gateway and pa
   `service_deployments` and `service_metrics`.
 - `remediation_decisions` sits on the right at payments' height. The web-gateway container
   reaches it with a tab down its right edge.
-- `ticket_decisions` sits in the same column at checkout's height, so the checkout container is
-  a plain rectangle.
+- checkout has two lanes (D-089).
+  - The P1 lane is on top: `p1_ticket_classifier`, and after the router `ticket_triage`, the
+    responder and `ticket_decisions`.
+  - The non-P1 lane is below: `non_p1_ticket_classifier`, and after the router `ticket_backlog`.
+  - `support_tickets`, `ticket_verdicts` and the router sit halfway between the lanes, because
+    each feeds both lanes or takes from both.
+- `ticket_decisions` sits in the same column as `remediation_decisions`, at the height of the P1
+  lane, so the checkout container is a plain rectangle.
 - The patch agent sits below the frame, under the security agent. The code security container
   dips through the frame's bottom edge to wrap it, passing beside the ground-truth strip.
 - ops wall · evaluate sits below the frame, under the ground-truth strip.

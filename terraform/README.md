@@ -20,7 +20,7 @@ All three roots build the workshop from one copy of every statement:
 
 | Folder | Purpose |
 |---|---|
-| `modules/workshop_stack/` | The workshop in a given environment: the cluster, the platform pool, the fifteen tables, the model, the progress `INSERT`, `patch_decisions`' Real-Time Context Engine topic, and with `deploy_labs` (only `demo/` sets it) the labs' 17 statements (`statements.tf`) |
+| `modules/workshop_stack/` | The workshop in a given environment: the cluster, the platform pool, the sixteen tables, the model, the progress `INSERT`, `patch_decisions`' Real-Time Context Engine topic, and with `deploy_labs` (only `demo/` sets it) the labs' 19 statements (`statements.tf`) |
 | `modules/developer/` | One person's environment and EnvironmentAdmin binding, with `workshop_stack` in it. `per-developer/` calls it once per email, `demo/` once |
 | `modules/tests/` | The modules' offline `terraform test` checks (every provider mocked) |
 

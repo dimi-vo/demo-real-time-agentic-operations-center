@@ -48,16 +48,17 @@ def test_the_source_topics_are_every_topic_the_generator_writes():
     assert written == set(SOURCE_TOPICS)
 
 
-def test_output_topics_are_exactly_the_nine_lab_tables():
-    # D-067's error rate; D-068's P1 tickets (lab 5.1) and the classifier's verdicts (lab 5.2);
-    # D-073's ticket decisions (lab 5.3); D-088's findings, each kept once, and D-070's critical
-    # findings (lab 6.1) and the security agent's decisions (lab 6.4).
+def test_output_topics_are_exactly_the_ten_lab_tables():
+    # D-067's error rate; D-089's verdicts (lab 5.1's two lanes) and the router's two queues (lab
+    # 5.2); D-073's ticket decisions (lab 5.3); D-088's findings, each kept once, and D-070's
+    # critical findings (lab 6.1) and the security agent's decisions (lab 6.4).
     assert set(OUTPUT_TOPICS) == {
         "service_error_rate",
         "service_health",
         "remediation_decisions",
-        "p1_tickets",
+        "ticket_verdicts",
         "ticket_triage",
+        "ticket_backlog",
         "ticket_decisions",
         "cve_findings",
         "critical_cves",
@@ -75,9 +76,9 @@ def run_reset(install_fakes):
     return run
 
 
-def test_empties_all_fifteen_topics(run_reset):
-    # The five source topics, the nine output topics and progress, the running score (D-076).
-    assert len(ALL_TOPICS) == 15
+def test_empties_all_sixteen_topics(run_reset):
+    # The five source topics, the ten output topics and progress, the running score (D-076).
+    assert len(ALL_TOPICS) == 16
     h = run_reset()
     assert sorted(h.admin.emptied) == sorted(ALL_TOPICS)
     # The decision topics too, with delete-records: they keep delete cleanup, and reset-all deletes
@@ -102,15 +103,16 @@ def test_stops_the_progress_insert_and_says_the_platform_team_must_re_apply(run_
 
 
 def test_drops_the_agents_then_the_tool_then_the_connection_and_never_a_table(run_reset):
-    # CREATE AGENT, TOOL and CONNECTION have no IF NOT EXISTS: labs 4.2, 5.2, 5.3, 6.2 and 6.3
+    # CREATE AGENT, TOOL and CONNECTION have no IF NOT EXISTS: labs 4.2, 5.1, 5.3, 6.2 and 6.3
     # could not run again otherwise. security_agent uses patch_agent_tool, which uses
     # patch_agent_connection, so each goes before what it uses (D-070).
     h = run_reset()
     assert h.session.submitted == [
         "DROP AGENT IF EXISTS `release_agent`;",
         "DROP AGENT IF EXISTS `health_agent`;",
-        "DROP AGENT IF EXISTS `ticket_classifier`;",
+        "DROP AGENT IF EXISTS `p1_ticket_classifier`;",
         "DROP AGENT IF EXISTS `ticket_responder`;",
+        "DROP AGENT IF EXISTS `non_p1_ticket_classifier`;",
         "DROP AGENT IF EXISTS `security_agent`;",
         "DROP TOOL IF EXISTS `patch_agent_tool`;",
         "DROP CONNECTION IF EXISTS `patch_agent_connection`;",
@@ -144,9 +146,9 @@ def test_a_drop_that_fails_is_a_problem_and_the_rest_are_still_dropped(install_f
         reset.main(["--creds", h.card])
     assert exit_.value.code == 1
     out = capsys.readouterr().out
-    assert len(h.session.submitted) == 7
+    assert len(h.session.submitted) == 8
     assert f"  {failing}: FAILED" in out
-    assert out.count(": dropped") == 6
+    assert out.count(": dropped") == 7
     assert f"Reset finished with problems: drop {failing}" in out
     assert sorted(h.admin.emptied) == sorted(ALL_TOPICS)
 
@@ -155,8 +157,8 @@ def test_the_next_steps_name_every_insert_and_agent_lab_in_order(run_reset, caps
     run_reset()
     out = capsys.readouterr().out
     tail = out[out.index("Reset complete.") :]
-    assert "INSERTs (2.2, 2.5, 4.3, 5.1, 5.2, 5.3, 6.1 and 6.4)" in tail
-    assert "create the agents again in labs 4.2, 5.2, 5.3, 6.2 (the patch agent's connection and tool) and 6.3" in tail
+    assert "INSERTs (2.2, 2.5, 4.3, 5.1, 5.2's router, 5.3, 6.1 and 6.4)" in tail
+    assert "create the agents again in labs 4.2, 5.1, 5.3, 6.2 (the patch agent's connection and tool)\nand 6.3" in tail
 
 
 def test_stops_running_statements_before_emptying_any_topic(run_reset):

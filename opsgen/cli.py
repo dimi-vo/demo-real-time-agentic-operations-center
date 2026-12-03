@@ -12,9 +12,9 @@ payments gets bad deploys and upstream drops from the shared schedule (D-068); w
 deploys on its own clock, and about 4 in 7 of its deploys are bad: they fail 40 % of requests
 (D-067). Those two produce the metrics and deploys. checkout produces support tickets instead,
 and no metrics, deploys or incidents (D-068): about 4 a minute from the first second, from
-Zendesk and ServiceNow, P1 30 %, P2 30 %, P3 40 %, and half the P1s really HIGH. Each HIGH one
-gets a record in `answer_key` (`opsgen/tickets.py`). `--dry-run` prints a line per ticket, with
-its truth set apart.
+Zendesk and ServiceNow, P1 30 %, P2 30 %, P3 40 %, half the P1s really HIGH and a tenth of the
+P2s and P3s too (D-089). Each HIGH one gets a record in `answer_key` (`opsgen/tickets.py`).
+`--dry-run` prints a line per ticket, with its truth set apart.
 
 A scanner also reports CVE findings in River Shop's repositories (D-070): about 4 new ones a
 minute, 30 % of them critical (CVSS 9.0 or more), and half the critical ones worth patching. It

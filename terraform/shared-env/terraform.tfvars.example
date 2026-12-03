@@ -36,5 +36,5 @@ teams = [
 # Lightning Tables are available there (AWS only, ~11 regions). flink_max_cfu is
 # the ceiling for each pool, the platform pool included.
 # region           = "us-east-1"
-# flink_max_cfu    = 10
+# flink_max_cfu    = 50
 # csp_hosted_model = "anthropic.claude-haiku-4-5"

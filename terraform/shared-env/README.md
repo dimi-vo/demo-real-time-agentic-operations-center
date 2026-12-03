@@ -8,7 +8,7 @@ the workshop; this guide links to its checks rather than repeating them (D-079).
 ## What this is
 
 This Terraform root builds **one environment for every team**: one Kafka cluster, one set of
-the fifteen tables, one model and one progress `INSERT`, the running score. Each team gets its
+the sixteen tables, one model and one progress `INSERT`, the running score. Each team gets its
 own Flink compute pool for its own statements, and every participant is **EnvironmentAdmin**
 on the environment. Each team takes one use case and writes that use case's labs.
 
@@ -86,8 +86,9 @@ The per-developer guide's checks apply here, with a few differences:
   that isn't a user fails the plan; this root never invites anyone.
 - **Quotas:** its [step 4](../per-developer/README.md#4-check-your-quotas), with N = 1: one environment and
   one cluster. **Also check the Flink limits.** Each pool gets `max_cfu = flink_max_cfu`
-  (default 10), and there are `len(teams) + 1` pools in one environment and region: with three
-  teams, that is 4 pools with a ceiling of 10 CFUs each. Check the org's quotas on compute pools
+  (default 50, D-089), and there are `len(teams) + 1` pools in one environment and region: with
+  three teams, that is 4 pools with a ceiling of 50 CFUs each, 200 in all. Not checked yet:
+  whether that fits your organization's Flink quota. Check the org's quotas on compute pools
   and CFUs for that environment and region before the apply. Not checked yet: which quota codes
   cover these. If `confluent service-quota list organization` doesn't show them, ask Confluent
   Support or your account team.
@@ -167,17 +168,17 @@ terraform apply terraform.tfplan
 rm terraform.tfplan
 ```
 
-**`terraform plan`** ends with `Plan: N to add, 0 to change, 0 to destroy.`, where **N is 22,
+**`terraform plan`** ends with `Plan: N to add, 0 to change, 0 to destroy.`, where **N is 25,
 plus one per team and one per participant**:
 
 1. One environment, with the Stream Governance Essentials package
-2. The 21 resources of `modules/workshop_stack`: the cluster, the platform pool, the 60-second
-   pause, the seventeen platform statements and the Real-Time Context Engine topic (items 4 to 24
+2. The 24 resources of `modules/workshop_stack`: the cluster, the platform pool, the 60-second
+   pause, the twenty platform statements and the Real-Time Context Engine topic (items 4 to 27
    of the per-developer [list](../per-developer/README.md#7-create-the-instructors-environments))
 3. One Flink compute pool per team, `RIVER-OOPS-DEMO-<team>-pool`
 4. One `EnvironmentAdmin` role binding per participant, on their user directly
 
-With `terraform.tfvars.example`'s three teams and two emails, that is 27. The count is worked out from the code, not from a
+With `terraform.tfvars.example`'s three teams and two emails, that is 30. The count is worked out from the code, not from a
 live plan.
 
 It fails before creating anything if your key or secret is wrong, an email isn't a user, the
@@ -225,7 +226,7 @@ Participants, each EnvironmentAdmin on the environment (2):
 must exist and have a registered schema: the topics stay empty until the presenter starts
 `ops-sim`, so a registered schema, not messages, is what proves the `CREATE TABLE` ran.
 
-Of the seventeen statements, sixteen should be `COMPLETED` and `insert-progress` `RUNNING`, all
+Of the twenty statements, nineteen should be `COMPLETED` and `insert-progress` `RUNNING`, all
 on the platform pool.
 
 Then tell everyone the environment's name and Console URL, and tell each team its pool's name
@@ -306,8 +307,11 @@ wall, and in `--use-case`.
 |---|---|---|---|
 | `web-gateway` | 2.2, 4.2's release agent, its 4.3 `INSERT` | `service_error_rate`; its own keys in `remediation_decisions` | `release_agent` |
 | `payments` (the joker) | 2.3 to 2.5, 4.2's health agent, its 4.3 `INSERT` | `service_health`; its own keys in `remediation_decisions` | `health_agent` |
-| `checkout` | 5.1 to 5.3 | `p1_tickets`, `ticket_triage`, `ticket_decisions` | `ticket_classifier`, `ticket_responder` |
+| `checkout` | 5.1 to 5.3 | `ticket_verdicts`, `ticket_triage`, `ticket_backlog`, `ticket_decisions` | `p1_ticket_classifier`, `non_p1_ticket_classifier`, `ticket_responder` |
 | `code-security` | 6.1 to 6.4 | `cve_findings`, `critical_cves`, `patch_decisions` | `patch_agent_connection`, `patch_agent_tool`, `security_agent` |
+
+**checkout creates its three agents once** (D-089): one person runs each `CREATE AGENT`, 5.1's
+two and 5.3's, for the team, since the environment holds one of each.
 
 **code-security creates lab 6.2's connection itself** (D-085). One person runs 6.2, both
 statements, once for the team: the environment holds one connection and one tool. Its endpoint
@@ -329,7 +333,7 @@ It does what the plain reset does, for one use case only:
 |---|---|---|---|
 | `web-gateway` | `INSERT INTO service_error_rate`; the `INSERT INTO remediation_decisions` that names `release_agent`; `CREATE AGENT release_agent` | `release_agent` | empties `service_error_rate`; tombstones web-gateway's keys in `remediation_decisions` |
 | `payments` | `INSERT INTO service_health`; the `INSERT INTO remediation_decisions` that names `health_agent`; `CREATE AGENT health_agent` | `health_agent` | empties `service_health`; tombstones payments' keys in `remediation_decisions` |
-| `checkout` | the `INSERT`s into `p1_tickets`, `ticket_triage` and `ticket_decisions`; both `CREATE AGENT`s | `ticket_classifier`, `ticket_responder` | empties `p1_tickets` and `ticket_triage`; tombstones all of `ticket_decisions` |
+| `checkout` | the `INSERT`s into `ticket_verdicts` and `ticket_decisions`; 5.2's router, whose statement set inserts into `ticket_triage` and `ticket_backlog`; the three `CREATE AGENT`s | `p1_ticket_classifier`, `non_p1_ticket_classifier`, `ticket_responder` | empties `ticket_verdicts`, `ticket_triage` and `ticket_backlog`; tombstones all of `ticket_decisions` |
 | `code-security` | the `INSERT`s into `cve_findings`, `critical_cves` and `patch_decisions`; `CREATE CONNECTION`, `CREATE TOOL` and `CREATE AGENT` | `security_agent`, `patch_agent_tool`, `patch_agent_connection` | empties `cve_findings` and `critical_cves`; tombstones all of `patch_decisions` |
 
 - **It cleans up your team's work on that use case, and your teammates' too,** by design:
@@ -394,7 +398,7 @@ team uses yours, the patch agent behind its tunnel. Your email must be in `parti
    on a second device.
 6. **Never run `reset-all` during the workshop.** It stops every running statement in the
    environment, every team's and the progress `INSERT`, drops every agent, the tool and the
-   connection, and empties all fifteen topics. `uv run reset-all --presenter` is for afterwards only. The platform team then re-applies,
+   connection, and empties all sixteen topics. `uv run reset-all --presenter` is for afterwards only. The platform team then re-applies,
    which starts the progress `INSERT` again. If it had gone `FAILED`, add
    `-replace='module.workshop_stack.confluent_flink_statement.insert_progress'` to the plan.
    Your own plain `uv run reset` refuses too: it has no `--presenter`.

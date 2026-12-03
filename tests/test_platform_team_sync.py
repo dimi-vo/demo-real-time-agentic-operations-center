@@ -1,10 +1,11 @@
 """terraform/ must work when copied out of the repo, so its workshop_stack module
-carries its own copies of the sixteen CREATE TABLE statements (five source tables, answer_key
-the one answer key since D-076, nine output tables, cve_findings the last to come, D-088,
-progress, the running score, D-076, and hackathon_ready, the setup check), of the
-progress INSERT (D-076), of the setup check's INSERT and of the labs' seventeen statements
-(D-069; section 4's four are one agent and one INSERT per use case, D-072, and section 6's six
-come from D-070 and D-088).
+carries its own copies of the seventeen CREATE TABLE statements (five source tables, answer_key
+the one answer key since D-076, ten output tables, checkout's four from D-073 and D-089,
+cve_findings from D-088, progress, the running score, D-076, and hackathon_ready, the setup
+check), of the progress INSERT (D-076), of the setup check's INSERT and of the labs' nineteen
+statements (D-069; section 4's four are one agent and one INSERT per use case, D-072, section
+5's seven two classifier lanes and a router, D-089, and section 6's six come from D-070 and
+D-088).
 This test keeps those copies in step with the single source of truth in sql/ (the tables
 with whitespace normalized, the INSERTs and agents character for character, apart from lab
 6.2's endpoint, which is patch_agent_url), the labs' statements behind deploy_labs and the
@@ -32,8 +33,9 @@ COPIED_TABLES = (
     ("service_error_rate", "sql/web-gateway/sink_service_error_rate.sql"),  # D-067
     ("service_health", "sql/payments/sink_service_health.sql"),
     ("remediation_decisions", "sql/sink_remediation_decisions.sql"),
-    ("p1_tickets", "sql/checkout/sink_p1_tickets.sql"),  # D-068: labs 5.1 and 5.2
-    ("ticket_triage", "sql/checkout/sink_ticket_triage.sql"),
+    ("ticket_verdicts", "sql/checkout/sink_ticket_verdicts.sql"),  # D-089: lab 5.1's two lanes, read by 5.2
+    ("ticket_triage", "sql/checkout/sink_ticket_triage.sql"),  # D-089: the router's HIGH and INVALID
+    ("ticket_backlog", "sql/checkout/sink_ticket_backlog.sql"),  # D-089: the router's LOW
     ("ticket_decisions", "sql/checkout/sink_ticket_decisions.sql"),  # D-073: lab 5.3
     ("cve_findings", "sql/code-security/sink_cve_findings.sql"),  # D-088: lab 6.1, both statements
     ("critical_cves", "sql/code-security/sink_critical_cves.sql"),  # D-070: labs 6.1 and 6.4
@@ -51,7 +53,8 @@ COPIED_PLATFORM_STATEMENTS = (
 
 # (resource, the sql/ file its statement is copied from), in lab order (D-069). Lab 6.1's file
 # holds two statements, the deduplication and then the filter (D-088), and lab 6.2's two, the
-# connection and then the tool (D-070), so each is listed twice, in the file's order.
+# connection and then the tool (D-070), so each is listed twice, in the file's order. Lab 5.2's
+# router is one statement, a statement set that holds two INSERTs (D-089).
 COPIED_LAB_STATEMENTS = (
     ("insert_service_error_rate", "sql/web-gateway/2.2_service_error_rate.sql"),
     ("insert_service_health", "sql/payments/2.5_service_health.sql"),
@@ -59,11 +62,13 @@ COPIED_LAB_STATEMENTS = (
     ("create_health_agent", "sql/payments/4.2_health_agent.sql"),  # D-072: one agent per use case
     ("insert_release_agent", "sql/web-gateway/4.3_insert_release_agent.sql"),
     ("insert_health_agent", "sql/payments/4.3_insert_health_agent.sql"),
-    ("insert_p1_tickets", "sql/checkout/5.1_p1_tickets.sql"),
-    ("create_ticket_classifier", "sql/checkout/5.2_ticket_classifier.sql"),
-    ("insert_ticket_classifier", "sql/checkout/5.2_insert_ticket_classifier.sql"),
-    ("create_ticket_responder", "sql/checkout/5.3_ticket_responder.sql"),
-    ("insert_ticket_responder", "sql/checkout/5.3_insert_ticket_responder.sql"),
+    ("create_p1_ticket_classifier", "sql/checkout/5.1.0_p1_ticket_classifier.sql"),  # D-089: the P1 lane
+    ("create_non_p1_ticket_classifier", "sql/checkout/5.1.1_non_p1_ticket_classifier.sql"),  # the second lane
+    ("insert_p1_ticket_classifier", "sql/checkout/5.1.2_insert_p1_ticket_classifier.sql"),
+    ("insert_non_p1_ticket_classifier", "sql/checkout/5.1.3_insert_non_p1_ticket_classifier.sql"),
+    ("insert_ticket_triage_and_backlog", "sql/checkout/5.2_ticket_triage_and_backlog.sql"),  # the router
+    ("create_ticket_responder", "sql/checkout/5.3.0_ticket_responder.sql"),
+    ("insert_ticket_responder", "sql/checkout/5.3.1_insert_ticket_responder.sql"),
     ("insert_cve_findings", "sql/code-security/6.1_cve_findings_and_critical_cves.sql"),  # D-088
     ("insert_critical_cves", "sql/code-security/6.1_cve_findings_and_critical_cves.sql"),  # D-070
     ("create_patch_agent_connection", "sql/code-security/6.2_patch_agent_tool.sql"),
@@ -117,7 +122,7 @@ def test_statements_tf_matches_sql_source(table, sql_path):
     )
 
 
-def test_all_sixteen_tables_are_present():
+def test_all_seventeen_tables_are_present():
     assert set(_heredoc_tables()) == {
         "service_metrics",
         "service_deployments",
@@ -127,8 +132,9 @@ def test_all_sixteen_tables_are_present():
         "service_error_rate",
         "service_health",
         "remediation_decisions",
-        "p1_tickets",
+        "ticket_verdicts",
         "ticket_triage",
+        "ticket_backlog",
         "ticket_decisions",
         "cve_findings",
         "critical_cves",
@@ -136,6 +142,7 @@ def test_all_sixteen_tables_are_present():
         "progress",
         "hackathon_ready",
     }
+    assert "p1_tickets" not in STATEMENTS_TF.read_text()  # D-089: each classifier reads support_tickets
 
 
 _RESOURCE = re.compile(r'^resource "(\w+)" "(\w+)" \{$', re.MULTILINE)
@@ -157,16 +164,20 @@ def _resource_bodies() -> dict[str, str]:
     return _bodies("confluent_flink_statement")
 
 
-_LAB_STATEMENT_START = re.compile(r"^(?:INSERT INTO|CREATE AGENT|CREATE CONNECTION|CREATE TOOL) ", re.MULTILINE)
+# A statement set's INSERTs are indented inside it, so they never start a statement of their own.
+_LAB_STATEMENT_START = re.compile(
+    r"^(?:(?:INSERT INTO|CREATE AGENT|CREATE CONNECTION|CREATE TOOL) |EXECUTE STATEMENT SET\n)", re.MULTILINE
+)
 
 
 def _lab_statements_from_sql(path: Path) -> list[str]:
     """The statements in a lab's sql/ file, in order: each from its first line (INSERT INTO,
-    CREATE AGENT, CREATE CONNECTION or CREATE TOOL, after the leading -- comments) to the
-    next one's, or to the end of the file, without the blank lines between them."""
+    CREATE AGENT, CREATE CONNECTION, CREATE TOOL or EXECUTE STATEMENT SET, after the leading --
+    comments) to the next one's, or to the end of the file, without the blank lines between
+    them."""
     text = path.read_text()
     starts = [m.start() for m in _LAB_STATEMENT_START.finditer(text)]
-    assert starts, f"no INSERT INTO, CREATE AGENT, CREATE CONNECTION or CREATE TOOL statement in {path.name}"
+    assert starts, f"no INSERT INTO, CREATE AGENT, CREATE CONNECTION, CREATE TOOL or statement set in {path.name}"
     ends = [*starts[1:], len(text)]
     return [text[start:end].rstrip("\n") + "\n" for start, end in zip(starts, ends, strict=True)]
 
@@ -203,7 +214,8 @@ def test_each_lab_statement_is_an_exact_copy_of_its_sql_file(resource, sql_path)
 
 def test_every_statement_of_a_copied_lab_file_is_copied():
     """D-088: lab 6.1 holds two statements, so it is two heredocs, the deduplication and then the
-    filter. D-070: so does lab 6.2, the connection and then the tool. Every other file holds one."""
+    filter. D-070: so does lab 6.2, the connection and then the tool. Every other file holds one,
+    lab 5.2's router too: one statement set, both its INSERTs in one heredoc (D-089)."""
     for sql_path in dict.fromkeys(p for _, p in COPIED_STATEMENTS):
         copies = [r for r, p in COPIED_STATEMENTS if p == sql_path]
         assert len(_lab_statements_from_sql(ROOT / sql_path)) == len(copies), sql_path
@@ -214,6 +226,9 @@ def test_every_statement_of_a_copied_lab_file_is_copied():
         "CREATE CONNECTION `patch_agent_connection`",
         "CREATE TOOL `patch_agent_tool`",
     ]
+    [router] = _lab_statements_from_sql(ROOT / "sql/checkout/5.2_ticket_triage_and_backlog.sql")
+    assert router.startswith("EXECUTE STATEMENT SET\nBEGIN\n  INSERT INTO `ticket_triage`\n")
+    assert "\n  INSERT INTO `ticket_backlog`\n" in router and router.endswith("\nEND;\n")
 
 
 def test_the_patch_agent_url_is_lab_6_2s_endpoint():
@@ -282,15 +297,16 @@ def test_the_setup_check_runs_in_every_environment_and_keeps_its_record():
 def test_the_statements_run_one_after_another_sources_then_outputs_then_the_model_then_the_labs():
     """D-037: one chain, each statement waiting for the one before. D-068: the sources first
     (D-076's answer_key where service_incidents was, D-070's cve_scans after the tickets),
-    then the output tables in the order the labs fill them (D-073's ticket_decisions after
-    ticket_triage, then D-088's cve_findings and D-070's two), D-076's progress, the model, the
-    progress INSERT, which reads answer_key and the three decision tables, and the setup check's
-    table and INSERT. D-069: then the labs' statements, in lab order, section 6's six after 5.3's
-    INSERT (D-070), 6.1's deduplication first (D-088).
+    then the output tables in the order the labs fill them (D-089's ticket_verdicts, then the
+    router's ticket_triage and ticket_backlog, D-073's ticket_decisions, then D-088's
+    cve_findings and D-070's two), D-076's progress, the model, the progress INSERT, which reads
+    answer_key and the three decision tables, and the setup check's table and INSERT. D-069: then
+    the labs' statements, in lab order, section 5's seven in the order of their file numbers and
+    section 6's six after 5.3's INSERT (D-070, D-089), 6.1's deduplication first (D-088).
 
     D-079: the chain holds when lab 6.2's connection is created on its own, too. Terraform
     orders on the resource blocks, and a block with count 0 is still a node in its graph, so the
-    connection waits for insert_hackathon_ready through the thirteen empty lab statements before it."""
+    connection waits for insert_hackathon_ready through the fifteen empty lab statements before it."""
     bodies = _resource_bodies()
     after = {}
     for name, body in bodies.items():
@@ -309,8 +325,9 @@ def test_the_statements_run_one_after_another_sources_then_outputs_then_the_mode
         "create_service_error_rate_table",
         "create_service_health_table",
         "create_remediation_decisions_table",
-        "create_p1_tickets_table",
+        "create_ticket_verdicts_table",
         "create_ticket_triage_table",
+        "create_ticket_backlog_table",
         "create_ticket_decisions_table",
         "create_cve_findings_table",
         "create_critical_cves_table",
@@ -349,6 +366,6 @@ def test_no_statement_sets_a_name():
     time. A fixed name stays taken by a statement an earlier attempt left outside the state,
     and the re-run fails with 409 "already exists"."""
     bodies = _resource_bodies()
-    assert len(bodies) == 36
+    assert len(bodies) == 39
     for resource, body in bodies.items():
         assert "statement_name" not in body, resource

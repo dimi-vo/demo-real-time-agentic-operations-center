@@ -2,11 +2,11 @@
 and check the environment is ready.
 
 The platform team already built the environment (cluster, Flink pool, the five source
-tables, the nine output tables, `progress` and the INSERT that keeps the running score in it,
+tables, the ten output tables, `progress` and the INSERT that keeps the running score in it,
 the model). This deploy runs no Terraform: it mints a
 Global key with the Confluent CLI (as the logged-in developer), uses it to mint a Kafka
 and a Schema Registry key over REST, writes the credential card, and verifies that all
-fifteen tables and `llm_textgen_model` exist. Key IDs are recorded in deployment.env the moment
+sixteen tables and `llm_textgen_model` exist. Key IDs are recorded in deployment.env the moment
 each exists; a run that stops before the card is written deletes the keys it minted, so
 a premature run never burns a Global-key slot.
 
@@ -37,7 +37,7 @@ KEY_LOCATION = "Console → API keys → My account"
 MODEL_NAME = "llm_textgen_model"
 # Each table is its topic's: the generator writes the sources, the labs fill the outputs with
 # INSERT statements, and the platform's own INSERT keeps the running score in progress (D-076);
-# the platform team's Terraform creates all fifteen (D-050, D-068, D-070, D-073, D-076, D-088). The
+# the platform team's Terraform creates all sixteen (D-050, D-068, D-070, D-073, D-076, D-088, D-089). The
 # lists are `reset`'s (scripts/common/topics.py).
 SOURCE_TABLES = SOURCE_TOPICS
 OUTPUT_TABLES = OUTPUT_TOPICS

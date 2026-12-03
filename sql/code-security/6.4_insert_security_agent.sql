@@ -41,7 +41,7 @@
 -- letters to match, each quote doubled inside the SQL string.
 --
 -- CONCAT returns null when any argument is null, and the agent would get no finding to read,
--- so each text column falls back to N/A, as in 5.2. The score needs none: 6.1 copies only
+-- so each text column falls back to N/A, as in 5.1. The score needs none: 6.1 copies only
 -- scores of 9.0 and above, never a null one.
 --
 -- Running it twice calls the agent, and the patch agent, twice for every finding, but a second

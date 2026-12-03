@@ -12,8 +12,8 @@
 -- (D-076; it replaces service_incidents, ticket_answer_key and cve_answer_key): one record for
 -- everything that should reach its use case's decisions table, with the action it should get
 -- there. That is every injected incident (web-gateway and payments), every truly HIGH ticket
--- (always a P1) and every critical finding (CVSS 9.0 or more), PATCH and DISMISS alike, since
--- each one reaches patch_decisions.
+-- (at any priority, D-089) and every critical finding (CVSS 9.0 or more), PATCH and DISMISS
+-- alike, since each one reaches patch_decisions.
 --
 -- Anomalies only, so a record's absence says the item is a negative: a ticket with no record
 -- is LOW, and a finding with no record is not critical (which cve_scans shows too). The

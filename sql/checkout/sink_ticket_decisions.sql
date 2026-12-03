@@ -3,7 +3,7 @@
 -- SINGLE SOURCE OF TRUTH for the ticket_decisions schema. The platform team's Terraform
 -- (platform-team/modules/workshop_stack/statements.tf) creates this table together with the
 -- others, so it exists before section 5. Lab 5.3 writes it: the responder agent's answer for
--- each ticket_triage row the classifier called HIGH, one row per ticket. ops-wall and
+-- each ticket_triage row a classifier called HIGH, one row per ticket. ops-wall and
 -- `uv run evaluate` read it. ops-sim does not: a ticket is about checkout, which never has an
 -- incident, so nothing the responder answers changes the simulation. (D-050, D-068, D-073)
 --
@@ -14,9 +14,9 @@
 -- security agent got its own patch_decisions for the same reason (D-070).
 --
 -- The ticket comes first, copied from ticket_triage: enough to say which ticket, from where,
--- about what, without a join. Not service_name (always checkout) or priority (always P1), and
--- not the description or the classifier's reason, which ticket_triage holds for the same
--- ticket_id. Then the decision: action is ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM when the
+-- about what, without a join. Not service_name (always checkout), and not the priority, the
+-- description or the classifier's reason, which ticket_triage holds for the same ticket_id: the
+-- ops wall and `uv run evaluate` know each ticket's priority from support_tickets (D-089). Then the decision: action is ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM when the
 -- call succeeded and the answer parsed to one of them, and INVALID otherwise (never null, like
 -- ticket_triage.severity); reason is the responder's explanation; raw_response keeps the full
 -- answer. Nothing here says what the ticket really called for: that is in answer_key (D-076),

@@ -1,13 +1,13 @@
 """Kafka → OpsWallState consumer threads, one per topic.
 
-The dashboard reads fourteen topics with the keys on the attendee's credential card:
+The dashboard reads thirteen topics with the keys on the attendee's credential card:
 ``service_deployments`` and ``progress`` (keyed upserts, from earliest), ``service_health``,
 ``service_error_rate`` (lab 2.2, D-067), ``remediation_decisions`` and ``answer_key``
 (from ~10 min ago by timestamp), ``service_metrics`` (from ~11 min ago by timestamp:
-the chart's 10 minutes plus the margin the state keeps, D-061), checkout's four ticket
-topics, ``support_tickets``, ``p1_tickets`` (lab 5.1), ``ticket_triage`` (lab 5.2) and
-``ticket_decisions`` (lab 5.3, D-073), from ~10 min ago by timestamp (D-068), and the three
-topics of the code security incidents, ``cve_scans``, ``critical_cves`` (lab 6.1) and
+the chart's 10 minutes plus the margin the state keeps, D-061), checkout's three ticket
+topics, ``support_tickets``, ``ticket_verdicts`` (lab 5.1, both classifier lanes,
+D-089) and ``ticket_decisions`` (lab 5.3, D-073), from ~10 min ago by timestamp (D-068), and
+the three topics of the code security incidents, ``cve_scans``, ``critical_cves`` (lab 6.1) and
 ``patch_decisions`` (lab 6.4), from ~10 min ago by timestamp (D-070). ``answer_key`` is the
 one answer key for every use case (D-076; it replaced ``service_incidents``,
 ``ticket_answer_key`` and ``cve_answer_key``), so one thread and one applier take the ground
@@ -64,8 +64,9 @@ DECISIONS_TOPIC = "remediation_decisions"
 ANSWER_KEY_TOPIC = "answer_key"  # the ground truth of every use case (D-076)
 METRICS_TOPIC = "service_metrics"
 TICKETS_TOPIC = "support_tickets"
-P1_TICKETS_TOPIC = "p1_tickets"
-TRIAGE_TOPIC = "ticket_triage"
+# Every verdict of both classifier lanes (D-089). Lab 5.2's router splits it into ticket_triage and
+# ticket_backlog, which the wall doesn't read: they hold the same verdicts, by severity.
+VERDICTS_TOPIC = "ticket_verdicts"
 TICKET_DECISIONS_TOPIC = "ticket_decisions"
 CVE_SCANS_TOPIC = "cve_scans"
 CRITICAL_CVES_TOPIC = "critical_cves"
@@ -260,7 +261,7 @@ def _tail(
 
 
 def start_threads(state: OpsWallState, card: dict[str, str], stop: threading.Event) -> list[threading.Thread]:
-    """Start fourteen daemon consumer threads and return them, each attached from its usual
+    """Start thirteen daemon consumer threads and return them, each attached from its usual
     starting point."""
     sr = _schema_registry(card)
 
@@ -272,11 +273,11 @@ def start_threads(state: OpsWallState, card: dict[str, str], stop: threading.Eve
     # earliest offset, as service_deployments is: its latest record per key is the score.
     # The keys of answer_key and the other ticket and finding topics are raw strings or none, not
     # Avro, and nothing deletes their records. A decision's Kafka timestamp is when the agent
-    # answered; a p1_tickets record's is when the classifier's run starts, and a ticket_triage
-    # record's when it ends (D-068), as a ticket_decisions record's is when the responder's run
-    # ends (D-073: without it the responder's answer falls back to the ticket's creation, and its
-    # bar and the time to remediate break); a critical_cves record's is when the security agent's
-    # run starts, and a patch_decisions record's when it ends (D-070).
+    # answered; a support_tickets record's is when its classifier's run starts, in either lane, and
+    # a ticket_verdicts record's when it ends (D-068, D-089), as a ticket_decisions record's is when
+    # the responder's run ends (D-073: without it the responder's answer falls back to the ticket's
+    # creation, and its bar and the time to remediate break); a critical_cves record's is when the
+    # security agent's run starts, and a patch_decisions record's when it ends (D-070).
     topics = [
         (
             DEPLOYMENTS_TOPIC,
@@ -331,21 +332,13 @@ def start_threads(state: OpsWallState, card: dict[str, str], stop: threading.Eve
             state.apply_ticket,
             lambda c: _assign_from_timestamp(c, TICKETS_TOPIC, STARTUP_BACKREAD_SECONDS),
             False,
-            False,
-            None,
-        ),
-        (
-            P1_TICKETS_TOPIC,
-            state.apply_p1_ticket,
-            lambda c: _assign_from_timestamp(c, P1_TICKETS_TOPIC, STARTUP_BACKREAD_SECONDS),
-            False,
             True,
             None,
         ),
         (
-            TRIAGE_TOPIC,
-            state.apply_triage,
-            lambda c: _assign_from_timestamp(c, TRIAGE_TOPIC, STARTUP_BACKREAD_SECONDS),
+            VERDICTS_TOPIC,
+            state.apply_verdict,
+            lambda c: _assign_from_timestamp(c, VERDICTS_TOPIC, STARTUP_BACKREAD_SECONDS),
             False,
             True,
             None,

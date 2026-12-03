@@ -4,9 +4,9 @@ checkout produces no metrics. Instead, tickets arrive as if from Zendesk and Ser
 with the priority its reporter picked. Each 1-second tick draws Poisson(1/15) tickets, about 4
 a minute, from the first tick on (no quiet period). For each one, in this order:
 - its priority: P1 30 %, P2 30 %, P3 40 %;
-- its true severity: HIGH with probability 1/2 for a P1, always LOW for P2 and P3, so routing
-  on the priority never drops a real outage;
-- for a HIGH one, its expected action, one of the three with equal odds;
+- its true severity: HIGH with probability 1/2 for a P1 and 1/10 for a P2 or P3, so some real
+  outages are filed low and only a lane that reads P2 and P3 catches them (D-089);
+- for a HIGH one, its expected action, one of the three with equal odds, at any priority;
 - its source, Zendesk or ServiceNow with equal odds;
 - a template with that priority, severity and action, and the values for its placeholders
   (`opsgen/ticket_templates.py`).
@@ -40,6 +40,9 @@ RATE = 1 / 15  # tickets a second, the Poisson mean of each tick
 PRIORITIES = ("P1", "P2", "P3")
 PRIORITY_WEIGHTS = (0.30, 0.30, 0.40)
 P1_HIGH_SHARE = 0.5
+# A P2 or P3 is truly HIGH this often: a real outage its reporter filed low (D-089). About 0.28
+# a minute, so roughly 3 in the ops wall's 10-minute window.
+NON_P1_HIGH_SHARE = 0.1
 
 
 @dataclass(frozen=True)
@@ -115,7 +118,8 @@ class TicketClock:
     def _ticket(self, event_time_ms: int) -> NewTicket:
         rng = self.rng
         priority = rng.choices(PRIORITIES, weights=PRIORITY_WEIGHTS, k=1)[0]
-        severity = HIGH if priority == "P1" and rng.random() < P1_HIGH_SHARE else LOW
+        high_share = P1_HIGH_SHARE if priority == "P1" else NON_P1_HIGH_SHARE
+        severity = HIGH if rng.random() < high_share else LOW  # drawn for every ticket
         action = rng.choice(ACTIONS) if severity == HIGH else None
         source = rng.choice(SOURCES)
         template = rng.choice(TEMPLATES_BY_CATEGORY[(priority, severity, action)])

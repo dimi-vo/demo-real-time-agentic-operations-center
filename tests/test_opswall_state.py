@@ -693,7 +693,7 @@ def test_checkouts_row_carries_what_a_ticket_row_draws_and_nothing_of_a_metric_r
     _health(st, "payments", NOW - 10, lat="HIGH")
     s = _svc(st, "checkout")
     assert set(s) == {"name", "row", "status", "statusText", "sources", "tickets",
-                      "marks", "runs", "lanes", "openP1"}
+                      "marks", "runs", "lanes", "openTickets"}
     assert (s["status"], s["statusText"]) == ("healthy", "Healthy")
 
 
@@ -942,7 +942,8 @@ SN = "SERVICENOW"
 
 
 def _ticket(st, tid, t, priority="P1", source=ZD, subject=None):
-    """One support_tickets record, as ops-sim writes it (event_time a TIMESTAMP(3))."""
+    """One support_tickets record, as ops-sim writes it (event_time a TIMESTAMP(3)), with no Kafka
+    timestamp: its classifier's run starts at its creation (see _arrive)."""
     st.apply_ticket({"event_time": _dt(t), "ticket_id": tid, "source": source, "service_name": "checkout",
                      "priority": priority, "subject": subject or f"Subject of {tid}", "description": "Text."})
 
@@ -1001,20 +1002,22 @@ TK = NOW - 60  # a ticket created a minute ago
 
 
 def _fields(tid, t, priority="P1", source=ZD):
-    """The seven ticket columns, which p1_tickets and ticket_triage copy from support_tickets."""
+    """The seven ticket columns, which ticket_verdicts copies from support_tickets."""
     return {"event_time": _dt(t), "ticket_id": tid, "source": source, "service_name": "checkout",
             "priority": priority, "subject": f"Subject of {tid}", "description": "Text."}
 
 
-def _p1(st, tid, at, t=TK):
-    """Lab 5.1's p1_tickets record; `at` is its Kafka timestamp."""
-    st.apply_p1_ticket(_fields(tid, t), kafka_ts=at)
+def _arrive(st, tid, at, t=TK, priority="P1", source=ZD):
+    """The support_tickets record; `at` is its Kafka timestamp, where the classifier's run starts,
+    in the lane of the ticket's priority (D-089)."""
+    st.apply_ticket(_fields(tid, t, priority, source), kafka_ts=at)
 
 
-def _triage(st, tid, at, severity="HIGH", reason="Many customers cannot pay.", t=TK):
-    """Lab 5.2's ticket_triage record; `at` is its Kafka timestamp."""
-    st.apply_triage({**_fields(tid, t), "severity": severity, "reason": reason,
-                     "raw_response": f"Severity: {severity}\nReason: {reason}"}, kafka_ts=at)
+def _verdict(st, tid, at, severity="HIGH", reason="Many customers cannot pay.", t=TK, priority="P1"):
+    """A ticket_verdicts record, from lab 5.1's P1 lane for a P1 or its non-P1 lane for a P2 or P3
+    (D-089); `at` is its Kafka timestamp."""
+    st.apply_verdict({**_fields(tid, t, priority), "severity": severity, "reason": reason,
+                      "raw_response": f"Severity: {severity}\nReason: {reason}"}, kafka_ts=at)
 
 
 def _truth(st, tid, severity="HIGH", action="SCALE_OUT", t=TK):
@@ -1040,13 +1043,12 @@ def _tpos(t, now=NOW):
 
 def test_a_p1_gets_a_classifier_run_and_a_high_verdict_a_responder_run():
     st = OpsWallState()
-    _ticket(st, "ZD-48215", TK)
-    _p1(st, "ZD-48215", at=TK + 1)
-    _triage(st, "ZD-48215", at=TK + 5)
+    _arrive(st, "ZD-48215", at=TK + 1)  # the support_tickets record, written a second after its creation
+    _verdict(st, "ZD-48215", at=TK + 5)
     _respond(st, "ZD-48215", at=TK + 11)
     classifier, responder = _row(st)["runs"]
     assert classifier == {
-        "key": "classifier@ZD-48215", "lane": "classifier", "ticketId": "ZD-48215", "priority": "P1",
+        "key": "p1_classifier@ZD-48215", "lane": "p1_classifier", "ticketId": "ZD-48215", "priority": "P1",
         "subject": "Subject of ZD-48215", "start": pytest.approx(_tpos(TK + 1)), "end": pytest.approx(_tpos(TK + 5)),
         "open": False, "label": "High in 4s", "outcome": "High", "reason": "Many customers cannot pay.",
         "tone": "good", "track": 0, "split": False,  # issue 13
@@ -1059,14 +1061,44 @@ def test_a_p1_gets_a_classifier_run_and_a_high_verdict_a_responder_run():
     }
 
 
-@pytest.mark.parametrize("severity", ["LOW", "INVALID"])
-def test_a_low_or_invalid_verdict_stops_after_the_classifier(severity):
+@pytest.mark.parametrize("priority", ["P2", "P3"])
+def test_a_p2_or_p3_runs_in_the_non_p1_lane_from_its_support_tickets_record_and_a_high_goes_to_the_responder(
+        priority):
+    # D-089: the non-P1 classifier reads support_tickets itself, as the P1 one does, so the run starts
+    # at the ticket's own Kafka timestamp, in the lane under the P1 one; its HIGH verdict hands off
+    # to the same responder.
     st = OpsWallState()
-    _ticket(st, "ZD-48215", TK)
-    _p1(st, "ZD-48215", at=TK + 1)
-    _triage(st, "ZD-48215", at=TK + 4, severity=severity)
+    _arrive(st, "INC0041872", at=TK + 1, priority=priority, source=SN)
+    _verdict(st, "INC0041872", at=TK + 5, priority=priority)
+    _respond(st, "INC0041872", at=TK + 11)
+    classifier, responder = _row(st)["runs"]
+    assert classifier == {
+        "key": "non_p1_classifier@INC0041872", "lane": "non_p1_classifier", "ticketId": "INC0041872",
+        "priority": priority, "subject": "Subject of INC0041872", "start": pytest.approx(_tpos(TK + 1)),
+        "end": pytest.approx(_tpos(TK + 5)), "open": False, "label": "High in 4s", "outcome": "High",
+        "reason": "Many customers cannot pay.", "tone": "good", "track": 0, "split": False,
+    }
+    assert (responder["key"], responder["lane"]) == ("responder@INC0041872", "responder")
+    assert responder["priority"] == priority
+    assert (responder["start"], responder["end"]) == (pytest.approx(_tpos(TK + 5)), pytest.approx(_tpos(TK + 11)))
+    assert (responder["label"], responder["tone"]) == ("Scale out in 6s", "good")
+
+
+def test_a_ticket_with_no_priority_gets_no_classifier_run():
+    # Neither INSERT's filter takes a null priority (`= 'P1'`, `<> 'P1'`), so neither lane runs.
+    st = OpsWallState()
+    st.apply_ticket({**_fields("ZD-48215", TK), "priority": None}, kafka_ts=TK + 1)
+    assert _row(st)["runs"] == []
+
+
+@pytest.mark.parametrize(("priority", "lane"), [("P1", "p1_classifier"), ("P3", "non_p1_classifier")])
+@pytest.mark.parametrize("severity", ["LOW", "INVALID"])
+def test_a_low_or_invalid_verdict_stops_after_the_classifier(severity, priority, lane):
+    st = OpsWallState()
+    _arrive(st, "ZD-48215", at=TK + 1, priority=priority)
+    _verdict(st, "ZD-48215", at=TK + 4, severity=severity, priority=priority)
     [run] = _row(st)["runs"]
-    assert (run["lane"], run["label"]) == ("classifier", f"{severity.capitalize()} in 3s")
+    assert (run["lane"], run["label"]) == (lane, f"{severity.capitalize()} in 3s")
 
 
 def test_the_snapshot_carries_the_action_words_for_every_tooltip_on_the_page():
@@ -1086,16 +1118,15 @@ def test_the_snapshot_carries_the_action_words_for_every_tooltip_on_the_page():
 ])
 def test_a_responder_bar_reads_its_action_in_words(action, label):
     st = OpsWallState()
-    _p1(st, "ZD-48215", at=TK + 1)
-    _triage(st, "ZD-48215", at=TK + 4)
+    _arrive(st, "ZD-48215", at=TK + 1)
+    _verdict(st, "ZD-48215", at=TK + 4)
     _respond(st, "ZD-48215", at=TK + 9.4, action=action)
     assert _row(st)["runs"][1]["label"] == label
 
 
 def test_an_open_run_reads_working_and_after_30_s_no_answer_and_is_no_longer_open():
     st = OpsWallState()
-    _ticket(st, "ZD-48215", TK)
-    _p1(st, "ZD-48215", at=TK + 1)
+    _arrive(st, "ZD-48215", at=TK + 1)
     [run] = _row(st, now=TK + 4.2)["runs"]
     assert (run["open"], run["label"], run["outcome"]) == (True, "Working 3s", None)
     assert run["end"] == 120  # at now, the right edge
@@ -1106,7 +1137,7 @@ def test_an_open_run_reads_working_and_after_30_s_no_answer_and_is_no_longer_ope
     assert run["end"] == pytest.approx(_tpos(TK + 31, now=TK + 31.5))  # it ends 30 s after it started
 
     # The verdict comes, then the responder works on it, and gives up the same way.
-    _triage(st, "ZD-48215", at=TK + 40)
+    _verdict(st, "ZD-48215", at=TK + 40)
     classifier, responder = _row(st, now=TK + 45)["runs"]
     assert (classifier["open"], classifier["label"]) == (False, "High in 39s")
     assert (responder["open"], responder["label"]) == (True, "Working 5s")
@@ -1117,22 +1148,22 @@ def test_two_runs_overlapping_in_one_lane_are_both_drawn():
     # Flink calls the agent per row, with no queue: the second ticket's run starts while the
     # first one's is still going, and the two bars draw over each other.
     st = OpsWallState()
-    _p1(st, "ZD-48215", at=TK + 1)
-    _p1(st, "INC0041872", at=TK + 3, t=TK + 2)
-    _triage(st, "ZD-48215", at=TK + 7, severity="LOW")
-    _triage(st, "INC0041872", at=TK + 6, severity="LOW", t=TK + 2)
+    _arrive(st, "ZD-48215", at=TK + 1)
+    _arrive(st, "INC0041872", at=TK + 3, t=TK + 2)
+    _verdict(st, "ZD-48215", at=TK + 7, severity="LOW")
+    _verdict(st, "INC0041872", at=TK + 6, severity="LOW", t=TK + 2)
     runs = _row(st)["runs"]
     assert [(r["key"], r["lane"], r["label"]) for r in runs] == [
-        ("classifier@ZD-48215", "classifier", "Low in 6s"),
-        ("classifier@INC0041872", "classifier", "Low in 3s"),
+        ("p1_classifier@ZD-48215", "p1_classifier", "Low in 6s"),
+        ("p1_classifier@INC0041872", "p1_classifier", "Low in 3s"),
     ]
     assert runs[1]["start"] < runs[0]["end"]
 
 
 def test_a_run_that_ended_before_the_timeline_is_left_out():
     st = OpsWallState()
-    _p1(st, "ZD-48215", at=NOW - 130, t=NOW - 131)
-    _triage(st, "ZD-48215", at=NOW - 121, t=NOW - 131)
+    _arrive(st, "ZD-48215", at=NOW - 130, t=NOW - 131)
+    _verdict(st, "ZD-48215", at=NOW - 121, t=NOW - 131)
     _respond(st, "ZD-48215", at=NOW - 110, t=NOW - 131)
     [responder] = _row(st)["runs"]
     assert (responder["lane"], responder["start"], responder["end"]) == ("responder", 0.0, pytest.approx(10.0))
@@ -1141,22 +1172,42 @@ def test_a_run_that_ended_before_the_timeline_is_left_out():
 def test_the_status_and_the_counters_follow_the_open_runs():
     st = OpsWallState()
     row = _row(st)
-    assert (row["status"], row["statusText"], row["openP1"]) == ("healthy", "Healthy", 0)
+    assert (row["status"], row["statusText"], row["openTickets"]) == ("healthy", "Healthy", 0)
 
-    _p1(st, "ZD-48215", at=NOW - 20)                 # the classifier works on it
-    _p1(st, "INC0041872", at=NOW - 10, t=NOW - 11)   # and on this one
+    _arrive(st, "ZD-48215", at=NOW - 20)                 # the classifier works on it
+    _arrive(st, "INC0041872", at=NOW - 10, t=NOW - 11)   # and on this one
     row = _row(st)
-    assert (row["status"], row["statusText"]) == ("working", "Agent resolving P1")
-    assert row["openP1"] == 2
+    assert (row["status"], row["statusText"]) == ("working", "Agents on tickets")
+    assert row["openTickets"] == 2
 
-    _triage(st, "ZD-48215", at=NOW - 5)              # HIGH: the responder takes it over
+    _verdict(st, "ZD-48215", at=NOW - 5)              # HIGH: the responder takes it over
     row = _row(st)
-    assert row["openP1"] == 2
+    assert row["openTickets"] == 2
 
-    _triage(st, "INC0041872", at=NOW - 4, severity="LOW", t=NOW - 11)
+    _verdict(st, "INC0041872", at=NOW - 4, severity="LOW", t=NOW - 11)
     _respond(st, "ZD-48215", at=NOW - 1)
     row = _row(st)
-    assert (row["status"], row["statusText"], row["openP1"]) == ("healthy", "Healthy", 0)
+    assert (row["status"], row["statusText"], row["openTickets"]) == ("healthy", "Healthy", 0)
+
+
+def test_open_tickets_and_the_status_count_an_open_run_in_any_lane():
+    # D-089: "Open tickets" and "Agents on tickets" take both classifier lanes and the responder.
+    st = OpsWallState()
+    _arrive(st, "ZD-48215", at=NOW - 20)                                    # the P1 classifier works on it
+    _arrive(st, "INC0041872", at=NOW - 10, t=NOW - 11, priority="P3")       # the non-P1 one on this
+    _arrive(st, "ZD-48216", at=NOW - 30, t=NOW - 31, priority="P2")
+    _verdict(st, "ZD-48216", at=NOW - 6, t=NOW - 31, priority="P2")          # HIGH: the responder on this
+    row = _row(st)
+    assert (row["status"], row["statusText"], row["openTickets"]) == ("working", "Agents on tickets", 3)
+    assert [(lane["key"], lane["working"]) for lane in row["lanes"]] == [
+        ("p1_classifier", True), ("non_p1_classifier", True), ("responder", True)]
+
+    _verdict(st, "ZD-48215", at=NOW - 2, severity="LOW")
+    _respond(st, "ZD-48216", at=NOW - 1, t=NOW - 31)
+    row = _row(st)
+    assert (row["status"], row["statusText"], row["openTickets"]) == ("working", "Agents on tickets", 1)  # the P3
+    _verdict(st, "INC0041872", at=NOW - 1, severity="LOW", t=NOW - 11, priority="P3")
+    assert (_row(st)["status"], _row(st)["openTickets"]) == ("healthy", 0)
 
 
 def test_each_lane_says_whether_its_agent_works_and_nothing_sums_them_up():
@@ -1164,35 +1215,40 @@ def test_each_lane_says_whether_its_agent_works_and_nothing_sums_them_up():
     # counted them ("Both agents idle", "1 of 2 agents working") are gone (issue 13).
     st = OpsWallState()
     row = _row(st)
-    assert row["lanes"] == [{"key": "classifier", "name": "Classifier", "working": False, "state": "Idle"},
-                            {"key": "responder", "name": "Responder", "working": False, "state": "Idle"}]
+    # Three lanes, top to bottom: the P1 classifier, the non-P1 one under it, the responder (D-089).
+    assert row["lanes"] == [
+        {"key": "p1_classifier", "name": "P1 classifier", "working": False, "state": "Idle"},
+        {"key": "non_p1_classifier", "name": "Non-P1 classifier", "working": False, "state": "Idle"},
+        {"key": "responder", "name": "Responder", "working": False, "state": "Idle"},
+    ]
 
-    _p1(st, "ZD-48215", at=NOW - 20)                 # the classifier works on it
+    _arrive(st, "ZD-48215", at=NOW - 20)                 # the P1 classifier works on it
     row = _row(st)
-    assert [(lane["working"], lane["state"]) for lane in row["lanes"]] == [(True, "Working"), (False, "Idle")]
+    assert [(lane["working"], lane["state"]) for lane in row["lanes"]] == [
+        (True, "Working"), (False, "Idle"), (False, "Idle")]
 
-    _triage(st, "ZD-48215", at=NOW - 5)              # HIGH: the responder takes it over
-    _p1(st, "INC0041872", at=NOW - 3, t=NOW - 4)     # and the classifier has a new one
+    _verdict(st, "ZD-48215", at=NOW - 5)              # HIGH: the responder takes it over
+    _arrive(st, "INC0041872", at=NOW - 3, t=NOW - 4, priority="P2")  # and the non-P1 classifier has one
     row = _row(st)
-    assert [(lane["working"], lane["state"]) for lane in row["lanes"]] == [(True, "Working"), (True, "Working")]
+    assert [(lane["working"], lane["state"]) for lane in row["lanes"]] == [
+        (False, "Idle"), (True, "Working"), (True, "Working")]
     assert not {"agentsText", "agentsWorking"} & set(row)
 
 
 def test_a_run_that_got_no_answer_no_longer_counts_as_open():
     st = OpsWallState()
-    _p1(st, "ZD-48215", at=NOW - 31)
+    _arrive(st, "ZD-48215", at=NOW - 31)
     row = _row(st)
-    assert (row["status"], row["openP1"]) == ("healthy", 0)
+    assert (row["status"], row["openTickets"]) == ("healthy", 0)
 
 
 def _story(st, tid, t, truth="HIGH", priority="P1", verdict=None, verdict_after=None, answer_after=None):
-    """A ticket created at `t`: its answer key, and the agents' answers that many seconds after."""
-    _ticket(st, tid, t, priority=priority)
+    """A ticket created at `t` and written a second later: its answer key, and the agents' answers
+    that many seconds after its creation."""
+    _arrive(st, tid, at=t + 1, t=t, priority=priority)
     _truth(st, tid, severity=truth, t=t)
-    if priority == "P1":
-        _p1(st, tid, at=t + 1, t=t)
     if verdict is not None:
-        _triage(st, tid, at=t + verdict_after, severity=verdict, t=t)
+        _verdict(st, tid, at=t + verdict_after, severity=verdict, t=t, priority=priority)
     if answer_after is not None:
         _respond(st, tid, at=t + answer_after, t=t)
 
@@ -1210,6 +1266,10 @@ def test_checkouts_medians_take_the_really_high_p1_tickets_of_the_last_10_minute
     _story(st, "G", NOW - 100, truth="LOW", verdict="HIGH", verdict_after=3, answer_after=9)  # left to evaluate
     _story(st, "H", NOW - 90, truth="LOW", priority="P2")
     _story(st, "I", NOW - 601, verdict="HIGH", verdict_after=4, answer_after=10)  # created before the window
+    # A truly HIGH P3 and P2 the non-P1 lane caught and the responder answered: not the SLA's lane, so
+    # in neither median (D-089); evaluate times that lane.
+    _story(st, "L", NOW - 80, truth="HIGH", priority="P3", verdict="HIGH", verdict_after=2, answer_after=5)
+    _story(st, "M", NOW - 70, truth="HIGH", priority="P2", verdict="HIGH", verdict_after=3, answer_after=6)
     assert _medians(st, "checkout") == {
         "medianTimeToDetect": pytest.approx(7.0),       # 4, 6, 8, 40: ticket -> HIGH verdict
         "medianTimeToRemediate": pytest.approx(15.0),   # 10, 20: ticket -> the responder's action
@@ -1217,13 +1277,12 @@ def test_checkouts_medians_take_the_really_high_p1_tickets_of_the_last_10_minute
     }
 
 
-def test_a_ticket_fills_in_from_its_five_records_in_any_order():
+def test_a_ticket_fills_in_from_its_four_records_in_any_order():
     import itertools
 
     records = [
-        lambda st: _ticket(st, "ZD-48215", TK),
-        lambda st: _p1(st, "ZD-48215", at=TK + 1),
-        lambda st: _triage(st, "ZD-48215", at=TK + 5),
+        lambda st: _arrive(st, "ZD-48215", at=TK + 1),
+        lambda st: _verdict(st, "ZD-48215", at=TK + 5),
         lambda st: _truth(st, "ZD-48215"),
         lambda st: _respond(st, "ZD-48215", at=TK + 11),
     ]
@@ -1241,15 +1300,22 @@ def test_a_ticket_fills_in_from_its_five_records_in_any_order():
             "medianTimeToDetectText": "5s", "medianTimeToRemediateText": "11s"}
 
 
-def test_p2_and_p3_tickets_are_listed_and_marked_but_get_no_runs():
+def test_p2_and_p3_tickets_are_listed_and_marked_and_each_runs_in_the_non_p1_lane():
+    # Until D-089 nothing read a P2 or P3; now lab 5.1's non-P1 classifier does, from its support_tickets
+    # record on.
     st = OpsWallState()
-    _ticket(st, "ZD-48215", TK, priority="P2")
+    _arrive(st, "ZD-48215", at=TK + 0.5, priority="P2")
     _truth(st, "ZD-48215", severity="LOW")
-    _ticket(st, "INC0041872", TK + 1, priority="P3", source=SN)
-    row = _row(st)
+    _arrive(st, "INC0041872", at=TK + 1.5, t=TK + 1, priority="P3", source=SN)
+    row = _row(st, now=TK + 10)
     assert [t["priority"] for t in row["tickets"]["newest"]] == ["P3", "P2"]
     assert [m["priority"] for m in row["marks"]] == ["P2", "P3"]
-    assert row["runs"] == []
+    assert [(r["key"], r["lane"], r["open"], r["label"]) for r in row["runs"]] == [
+        ("non_p1_classifier@ZD-48215", "non_p1_classifier", True, "Working 10s"),
+        ("non_p1_classifier@INC0041872", "non_p1_classifier", True, "Working 9s"),
+    ]
+    assert [r["start"] for r in row["runs"]] == [pytest.approx(_tpos(TK + 0.5, now=TK + 10)),
+                                                 pytest.approx(_tpos(TK + 1.5, now=TK + 10))]
 
 
 def test_a_p1_without_an_answer_key_record_is_low_until_its_record_comes():
@@ -1257,9 +1323,8 @@ def test_a_p1_without_an_answer_key_record_is_low_until_its_record_comes():
     # one as LOW at once. ops-sim writes the record on the ticket's own tick, and nothing on the
     # page shows LOW, so the medians simply take the ticket once its record has come.
     st = OpsWallState()
-    _ticket(st, "ZD-48215", TK)
-    _p1(st, "ZD-48215", at=TK + 1)
-    _triage(st, "ZD-48215", at=TK + 4)
+    _arrive(st, "ZD-48215", at=TK + 1)
+    _verdict(st, "ZD-48215", at=TK + 4)
     assert _medians(st, "checkout")["medianTimeToDetect"] is None
     _truth(st, "ZD-48215")
     assert _medians(st, "checkout")["medianTimeToDetect"] == pytest.approx(4.0)
@@ -1313,17 +1378,19 @@ def test_time_to_remediate_counts_any_action():
 # tone of its words, and the track it is drawn on in its lane.
 
 
+@pytest.mark.parametrize(("priority", "lane"), [("P1", "p1_classifier"), ("P2", "non_p1_classifier")])
 @pytest.mark.parametrize(("severity", "label", "tone"), [
     ("HIGH", "High in 3s", "good"),
     ("LOW", "Low in 3s", "muted"),
     ("INVALID", "Invalid in 3s", "bad"),
 ])
-def test_a_classifier_runs_tone_is_its_verdicts(severity, label, tone):
+def test_a_classifier_runs_tone_is_its_verdicts(severity, label, tone, priority, lane):
+    # Both classifier lanes alike (D-089).
     st = OpsWallState()
-    _p1(st, "ZD-48215", at=TK + 1)
-    _triage(st, "ZD-48215", at=TK + 4, severity=severity)
+    _arrive(st, "ZD-48215", at=TK + 1, priority=priority)
+    _verdict(st, "ZD-48215", at=TK + 4, severity=severity, priority=priority)
     classifier = _row(st)["runs"][0]
-    assert (classifier["lane"], classifier["label"], classifier["tone"]) == ("classifier", label, tone)
+    assert (classifier["lane"], classifier["label"], classifier["tone"]) == (lane, label, tone)
 
 
 @pytest.mark.parametrize(("action", "label", "tone"), [
@@ -1335,8 +1402,8 @@ def test_a_classifier_runs_tone_is_its_verdicts(severity, label, tone):
 ])
 def test_a_responder_runs_tone_is_good_for_any_action_but_invalid(action, label, tone):
     st = OpsWallState()
-    _p1(st, "ZD-48215", at=TK + 1)
-    _triage(st, "ZD-48215", at=TK + 4)
+    _arrive(st, "ZD-48215", at=TK + 1)
+    _verdict(st, "ZD-48215", at=TK + 4)
     _respond(st, "ZD-48215", at=TK + 9.4, action=action)
     responder = _row(st)["runs"][1]
     assert (responder["lane"], responder["label"], responder["tone"]) == ("responder", label, tone)
@@ -1344,13 +1411,13 @@ def test_a_responder_runs_tone_is_good_for_any_action_but_invalid(action, label,
 
 def test_an_open_run_has_no_tone_and_one_that_got_no_answer_is_bad():
     st = OpsWallState()
-    _p1(st, "ZD-48215", at=TK + 1)
+    _arrive(st, "ZD-48215", at=TK + 1)
     [run] = _row(st, now=TK + 4.2)["runs"]
     assert (run["label"], run["tone"]) == ("Working 3s", None)
     [run] = _row(st, now=TK + 31.5)["runs"]
     assert (run["label"], run["tone"]) == ("No answer", "bad")
 
-    _triage(st, "ZD-48215", at=TK + 40)  # HIGH, late: the classifier's run reads it anyway
+    _verdict(st, "ZD-48215", at=TK + 40)  # HIGH, late: the classifier's run reads it anyway
     classifier, responder = _row(st, now=TK + 45)["runs"]
     assert (classifier["label"], classifier["tone"]) == ("High in 39s", "good")
     assert (responder["label"], responder["tone"]) == ("Working 5s", None)
@@ -1367,7 +1434,8 @@ def test_the_tone_says_the_outcome_not_whether_it_was_right():
     assert [(r["label"], r["tone"]) for r in _row(st)["runs"]] == [("High in 3s", "good"), ("Roll back in 5s", "good")]
 
 
-CLASSIFIER, RESPONDER = "classifier", "responder"
+CLASSIFIER, NON_P1, RESPONDER = "p1_classifier", "non_p1_classifier", "responder"
+LANE_PRIORITY = {CLASSIFIER: "P1", NON_P1: "P3"}  # a ticket each classifier lane takes (D-089)
 
 
 def _ticket_tracks(row, lane):
@@ -1376,19 +1444,20 @@ def _ticket_tracks(row, lane):
 
 
 def _working_in(st, lane, tid, start):
-    """A run in `lane` on ticket tid, open from `start`: the classifier's from lab 5.1's record, or
-    the responder's from a HIGH verdict, after a classifier's run of a second."""
-    if lane == CLASSIFIER:
-        _p1(st, tid, at=start, t=start - 1)
+    """A run in `lane` on ticket tid, open from `start`: a classifier's from the ticket's
+    support_tickets record, a P1 in the P1 lane and a P3 in the non-P1 lane, or the responder's
+    from a HIGH verdict, after a P1 classifier's run of a second."""
+    if lane in LANE_PRIORITY:
+        _arrive(st, tid, at=start, t=start - 1, priority=LANE_PRIORITY[lane])
     else:
-        _p1(st, tid, at=start - 1, t=start - 2)
-        _triage(st, tid, at=start, t=start - 2)
+        _arrive(st, tid, at=start - 1, t=start - 2)
+        _verdict(st, tid, at=start, t=start - 2)
 
 
 def _answered_in(st, lane, tid, end):
     """The answer that ends tid's run in `lane` at `end`: a LOW verdict, or the responder's action."""
-    if lane == CLASSIFIER:
-        _triage(st, tid, at=end, severity="LOW")
+    if lane in LANE_PRIORITY:
+        _verdict(st, tid, at=end, severity="LOW")
     else:
         _respond(st, tid, at=end)
 
@@ -1398,7 +1467,7 @@ def _ran_in(st, lane, tid, start, end):
     _answered_in(st, lane, tid, end)
 
 
-@pytest.mark.parametrize("lane", [CLASSIFIER, RESPONDER])
+@pytest.mark.parametrize("lane", [CLASSIFIER, NON_P1, RESPONDER])
 def test_ticket_runs_that_overlap_nothing_are_full_height_on_track_0(lane):
     st = OpsWallState()
     _ran_in(st, lane, "A", NOW - 100, NOW - 90)
@@ -1407,7 +1476,7 @@ def test_ticket_runs_that_overlap_nothing_are_full_height_on_track_0(lane):
     assert _ticket_tracks(_row(st), lane) == {"A": (0, False), "B": (0, False), "C": (0, False)}
 
 
-@pytest.mark.parametrize("lane", [CLASSIFIER, RESPONDER])
+@pytest.mark.parametrize("lane", [CLASSIFIER, NON_P1, RESPONDER])
 def test_two_ticket_runs_that_overlap_are_split_the_first_on_track_0_and_the_second_on_track_1(lane):
     st = OpsWallState()
     _ran_in(st, lane, "A", NOW - 60, NOW - 40)
@@ -1416,7 +1485,7 @@ def test_two_ticket_runs_that_overlap_are_split_the_first_on_track_0_and_the_sec
     assert _ticket_tracks(_row(st), lane) == {"A": (0, True), "B": (1, True), "C": (0, False)}
 
 
-@pytest.mark.parametrize("lane", [CLASSIFIER, RESPONDER])
+@pytest.mark.parametrize("lane", [CLASSIFIER, NON_P1, RESPONDER])
 def test_three_ticket_runs_that_overlap_take_track_0_then_1_then_the_track_whose_run_ends_first(lane):
     st = OpsWallState()
     _ran_in(st, lane, "A", NOW - 90, NOW - 60)
@@ -1426,7 +1495,7 @@ def test_three_ticket_runs_that_overlap_take_track_0_then_1_then_the_track_whose
     assert _ticket_tracks(_row(st), lane) == {"A": (0, True), "B": (1, True), "C": (1, True), "D": (0, True)}
 
 
-@pytest.mark.parametrize("lane", [CLASSIFIER, RESPONDER])
+@pytest.mark.parametrize("lane", [CLASSIFIER, NON_P1, RESPONDER])
 def test_a_live_ticket_run_is_split_the_moment_a_second_run_starts_during_it(lane):
     st = OpsWallState()
     _working_in(st, lane, "A", NOW - 20)
@@ -1455,7 +1524,7 @@ def test_the_responders_tracks_are_assigned_apart_from_the_classifiers():
     # run's track (the security row's external runs copy their caller's; these don't nest).
     _ran_in(st, CLASSIFIER, "A", NOW - 100, NOW - 95)
     _working_in(st, CLASSIFIER, "B", NOW - 98)
-    _triage(st, "B", at=NOW - 90)  # HIGH
+    _verdict(st, "B", at=NOW - 90)  # HIGH
     _respond(st, "B", at=NOW - 80)
     # Two responder runs that overlap, after classifier runs that don't.
     _ran_in(st, RESPONDER, "C", NOW - 60, NOW - 40)
@@ -1463,6 +1532,17 @@ def test_the_responders_tracks_are_assigned_apart_from_the_classifiers():
     row = _row(st)
     assert _ticket_tracks(row, CLASSIFIER) == {"A": (0, True), "B": (1, True), "C": (0, False), "D": (0, False)}
     assert _ticket_tracks(row, RESPONDER) == {"B": (0, False), "C": (0, True), "D": (1, True)}
+
+
+def test_the_two_classifier_lanes_tracks_are_assigned_apart():
+    # A P1 and a P3 classified at the same time are in two lanes (D-089), so neither splits the other.
+    st = OpsWallState()
+    _ran_in(st, CLASSIFIER, "ZD-48215", NOW - 60, NOW - 40)
+    _ran_in(st, NON_P1, "INC0041872", NOW - 55, NOW - 45)
+    _ran_in(st, NON_P1, "INC0041873", NOW - 50, NOW - 42)
+    row = _row(st)
+    assert _ticket_tracks(row, CLASSIFIER) == {"ZD-48215": (0, False)}
+    assert _ticket_tracks(row, NON_P1) == {"INC0041872": (0, True), "INC0041873": (1, True)}
 
 
 # --- the "Code security incidents" row: findings and agent runs (D-070) -------------------
@@ -1878,7 +1958,7 @@ def test_the_lane_detail_is_the_security_rows_alone_and_checkouts_runs_gain_tone
     st = OpsWallState()
     _story(st, "ZD-48215", NOW - 100, verdict="HIGH", verdict_after=4, answer_after=10)
     row = _row(st)
-    assert [set(lane) for lane in row["lanes"]] == [{"key", "name", "working", "state"}] * 2
+    assert [set(lane) for lane in row["lanes"]] == [{"key", "name", "working", "state"}] * 3  # D-089
     assert row["runs"] and all({"tone", "track", "split"} <= set(r) for r in row["runs"])
     # Our agent's lane keeps its fields too: only the external lane has a detail.
     assert set(_sec(st)["lanes"][0]) == {"key", "name", "working", "state"}
@@ -1976,7 +2056,7 @@ def test_a_field_a_record_leaves_empty_waits_for_a_record_that_carries_it():
     # value, so a later record that copies the field fills it in; a CVSS of 0.0 is a score.
     st = OpsWallState()
     st.apply_ticket({**_fields("ZD-48216", TK), "subject": ""})
-    _p1(st, "ZD-48216", at=TK + 1)  # p1_tickets copies the subject
+    _verdict(st, "ZD-48216", at=TK + 4)  # ticket_verdicts copies the subject
     assert _row(st)["tickets"]["newest"][0]["subject"] == "Subject of ZD-48216"
     st.apply_finding({**_scan_fields("SCAN-000182"), "repository": ""})
     _critical(st, "SCAN-000182", at=FT + 1)  # critical_cves copies the repository
@@ -1999,8 +2079,7 @@ def test_trim_drops_the_findings_older_than_the_history_plus_the_margin():
 def test_trim_keeps_a_ticket_or_a_finding_while_the_last_thing_that_happened_to_it_is_recent():
     # Each is 700 s old; trim keeps the last 660 s, and what kept each one happened 659 s ago.
     st = OpsWallState()
-    _ticket(st, "ROUTED", NOW - 700)
-    _p1(st, "ROUTED", at=NOW - 659, t=NOW - 700)                                         # lab 5.1's record
+    _arrive(st, "ARRIVED", at=NOW - 659, t=NOW - 700)                                    # its support_tickets record
     _story(st, "CLASSIFIED", NOW - 700, truth="LOW", verdict="LOW", verdict_after=41)     # the verdict
     _story(st, "ANSWERED", NOW - 700, verdict="HIGH", verdict_after=4, answer_after=41)   # the responder's action
     _story(st, "DROPPED", NOW - 700, verdict="HIGH", verdict_after=4, answer_after=39)
@@ -2010,7 +2089,7 @@ def test_trim_keeps_a_ticket_or_a_finding_while_the_last_thing_that_happened_to_
     _cve_story(st, "PATCHED", NOW - 700, action="PATCH", decided_after=30, finished_after=41)  # the patch's finish
     _cve_story(st, "GONE", NOW - 700, action="PATCH", decided_after=39, finished_after=35)
     st.trim(NOW)
-    assert {t["id"] for t in _row(st, now=NOW - 100)["tickets"]["newest"]} == {"ROUTED", "CLASSIFIED", "ANSWERED"}
+    assert {t["id"] for t in _row(st, now=NOW - 100)["tickets"]["newest"]} == {"ARRIVED", "CLASSIFIED", "ANSWERED"}
     assert {f["id"] for f in _sec(st, now=NOW - 100)["findings"]["newest"]} == {"ROUTED", "DECIDED", "PATCHED"}
 
 
@@ -2086,7 +2165,7 @@ def test_each_answer_key_record_reaches_its_incident_ticket_or_finding_by_its_se
     _incident(st, "payments", T0, T0 + 40, incident_type="UPSTREAM_DROP", iid="INC0041872")
     _ticket(st, "INC0041872", TK, source=SN)
     _truth(st, "INC0041872")
-    _triage(st, "INC0041872", at=TK + 4)
+    _verdict(st, "INC0041872", at=TK + 4)
     _scan(st, "SCAN-000001")
     _cve_truth(st, "SCAN-000001", "DISMISS")
     _dismissed(st, "SCAN-000001", at=FT + 8)
@@ -2166,7 +2245,7 @@ def test_a_deleted_ticket_answer_reopens_the_responder_run_and_the_replay_counts
     st = OpsWallState()
     _story(st, "ZD-48215", TK, verdict="HIGH", verdict_after=5, answer_after=11)
     row = _row(st, now=TK + 20)
-    assert [r["label"] for r in row["runs"]] == ["High in 4s", "Scale out in 6s"]  # lab 5.1's record at TK + 1
+    assert [r["label"] for r in row["runs"]] == ["High in 4s", "Scale out in 6s"]  # support_tickets' at TK + 1
     assert _medians(st, "checkout", TK + 20)["medianTimeToRemediate"] == pytest.approx(11.0)
 
     st.delete_ticket_decision({"event_time": _dt(TK), "ticket_id": "ZD-48215"})  # a decoded key
@@ -2174,7 +2253,7 @@ def test_a_deleted_ticket_answer_reopens_the_responder_run_and_the_replay_counts
     classifier, responder = row["runs"]
     assert classifier["label"] == "High in 4s" and [t["id"] for t in row["tickets"]["newest"]] == ["ZD-48215"]
     assert (responder["open"], responder["label"], responder["reason"]) == (True, "Working 15s", None)
-    assert row["openP1"] == 1
+    assert row["openTickets"] == 1
     medians = _medians(st, "checkout", TK + 20)
     assert (medians["medianTimeToDetect"], medians["medianTimeToRemediate"]) == (pytest.approx(5.0), None)
     assert _row(st, now=TK + 36)["runs"][1]["label"] == "No answer"  # 30 s after the verdict

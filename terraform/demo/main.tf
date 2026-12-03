@@ -2,7 +2,7 @@
 # A demo environment (D-069, D-084): one presenter's environment with the finished pipeline
 # already running, so a demo shows it without anyone typing the labs. It is a per-developer
 # stack (../modules/developer): a new environment, the presenter's EnvironmentAdmin binding,
-# and the workshop (../modules/workshop_stack) in it, with the labs' 17 statements always on
+# and the workshop (../modules/workshop_stack) in it, with the labs' 19 statements always on
 # and lab 6.2's connection pointing at the presenter's patch agent (patch_agent_url).
 #
 # Its own root, with its own state and tfvars, so the workshop's apply (../per-developer) can

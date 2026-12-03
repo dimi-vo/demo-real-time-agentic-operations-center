@@ -73,8 +73,8 @@ run "handout_lists_every_developer" {
 # has no switch for them. A demo environment, with them running, is demo/'s (D-084).
 run "the_workshop_apply_runs_no_lab_statement" {
   assert {
-    condition     = alltrue([for m in values(module.developer) : length(m.flink_statements) == 19])
-    error_message = "every developer's stack must run only the fifteen tables, the model, the progress INSERT and the setup check's table and INSERT"
+    condition     = alltrue([for m in values(module.developer) : length(m.flink_statements) == 20])
+    error_message = "every developer's stack must run only the sixteen tables, the model, the progress INSERT and the setup check's table and INSERT"
   }
 }
 

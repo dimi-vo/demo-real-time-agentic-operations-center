@@ -5,8 +5,13 @@ window close on the tick at its end, explicit earliest-offset hints, which servi
 covers, and the column lists of service_error_rate and service_health (in the INSERTs and in
 the platform team's DDL).
 
-Section 5 (D-068) starts with the P1 filter (5.1): one INSERT from support_tickets into
-p1_tickets, on the priority alone, with p1_tickets' columns in order and no offset hint.
+Section 5 (D-068) runs two classifier lanes (D-089), both in lab 5.1: 5.1.2's INSERT takes the
+P1 tickets and 5.1.3's the others, each reading support_tickets with its priority filter below the agent's
+LATERAL join, both into ticket_verdicts (their agents are in tests/test_agent_sql.py). Lab 5.2
+routes the verdicts: one EXECUTE STATEMENT SET with two INSERTs on complementary severity
+filters, HIGH and INVALID into ticket_triage and LOW into ticket_backlog, each naming the sink's
+columns in order and reading ticket_verdicts from the earliest offset. The responder (5.3) reads
+the HIGH rows of ticket_triage.
 
 Section 6 (D-070) starts the same way with the critical filter (6.1), after a deduplication
 (D-088): 6.1 is two statements, the first from cve_scans into cve_findings, keeping the first
@@ -327,46 +332,101 @@ def test_the_error_rate_verdict_is_stamped_like_service_health():
     assert "PROCTIME" not in body
 
 
-# --- lab 5.1: route the P1 tickets (D-068) ------------------------------------------------
+# --- section 5: two classifier lanes, then the router (D-068, D-089) ----------------------
 
-P1_FILE = "5.1_p1_tickets.sql"
-
-
-def test_the_p1_filter_copies_support_tickets_into_p1_tickets():
-    body = _norm(_body(P1_FILE))
-    assert body.startswith("INSERT INTO `p1_tickets` SELECT ")
-    assert " FROM `support_tickets`" in body
-    # One statement: nothing to run before or after it.
-    assert body.count(";") == 1 and body.endswith(";")
-
-
-def test_the_p1_filter_routes_on_the_priority_alone():
-    # The reporter's priority, nothing else: no join, no second condition. P2 and P3 tickets
-    # stay in support_tickets.
-    body = _norm(_body(P1_FILE))
-    assert body.count(" WHERE ") == 1
-    assert body.endswith(" FROM `support_tickets` WHERE `priority` = 'P1';")
-    assert "JOIN" not in body
+CLASSIFIER_FILES = {
+    "5.1.2_insert_p1_ticket_classifier.sql": "`priority` = 'P1'",
+    "5.1.3_insert_non_p1_ticket_classifier.sql": "`priority` <> 'P1'",
+}
+ROUTER_FILE = "5.2_ticket_triage_and_backlog.sql"
+RESPONDER_FILE = "5.3.1_insert_ticket_responder.sql"
+# Each router leg: its target and its filter, in the file's order (D-089 decision 6).
+ROUTER_LEGS = (("ticket_triage", "`severity` <> 'LOW'"), ("ticket_backlog", "`severity` = 'LOW'"))
 
 
-def test_the_p1_filter_names_the_p1_tickets_columns_in_order():
-    """The INSERT is positional, and every column but event_time is a STRING, so a swap would
-    go unnoticed. Each column is named bare, not `SELECT *`, so the lab shows what moves."""
-    body = _norm(_body(P1_FILE))
-    head = "INSERT INTO `p1_tickets` SELECT "
-    selected = body[len(head) : body.index(" FROM `support_tickets`")].split(", ")
-    ddl = _read("sink_p1_tickets.sql")
-    declared = re.findall(r"^  `(\w+)` ", ddl, re.MULTILINE)
-    assert len(declared) == 7
-    assert selected == [f"`{name}`" for name in declared]
+@pytest.mark.parametrize("name", CLASSIFIER_FILES)
+def test_each_lane_reads_support_tickets_with_its_priority_filter_below_the_join(name):
+    """D-089 decision 3: each classifier INSERT reads support_tickets itself, from the earliest
+    offset (decision 4), and keeps its lane's tickets in a derived table under the AI_RUN_AGENT
+    LATERAL join, so a ticket costs one call, in its own lane. Both write ticket_verdicts."""
+    body = _norm(_body(name))
+    assert body.startswith("INSERT INTO `ticket_verdicts` SELECT ")
+    derived = f"FROM ( SELECT * FROM `support_tickets` {EARLIEST} WHERE {CLASSIFIER_FILES[name]} ) t, "
+    assert derived + "LATERAL TABLE(AI_RUN_AGENT(" in body
+    assert body.count(" WHERE ") == 1 and "JOIN" not in body
 
 
-def test_the_p1_filter_reads_from_the_tables_default_offset():
-    # support_tickets' default is the earliest offset, so the filter replays the history with
-    # no hint. The filter is cheap; 5.2 and 5.3 replay from the earliest offset too (D-071).
-    body = _body(P1_FILE)
-    assert "/*+" not in body and "scan.startup.mode" not in body
-    assert "'scan.startup.mode' = 'earliest-offset'" in _read("source_support_tickets.sql")
+def test_the_two_lanes_split_the_tickets_by_priority():
+    """Between them the two filters take every ticket once: P1 into one lane, P2 and P3 into the
+    other."""
+    filters = sorted(CLASSIFIER_FILES.values())
+    assert filters == ["`priority` <> 'P1'", "`priority` = 'P1'"]
+
+
+def _router_legs() -> list[str]:
+    """The router's INSERTs, whitespace normalized, each ending in its semicolon."""
+    body = _norm(_body(ROUTER_FILE))
+    assert body.startswith("EXECUTE STATEMENT SET BEGIN ") and body.endswith(" END;")
+    inner = body[len("EXECUTE STATEMENT SET BEGIN ") : -len(" END;")]
+    return [f"{leg.strip()};" for leg in inner.split(";") if leg.strip()]
+
+
+def test_the_router_is_one_statement_set_of_two_inserts():
+    """D-089 decision 6: one EXECUTE STATEMENT SET, so both legs start, stop and restart together,
+    from the same offsets. Nothing else is in the file."""
+    legs = _router_legs()
+    assert [leg.split(" SELECT ")[0] for leg in legs] == [f"INSERT INTO `{t}`" for t, _ in ROUTER_LEGS]
+    assert _norm(_body(ROUTER_FILE)).count("EXECUTE STATEMENT SET") == 1
+
+
+def test_the_router_legs_read_ticket_verdicts_with_complementary_filters():
+    """HIGH and INVALID to ticket_triage, LOW to ticket_backlog: severity is NOT NULL, so every
+    verdict lands in exactly one queue. Each leg reads ticket_verdicts from the earliest offset
+    (D-071), with no join and no other condition, and calls no agent."""
+    for leg, (_, condition) in zip(_router_legs(), ROUTER_LEGS, strict=True):
+        assert leg.endswith(f" FROM `ticket_verdicts` {EARLIEST} WHERE {condition};"), leg
+        assert leg.count(" WHERE ") == 1 and "JOIN" not in leg and "AI_RUN_AGENT" not in leg
+    line = re.search(r"^\s+`severity` (.+)$", _read("sink_ticket_verdicts.sql"), re.MULTILINE).group(1)
+    assert line.startswith("STRING NOT NULL ")
+
+
+def _declared(name: str) -> list[str]:
+    return re.findall(r"^  `(\w+)` ", _read(name), re.MULTILINE)
+
+
+def test_the_router_names_each_sinks_columns_in_order():
+    """An INSERT is positional, and nine of the ten columns are STRINGs, so a swap would go
+    unnoticed. Each column is named bare, not `SELECT *`, so the lab shows what moves; the three
+    ticket tables have one shape (decisions 10 and 12)."""
+    verdicts = _declared("sink_ticket_verdicts.sql")
+    assert len(verdicts) == 10
+    for leg, (table, _) in zip(_router_legs(), ROUTER_LEGS, strict=True):
+        head = f"INSERT INTO `{table}` SELECT "
+        selected = leg[len(head) : leg.index(" FROM `ticket_verdicts`")].split(", ")
+        assert selected == [f"`{c}`" for c in _declared(f"sink_{table}.sql")] == [f"`{c}`" for c in verdicts]
+
+
+def test_the_router_header_says_why_it_exists_and_how_to_start_clean():
+    header = [line.removeprefix("--") for line in _read(ROUTER_FILE).splitlines() if line.startswith("--")]
+    header = _norm(" ".join(header))
+    for point in (
+        "one model call per ticket",
+        "exactly one target table",
+        "never reuses a LATERAL TABLE sub-plan",
+        "INVALID goes to triage to fail safe",
+        "the repo's first statement set",
+        "every verdict lands in exactly one queue",
+        "from the earliest offset (D-071)",
+        "`uv run reset --use-case checkout`, which deletes this statement too",
+    ):
+        assert point in header, point
+
+
+def test_the_responder_reads_the_high_rows_the_router_sends_to_triage():
+    """D-089 decision 7: the responder's wiring is unchanged. It reads ticket_triage, the router's
+    HIGH-and-INVALID leg, and keeps the HIGH rows, so it never spends a call on an INVALID one."""
+    body = _norm(_body(RESPONDER_FILE))
+    assert f"FROM ( SELECT * FROM `ticket_triage` {EARLIEST} WHERE `severity` = 'HIGH' ) tr," in body
 
 
 # --- lab 6.1: keep each finding once, then route the critical ones (D-070, D-088) -----------

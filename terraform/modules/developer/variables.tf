@@ -24,7 +24,7 @@ variable "csp_hosted_model" {
 }
 
 variable "deploy_labs" {
-  description = "Also run the labs' 17 statements (modules/workshop_stack/statements.tf, D-069)"
+  description = "Also run the labs' 19 statements (modules/workshop_stack/statements.tf, D-069)"
   type        = bool
 }
 

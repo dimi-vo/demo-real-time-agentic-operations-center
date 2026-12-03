@@ -1,88 +1,26 @@
 -- ============================================================
--- sql/checkout/5.1_p1_tickets.sql
+-- sql/checkout/5.1.0_p1_ticket_classifier.sql
 -- ============================================================
--- 5.1 Section 5, "A second architecture: support tickets": route the P1 tickets.
+-- 5.1 Section 5, "A second architecture: support tickets": the P1 ticket classifier.
 -- checkout produces support tickets rather than metrics: about 4 a minute, from Zendesk and
--- ServiceNow, into `support_tickets`. The reporter sets each ticket's priority, and Flink
--- routes on it: this INSERT copies the P1 tickets into `p1_tickets`, so only P1s reach the
--- agents of 5.2 and 5.3 and their model calls. P2 and P3 tickets stay in support_tickets,
--- and nothing further is done with them.
--- `p1_tickets` already exists: the platform team's Terraform created it with the same seven
--- columns (sql/checkout/sink_p1_tickets.sql), so this one statement is all you write. The
--- columns are named rather than `SELECT *`, to show that a ticket moves as it is (the INSERT is
--- positional). Reporters over-prioritise, so a P1 is not always a real outage: the
--- classifier (5.2) recovers the real severity.
--- Reads support_tickets from the earliest offset, the table's default, so it replays the
--- tickets ops-sim has written (up to 24 hours). The filter is cheap; the agents downstream
--- read from the earliest offset too (D-071), so every replayed P1 costs a classifier call.
--- Running it twice copies every P1 twice. To start clean, run
--- `uv run reset --use-case checkout`, then run this INSERT again. It also drops both agents,
--- so create them again (5.2, 5.3) before their INSERTs.
-INSERT INTO `p1_tickets`
-SELECT `event_time`, `ticket_id`, `source`, `service_name`, `priority`, `subject`, `description`
-FROM `support_tickets`
-WHERE `priority` = 'P1';
-
--- ============================================================
--- sql/checkout/5.2_insert_ticket_classifier.sql
--- ============================================================
--- 5.2 Every P1 ticket to the ticket classifier, and its verdict into ticket_triage.
+-- ServiceNow, into `support_tickets`. The reporter sets each ticket's priority, and the service
+-- desk runs two SLAs on it, as real ones do: the P1s get a dedicated, fast lane, and everything
+-- else is screened too, in a lane of its own, because reporters sometimes file a real outage
+-- low. Lab 5.1 builds both lanes, each its own statement, so the P1s never wait behind the
+-- P2/P3 stream: this agent (5.1.0) and the non-P1 one (5.1.1), then their INSERTs (5.1.2 and
+-- 5.1.3). 5.2 routes their verdicts, and 5.3's responder answers the HIGH tickets from both
+-- lanes (D-089). Run the files in the order of their numbers.
 --
--- It reads p1_tickets, lab 5.1's output, from the earliest offset (D-071), so every P1 in the
--- table gets a verdict, those from before this INSERT started too: a start replays up to 24
--- hours of P1s through the model, and so does starting it again after a stop. There is no
--- filter here, because 5.1 already kept only the P1s: every row is one agent call, about 1.2 a
--- minute once it has caught up.
---
--- Every P1 is written, LOW ones included, so the ops wall and `uv run evaluate` see each
--- verdict, not only the tickets that go on. Lab 5.3 reads the HIGH rows and hands each one to
--- the responder. The seven ticket columns are copied as they came, so 5.3 reads one table
--- without a join.
---
--- The answer is parsed as in the 4.3 INSERTs (see 4.3_insert_release_agent.sql): severity is
--- the Severity line when the call succeeded and that line says HIGH or LOW, and INVALID
--- otherwise, so it is never null. raw_response always keeps the full answer.
--- CONCAT returns null when any argument is null, and the agent would get no ticket to read,
--- so the subject and the description fall back to N/A, as Last Change does in 4.3. The
--- generator always sets both, and the id, the source and the priority (always P1) too.
-INSERT INTO `ticket_triage`
-SELECT
-  t.`event_time`, t.`ticket_id`, t.`source`, t.`service_name`, t.`priority`, t.`subject`, t.`description`,
-  CASE
-    WHEN a.`agent_status` = 'SUCCESS'
-      AND UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Severity:\*{0,2}\s*([^\n]+)', 1)))
-          IN ('HIGH', 'LOW')
-      THEN UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Severity:\*{0,2}\s*([^\n]+)', 1)))
-    ELSE 'INVALID'
-  END,
-  TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Reason:\*{0,2}\s*([\s\S]+?)$', 1)),
-  a.`agent_response`
-FROM (
-  SELECT *
-  FROM `p1_tickets` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
-) t,
-LATERAL TABLE(AI_RUN_AGENT(
-  'ticket_classifier',
-  CONCAT(
-    'TICKET ', t.`ticket_id`, ' from ', t.`source`, '\n',
-    'Priority: ', t.`priority`, '\n',
-    'Subject: ', COALESCE(t.`subject`, 'N/A'), '\n',
-    'Description: ', COALESCE(t.`description`, 'N/A')
-  )
-)) AS a(`agent_status`, `agent_response`);
-
--- ============================================================
--- sql/checkout/5.2_ticket_classifier.sql
--- ============================================================
--- 5.2 The ticket classifier: decides how severe a P1 ticket really is.
--- Input: one p1_tickets row, as text built by 5.2_insert_ticket_classifier.sql: the ticket
--- id, source, priority, subject and description.
+-- This agent decides how severe a P1 ticket really is.
+-- Input: one P1 support_tickets row, as text built by 5.1.2_insert_p1_ticket_classifier.sql:
+-- the ticket id, source, priority, subject and description.
 -- Output: the two labeled lines that INSERT parses, Severity (HIGH or LOW) and Reason.
 --
 -- Every ticket it reads was marked P1 by whoever filed it, and reporters over-prioritise: a
 -- customer shouting about a discount code files a P1 as readily as a shop that cannot take an
--- order. The classifier recovers the real severity, and only the HIGH tickets go on to the
--- responder (5.3) and its model call.
+-- order. The classifier recovers the real severity. Its verdict goes to ticket_verdicts, the
+-- router (5.2) sends the HIGH ones to ticket_triage, and only those go on to the responder
+-- (5.3) and its model call.
 --
 -- llm_textgen_model is pre-deployed by the platform team's Terraform, so there is no
 -- CREATE CONNECTION and no CREATE MODEL here. The agent calls no tools: it reasons over
@@ -91,7 +29,7 @@ LATERAL TABLE(AI_RUN_AGENT(
 --
 -- The prompt is one single-quoted SQL string: it must not contain an apostrophe
 -- (doubling them works, but it is easy to get wrong when editing).
-CREATE AGENT `ticket_classifier`
+CREATE AGENT `p1_ticket_classifier`
 USING MODEL `llm_textgen_model`
 USING PROMPT 'OUTPUT FORMAT — respond with exactly these 2 labeled lines, in this order. Plain text only: no markdown, no bold, no bullet points, no blank lines, nothing before or after.
 
@@ -141,16 +79,350 @@ WITH (
 );
 
 -- ============================================================
--- sql/checkout/5.3_insert_ticket_responder.sql
+-- sql/checkout/5.1.1_non_p1_ticket_classifier.sql
+-- ============================================================
+-- 5.1 The second lane: the non-P1 ticket classifier, which decides how severe a P2 or P3 ticket
+-- really is.
+-- Input: one P2 or P3 support_tickets row, as text built by
+-- 5.1.3_insert_non_p1_ticket_classifier.sql: the ticket id, source, priority, subject and
+-- description.
+-- Output: the two labeled lines that INSERT parses, Severity (HIGH or LOW) and Reason, as the
+-- P1 classifier (5.1.0) answers.
+--
+-- 5.1.0 is the P1 lane's agent. A service desk screens the other tickets too, because
+-- reporters sometimes file a real outage low: they word it calmly, or blame a provider. This
+-- agent is the P1 one with the framing flipped. The output format and the rule are the same:
+-- HIGH when many customers cannot complete checkout or pay, right now, and LOW for anything
+-- else. But every ticket it reads was filed as P2 or P3, and the trap is the other way round:
+-- 5.1.0 must see through capitals and a P1, this one through calm wording and a low priority,
+-- which never makes a ticket LOW by itself. Its three examples are P2 and P3 tickets, one
+-- understated outage and two LOW ones, written for this prompt rather than taken from
+-- ops-sim's ticket templates, so the outages it catches are not its own examples.
+--
+-- llm_textgen_model is pre-deployed by the platform team's Terraform, so there is no CREATE
+-- CONNECTION and no CREATE MODEL here. The same model and WITH options as 5.1.0: the two lanes
+-- are separate Flink jobs, but they share the model endpoint's rate limit. The agent calls no
+-- tools: it reasons over the ticket it is given, which keeps this file a single statement an
+-- attendee can paste and run on its own.
+--
+-- The prompt is one single-quoted SQL string: it must not contain an apostrophe
+-- (doubling them works, but it is easy to get wrong when editing).
+CREATE AGENT `non_p1_ticket_classifier`
+USING MODEL `llm_textgen_model`
+USING PROMPT 'OUTPUT FORMAT — respond with exactly these 2 labeled lines, in this order. Plain text only: no markdown, no bold, no bullet points, no blank lines, nothing before or after.
+
+Severity: [HIGH | LOW]
+Reason: [one or two sentences]
+
+Correct HIGH example:
+TICKET INC0041893 from SERVICENOW
+Priority: P3
+Subject: Terms box at the last checkout step will not tick
+Description: Sorry if someone already reported this. Since 12:15 the box to accept the terms at the last step of checkout will not tick, for everyone who has tried, our own staff included, and the Pay button stays off without it. Not sure it needs anyone today.
+Answer:
+Severity: HIGH
+Reason: Since 12:15 nobody can tick the terms box, so the Pay button stays off for everyone and many customers cannot pay right now. The calm wording and the P3 do not make it LOW.
+
+Correct LOW example:
+TICKET ZD-48236 from ZENDESK
+Priority: P2
+Subject: Card declined once by the payment provider
+Description: My first payment for order RS-488204 was declined by the payment provider, and it went through when I tried the same card again a minute later. Is something wrong with my card?
+Answer:
+Severity: LOW
+Reason: One customer had one payment declined and could pay on the second try, so checkout works. Naming the payment provider does not make it HIGH.
+
+Correct LOW example:
+TICKET ZD-48240 from ZENDESK
+Priority: P3
+Subject: Delivery note box cuts my text short
+Description: The delivery instructions box at checkout stops at 50 characters, so I could not fit both the gate code and the floor number. Could it take a little more?
+Answer:
+Severity: LOW
+Reason: One customer wants room for a longer delivery note and could still buy, so checkout works.
+
+---
+
+You are the service desk triage engineer for River Shop, an online store, and you look after its checkout service. Each input below is one support ticket about checkout, from Zendesk or ServiceNow: its id and source, its priority, its subject and its description. Every ticket below was filed as P2 or P3 by whoever filed it, and reporters sometimes file a real outage low: they word it calmly, or blame a provider and leave it at that. Decide how severe each ticket really is.
+
+DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
+1. HIGH — the ticket reports that many customers cannot complete checkout or pay, right now. It speaks for many customers (everyone, every order, every payment, a queue of callers), not only for the person who filed it. Calm wording, blaming a provider or the P2 or P3 itself never make a ticket LOW.
+2. LOW — everything else: one customer, a question, a request, something cosmetic. A problem only the reporter has is LOW, even when they cannot buy. A provider named in a ticket about one customer does not make it HIGH.
+
+STRICT VALUES — the Severity line must be exactly HIGH or LOW, with no extra words. Use only what the ticket says; never invent customers, numbers or causes.'
+WITH (
+  'handle_exception' = 'continue',
+  'max_consecutive_failures' = '3',
+  'request_timeout' = '60'
+);
+
+-- ============================================================
+-- sql/checkout/5.1.2_insert_p1_ticket_classifier.sql
+-- ============================================================
+-- 5.1 Every P1 ticket to the P1 ticket classifier, and its verdict into ticket_verdicts.
+--
+-- It reads support_tickets itself and keeps the P1s in a derived table below the LATERAL join,
+-- the way 5.3.1_insert_ticket_responder.sql keeps the HIGH verdicts, so the agent is called
+-- once per P1, about 1.2 a minute once it has caught up, and a P2 or P3 ticket costs this lane
+-- no call. 5.1.3, the non-P1 lane, takes the other tickets, with the opposite filter, in a
+-- statement of its own: the P1s never wait behind the busier P2/P3 stream.
+--
+-- It reads from the earliest offset (D-071), so every P1 in the table gets a verdict, those
+-- from before this INSERT started too: a start replays up to 24 hours of P1s through the model,
+-- and so does starting it again after a stop.
+--
+-- Every verdict is written, LOW ones included, so the ops wall and `uv run evaluate` see each
+-- one, not only the tickets that go on. The router (5.2) then sends the HIGH and INVALID
+-- verdicts to ticket_triage and the LOW ones to ticket_backlog. The seven ticket columns are
+-- copied as they came, so the router and the responder read one table without a join.
+--
+-- The answer is parsed as in the 4.3 INSERTs (see 4.3_insert_release_agent.sql): severity is
+-- the Severity line when the call succeeded and that line says HIGH or LOW, and INVALID
+-- otherwise, so it is never null. raw_response always keeps the full answer.
+-- CONCAT returns null when any argument is null, and the agent would get no ticket to read,
+-- so the subject and the description fall back to N/A, as Last Change does in 4.3. The
+-- generator always sets both, and the id, the source and the priority too.
+--
+-- Running it twice classifies every P1 twice. To start clean, run
+-- `uv run reset --use-case checkout`: it deletes every checkout statement and drops the three
+-- agents, so run 5.1.0 to 5.3.1 again in the order of their numbers, each agent before its
+-- INSERT.
+INSERT INTO `ticket_verdicts`
+SELECT
+  t.`event_time`, t.`ticket_id`, t.`source`, t.`service_name`, t.`priority`, t.`subject`, t.`description`,
+  CASE
+    WHEN a.`agent_status` = 'SUCCESS'
+      AND UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Severity:\*{0,2}\s*([^\n]+)', 1)))
+          IN ('HIGH', 'LOW')
+      THEN UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Severity:\*{0,2}\s*([^\n]+)', 1)))
+    ELSE 'INVALID'
+  END,
+  TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Reason:\*{0,2}\s*([\s\S]+?)$', 1)),
+  a.`agent_response`
+FROM (
+  SELECT *
+  FROM `support_tickets` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+  WHERE `priority` = 'P1'
+) t,
+LATERAL TABLE(AI_RUN_AGENT(
+  'p1_ticket_classifier',
+  CONCAT(
+    'TICKET ', t.`ticket_id`, ' from ', t.`source`, '\n',
+    'Priority: ', t.`priority`, '\n',
+    'Subject: ', COALESCE(t.`subject`, 'N/A'), '\n',
+    'Description: ', COALESCE(t.`description`, 'N/A')
+  )
+)) AS a(`agent_status`, `agent_response`);
+
+-- ============================================================
+-- sql/checkout/5.1.3_insert_non_p1_ticket_classifier.sql
+-- ============================================================
+-- 5.1 The second lane: every P2 and P3 ticket to the non-P1 ticket classifier, and its verdict
+-- into ticket_verdicts.
+--
+-- Real service desks run two SLAs: the P1s get a dedicated, fast lane, which 5.1.2 feeds, and
+-- everything else is screened too, because reporters sometimes file a real outage low. This is
+-- that second lane: 5.1.2's INSERT with the opposite filter. It reads support_tickets itself
+-- and keeps every ticket but the P1s (priority <> 'P1') in a derived table below the LATERAL
+-- join, so each P2 or P3 costs one call to this agent and none to the P1 one, and the other way
+-- round. It runs as a statement of its own, so the P1 lane, the one with the fast SLA, never
+-- waits behind this busier stream: P2 and P3 are about 70 % of the tickets, about 2.8 calls a
+-- minute once it has caught up, against about 1.2 for the P1s. The two lanes share the model
+-- endpoint's rate limit.
+--
+-- It reads from the earliest offset (D-071), like every agent INSERT, so every P2 and P3 in the
+-- table gets a verdict, those from before this INSERT started too: a start replays up to 24
+-- hours of P2 and P3 tickets through the model, up to about 4,000 calls, and so does starting
+-- it again after a stop or a reset. support_tickets keeps 24 hours, which bounds the replay,
+-- and the model is Haiku.
+--
+-- Its verdicts go to ticket_verdicts beside the P1 lane's, so the router (5.2) reads both lanes
+-- from one table, and the priority column tells which lane wrote a row. The responder (5.3)
+-- answers the HIGH tickets from both lanes: it reads every HIGH verdict in ticket_triage,
+-- whatever the ticket's priority.
+--
+-- The columns, the parsing and the input are the P1 lane's
+-- (5.1.2_insert_p1_ticket_classifier.sql says why): severity is the Severity line when the call
+-- succeeded and that line says HIGH or LOW, and INVALID otherwise, so it is never null;
+-- raw_response always keeps the full answer; the subject and the description fall back to N/A,
+-- since CONCAT returns null when any argument is null.
+--
+-- Running it twice classifies every P2 and P3 twice. To start clean, run
+-- `uv run reset --use-case checkout`: it deletes every checkout statement and drops the three
+-- agents, so run 5.1.0 to 5.3.1 again in the order of their numbers, each agent before its
+-- INSERT.
+INSERT INTO `ticket_verdicts`
+SELECT
+  t.`event_time`, t.`ticket_id`, t.`source`, t.`service_name`, t.`priority`, t.`subject`, t.`description`,
+  CASE
+    WHEN a.`agent_status` = 'SUCCESS'
+      AND UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Severity:\*{0,2}\s*([^\n]+)', 1)))
+          IN ('HIGH', 'LOW')
+      THEN UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Severity:\*{0,2}\s*([^\n]+)', 1)))
+    ELSE 'INVALID'
+  END,
+  TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Reason:\*{0,2}\s*([\s\S]+?)$', 1)),
+  a.`agent_response`
+FROM (
+  SELECT *
+  FROM `support_tickets` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+  WHERE `priority` <> 'P1'
+) t,
+LATERAL TABLE(AI_RUN_AGENT(
+  'non_p1_ticket_classifier',
+  CONCAT(
+    'TICKET ', t.`ticket_id`, ' from ', t.`source`, '\n',
+    'Priority: ', t.`priority`, '\n',
+    'Subject: ', COALESCE(t.`subject`, 'N/A'), '\n',
+    'Description: ', COALESCE(t.`description`, 'N/A')
+  )
+)) AS a(`agent_status`, `agent_response`);
+
+-- ============================================================
+-- sql/checkout/5.2_ticket_triage_and_backlog.sql
+-- ============================================================
+-- 5.2 Route the verdicts: HIGH and INVALID to ticket_triage, LOW to ticket_backlog.
+-- Both classifiers write every verdict to ticket_verdicts (lab 5.1's P1 lane and its non-P1
+-- lane), and this statement splits them into two queues: ticket_triage, which people and the
+-- responder (5.3) watch, and ticket_backlog, which can wait. It calls no model.
+--
+-- Why a router after the agents, and not two INSERTs out of each agent: one model call per
+-- ticket. A Confluent Cloud INSERT has exactly one target table, and no column can pick the
+-- topic, since the `topic` metadata column is read-only. A statement set whose INSERTs each
+-- called the agent would call it once per INSERT: Flink never reuses a LATERAL TABLE sub-plan,
+-- and Confluent Cloud allows no `table.optimizer.*` option that might. So each verdict is
+-- written once, and routed here afterwards. It is also the example in Confluent's statement-set
+-- documentation.
+--
+-- INVALID goes to triage to fail safe: a call that failed, on what might be a real outage,
+-- lands in the queue that people and the responder watch, not in the backlog. The responder
+-- still answers only the HIGH rows: 5.3's INSERT filters on HIGH, so it spends no call on an
+-- INVALID one.
+--
+-- This is the repo's first statement set: EXECUTE STATEMENT SET runs its INSERTs as one
+-- statement and one Flink job. Both legs start, stop, fail and restart together, from the same
+-- offsets, and the two conditions are complementary (severity is NOT NULL), so every verdict
+-- lands in exactly one queue for as long as the router runs. Two separate INSERTs could not
+-- promise that: one could be stopped, or never started, while the other runs. The two legs
+-- also share one scan of ticket_verdicts. Paste and run it as one statement, from EXECUTE to
+-- END.
+--
+-- ticket_triage and ticket_backlog already exist: the platform team's Terraform created them
+-- with ticket_verdicts' ten columns (sql/checkout/sink_ticket_triage.sql and
+-- sink_ticket_backlog.sql), so this statement is all you write. The columns are named rather
+-- than `SELECT *`, to show that a verdict moves as it is (an INSERT is positional).
+--
+-- Both legs read ticket_verdicts from the earliest offset (D-071), so every verdict in the
+-- table is routed, those written before the router started too: a start replays up to 24 hours
+-- of verdicts, with no model call. Running it twice routes every verdict twice. To start clean,
+-- run `uv run reset --use-case checkout`, which deletes this statement too, then run 5.1.0 to
+-- 5.3.1 again in the order of their numbers.
+EXECUTE STATEMENT SET
+BEGIN
+  INSERT INTO `ticket_triage`
+  SELECT `event_time`, `ticket_id`, `source`, `service_name`, `priority`, `subject`, `description`, `severity`, `reason`, `raw_response`
+  FROM `ticket_verdicts` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+  WHERE `severity` <> 'LOW';
+
+  INSERT INTO `ticket_backlog`
+  SELECT `event_time`, `ticket_id`, `source`, `service_name`, `priority`, `subject`, `description`, `severity`, `reason`, `raw_response`
+  FROM `ticket_verdicts` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+  WHERE `severity` = 'LOW';
+END;
+
+-- ============================================================
+-- sql/checkout/5.3.0_ticket_responder.sql
+-- ============================================================
+-- 5.3 The ticket responder: recommends what to do about a high-severity ticket.
+-- Input: one HIGH ticket_triage row, as text built by 5.3.1_insert_ticket_responder.sql: the
+-- ticket id, source, priority, subject and description, and the classifier's reason, labelled
+-- "Classifier said" (that INSERT says why the label never names a reason).
+-- Output: the two labeled lines that INSERT parses, Action (ROLLBACK, SCALE_OUT or
+-- INVESTIGATE_UPSTREAM) and Reason. There is no Target line: a ticket never comes with a
+-- version to roll back to or a replica count.
+--
+-- It comes after the classifiers. The P1 classifier (5.1.0), or for a P2 or P3 ticket the
+-- non-P1 one (5.1.1), has already decided that the ticket is real, and its reason is part of
+-- the input, so the responder starts from why the ticket was called HIGH and only has to pick
+-- the fix. It answers the HIGH tickets from both lanes, at any priority, so its prompt never
+-- assumes a P1, and one of its three examples is a P3, written for this prompt rather than
+-- taken from ops-sim's ticket templates.
+--
+-- llm_textgen_model is pre-deployed by the platform team's Terraform, so there is no
+-- CREATE CONNECTION and no CREATE MODEL here. The agent calls no tools: it reasons over
+-- the ticket it is given, which keeps this file a single statement an attendee can paste
+-- and run on its own.
+--
+-- The prompt is one single-quoted SQL string: it must not contain an apostrophe
+-- (doubling them works, but it is easy to get wrong when editing).
+CREATE AGENT `ticket_responder`
+USING MODEL `llm_textgen_model`
+USING PROMPT 'OUTPUT FORMAT — respond with exactly these 2 labeled lines, in this order. Plain text only: no markdown, no bold, no bullet points, no blank lines, nothing before or after.
+
+Action: [ROLLBACK | SCALE_OUT | INVESTIGATE_UPSTREAM]
+Reason: [one or two sentences]
+
+There is no Target line: there is never a version or a replica count to give.
+
+Correct ROLLBACK example:
+TICKET ZD-48244 from ZENDESK
+Priority: P3
+Subject: Tapping Pay in the app does nothing
+Description: Since the app update went out at 06:45, tapping Pay in the River Shop app does nothing for anyone we have asked, so nobody can order from the app. The website still works, so I filed it low.
+Classifier said: Since 06:45 tapping Pay does nothing for every app customer, so many customers cannot pay right now.
+Answer:
+Action: ROLLBACK
+Reason: Paying in the app has failed for everyone since the app update went out at 06:45, so that release is the cause. Rolling it back is the fastest fix.
+
+Correct SCALE_OUT example:
+TICKET INC0041864 from SERVICENOW
+Priority: P1
+Subject: Checkout times out during the flash sale
+Description: Since the sale started at 14:10, checkout spins for a minute and then times out, for every customer we have talked to.
+Classifier said: Checkout has timed out for every customer since 14:10, so many customers cannot buy right now.
+Answer:
+Action: SCALE_OUT
+Reason: Checkout has been timing out for every customer since the flash sale started at 14:10, so it cannot keep up with the load. More capacity is the fastest fix.
+
+Correct INVESTIGATE_UPSTREAM example:
+TICKET INC0041867 from SERVICENOW
+Priority: P1
+Subject: Payment provider rejecting every payment
+Description: Since 11:30, every payment attempt comes back from the payment provider with error E2210, whatever the card. Customers reach the last step and cannot pay.
+Classifier said: Every payment attempt has failed since 11:30 and customers cannot pay at the last step, so many customers cannot pay right now.
+Answer:
+Action: INVESTIGATE_UPSTREAM
+Reason: Every payment since 11:30 comes back from the payment provider with error E2210, whatever the card, so the fault is at the provider and not in checkout. The provider has to be investigated first.
+
+---
+
+You are the incident commander for River Shop, an online store, and you own its checkout service. Each input below is one support ticket about checkout, from Zendesk or ServiceNow: its id and source, its priority, its subject, its description and what the classifier said. Each ticket below has already been classified high severity by a classifier, whose reason comes with it: many customers cannot complete checkout or pay, right now. Whatever priority its reporter gave it, it is an outage, and the priority never changes the fix. Recommend the one action that fixes it fastest.
+
+DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
+1. ROLLBACK — the failure is tied to a release, an update, a deploy or a new version. Undoing the change is the fastest fix.
+2. SCALE_OUT — checkout is slow or timing out under heavy load: a sale, a campaign, a peak or a rush. More capacity is the fastest fix.
+3. INVESTIGATE_UPSTREAM — payments fail at a payment provider or a payment gateway. The fault is outside checkout, so the fix starts with the provider.
+
+STRICT VALUES — the Action line must be exactly ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM, with no extra words. Use only what the ticket and the classifier say; never invent a cause, a version or a number.'
+WITH (
+  'handle_exception' = 'continue',
+  'max_consecutive_failures' = '3',
+  'request_timeout' = '60'
+);
+
+-- ============================================================
+-- sql/checkout/5.3.1_insert_ticket_responder.sql
 -- ============================================================
 -- 5.3 Every HIGH verdict to the ticket responder, and its recommendation into
 -- ticket_decisions.
 --
 -- The filter on HIGH lives here, in a derived table below the LATERAL join, the way
--- 4.3_insert_release_agent.sql reads error_status = 'HIGH'. Lab 5.2 writes every
--- verdict to ticket_triage, LOW and INVALID ones included, and there is no high-severity
--- topic. So the responder is called once per HIGH ticket, about 0.6 a minute, and a customer
--- shouting about a discount code stops at the classifier.
+-- 4.3_insert_release_agent.sql reads error_status = 'HIGH'. Lab 5.2's router writes the HIGH
+-- and the INVALID verdicts to ticket_triage: INVALID goes there to fail safe, for people to
+-- look at, but a failed classifier call gives the responder nothing to start from. So the
+-- responder is called once per HIGH ticket, from both lanes, at any priority: about 0.6 a
+-- minute for the P1s, and about 0.3 more for the P2 and P3 outages from the non-P1 lane. A
+-- customer shouting about a discount code stops at the classifier, in ticket_backlog.
 --
 -- It reads ticket_triage from the earliest offset (D-071), so the HIGH verdicts written before
 -- it started get a decision too: a start replays up to 24 hours of verdicts, one model call per
@@ -175,7 +447,7 @@ WITH (
 -- the first match, so if the model echoed its input, a label with "Reason:" in it would be
 -- parsed instead of its own Reason line. That reason is null when the classifier's answer had
 -- no Reason line, and CONCAT returns null when any argument is null, so it falls back to N/A,
--- as the subject and the description do in 5.2.
+-- as the subject and the description do in 5.1's two INSERTs.
 INSERT INTO `ticket_decisions`
 SELECT
   tr.`event_time`,
@@ -208,113 +480,42 @@ LATERAL TABLE(AI_RUN_AGENT(
 )) AS a(`agent_status`, `agent_response`);
 
 -- ============================================================
--- sql/checkout/5.3_ticket_responder.sql
+-- sql/checkout/sink_ticket_backlog.sql
 -- ============================================================
--- 5.3 The ticket responder: recommends what to do about a high-severity ticket.
--- Input: one HIGH ticket_triage row, as text built by 5.3_insert_ticket_responder.sql: the
--- ticket id, source, priority, subject and description, and the classifier's reason, labelled
--- "Classifier said" (that INSERT says why the label never names a reason).
--- Output: the two labeled lines that INSERT parses, Action (ROLLBACK, SCALE_OUT or
--- INVESTIGATE_UPSTREAM) and Reason. There is no Target line: a ticket never comes with a
--- version to roll back to or a replica count.
+-- Output table: ticket_backlog (the LOW verdicts, the tickets that can wait, append-only)
 --
--- It is the second agent in the chain. The classifier (5.2) has already decided that the
--- ticket is real, and its reason is part of the input, so the responder starts from why
--- the ticket was called HIGH and only has to pick the fix.
---
--- llm_textgen_model is pre-deployed by the platform team's Terraform, so there is no
--- CREATE CONNECTION and no CREATE MODEL here. The agent calls no tools: it reasons over
--- the ticket it is given, which keeps this file a single statement an attendee can paste
--- and run on its own.
---
--- The prompt is one single-quoted SQL string: it must not contain an apostrophe
--- (doubling them works, but it is easy to get wrong when editing).
-CREATE AGENT `ticket_responder`
-USING MODEL `llm_textgen_model`
-USING PROMPT 'OUTPUT FORMAT — respond with exactly these 2 labeled lines, in this order. Plain text only: no markdown, no bold, no bullet points, no blank lines, nothing before or after.
-
-Action: [ROLLBACK | SCALE_OUT | INVESTIGATE_UPSTREAM]
-Reason: [one or two sentences]
-
-There is no Target line: there is never a version or a replica count to give.
-
-Correct ROLLBACK example:
-TICKET ZD-48211 from ZENDESK
-Priority: P1
-Subject: Blank checkout page after the release
-Description: Since the release at 09:15, the checkout page goes blank after the address step for everyone we have asked. 45 customers have called in the last half hour and none of them could place an order.
-Classifier said: Since 09:15 the checkout page goes blank for everyone, and none of the 45 customers who called could place an order, so many customers cannot buy right now.
-Answer:
-Action: ROLLBACK
-Reason: Checkout has gone blank for everyone since the release at 09:15, so the release is the cause. Rolling it back is the fastest fix.
-
-Correct SCALE_OUT example:
-TICKET INC0041864 from SERVICENOW
-Priority: P1
-Subject: Checkout times out during the flash sale
-Description: Since the sale started at 14:10, checkout spins for a minute and then times out, for every customer we have talked to.
-Classifier said: Checkout has timed out for every customer since 14:10, so many customers cannot buy right now.
-Answer:
-Action: SCALE_OUT
-Reason: Checkout has been timing out for every customer since the flash sale started at 14:10, so it cannot keep up with the load. More capacity is the fastest fix.
-
-Correct INVESTIGATE_UPSTREAM example:
-TICKET INC0041867 from SERVICENOW
-Priority: P1
-Subject: Payment provider rejecting every payment
-Description: Since 11:30, every payment attempt comes back from the payment provider with error E2210, whatever the card. Customers reach the last step and cannot pay.
-Classifier said: Every payment attempt has failed since 11:30 and customers cannot pay at the last step, so many customers cannot pay right now.
-Answer:
-Action: INVESTIGATE_UPSTREAM
-Reason: Every payment since 11:30 comes back from the payment provider with error E2210, whatever the card, so the fault is at the provider and not in checkout. The provider has to be investigated first.
-
----
-
-You are the incident commander for River Shop, an online store, and you own its checkout service. Each input below is one support ticket about checkout, from Zendesk or ServiceNow: its id and source, its priority, its subject, its description and what the classifier said. Each ticket below has already been classified high severity by the classifier, whose reason comes with it: many customers cannot complete checkout or pay, right now. Recommend the one action that fixes it fastest.
-
-DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
-1. ROLLBACK — the failure is tied to a release, an update, a deploy or a new version. Undoing the change is the fastest fix.
-2. SCALE_OUT — checkout is slow or timing out under heavy load: a sale, a campaign, a peak or a rush. More capacity is the fastest fix.
-3. INVESTIGATE_UPSTREAM — payments fail at a payment provider or a payment gateway. The fault is outside checkout, so the fix starts with the provider.
-
-STRICT VALUES — the Action line must be exactly ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM, with no extra words. Use only what the ticket and the classifier say; never invent a cause, a version or a number.'
-WITH (
-  'handle_exception' = 'continue',
-  'max_consecutive_failures' = '3',
-  'request_timeout' = '60'
-);
-
--- ============================================================
--- sql/checkout/sink_p1_tickets.sql
--- ============================================================
--- Output table: p1_tickets (checkout's P1 support tickets, append-only)
---
--- SINGLE SOURCE OF TRUTH for the p1_tickets schema. The platform team's Terraform
+-- SINGLE SOURCE OF TRUTH for the ticket_backlog schema. The platform team's Terraform
 -- (platform-team/modules/workshop_stack/statements.tf) creates this table together with the
--- others, so it exists before section 5. Lab 5.1 writes it: an INSERT that copies the P1
--- tickets out of support_tickets, column for column. Lab 5.2 reads it: the classifier
--- agent gets one call per P1 ticket. ops-wall and `uv run evaluate` read it too. (D-050,
--- D-068)
+-- others, so it exists before section 5. Lab 5.2's router writes it: every ticket_verdicts row
+-- whose severity is LOW, from either lane, P1 or not, one row per ticket. No lab reads it: a
+-- LOW ticket waits for the service desk in its normal SLA, and no agent spends a call on it.
+-- `uv run evaluate` reads it, to check that the router put every verdict in exactly one queue.
+-- (D-050, D-089)
 --
--- The same seven columns and options as support_tickets, 5 s watermark included, so the
--- filter is a plain WHERE on priority and nothing else changes on the way. A P2 or P3
--- ticket in here is a filter leak, which `uv run evaluate` reports.
+-- The columns are ticket_verdicts', copied as they are, so the three ticket tables have one
+-- shape and a reader can union them: the seven ticket columns, then the verdict. severity is
+-- always LOW here, which is redundant, but it keeps that one shape; reason is the classifier's
+-- explanation and raw_response its full answer. Nothing here says what the ticket really is: a
+-- truly HIGH one is in answer_key (D-076), so a truly HIGH ticket in this table is an outage a
+-- classifier missed.
 --
--- Read-uncommitted matters here: Flink commits its sink transactions about once a minute,
--- so a committed reader of this table would see each ticket up to a minute late, and the
--- classifier would wait that long for every P1 (D-063). Delete cleanup (not compaction)
--- with 24h matches the source tables and is what lets `uv run reset` and
--- `uv run reset-all` empty the topic with delete-records. One bucket keeps the order.
--- IF NOT EXISTS never changes an existing table: a changed DDL needs a DROP TABLE first.
+-- The same options as ticket_verdicts, 5 s watermark included. Read-uncommitted, as on every
+-- ticket table, so a reader sees each verdict without waiting about a minute for a Flink commit
+-- (D-063). Delete cleanup (not compaction) with 24h is what lets `uv run reset` and
+-- `uv run reset-all` empty the topic with delete-records. One bucket keeps the order. IF NOT
+-- EXISTS never changes an existing table: a changed DDL needs a DROP TABLE first.
 
-CREATE TABLE IF NOT EXISTS `p1_tickets` (
-  `event_time` TIMESTAMP(3) COMMENT 'When the ticket was created, copied from support_tickets',
+CREATE TABLE IF NOT EXISTS `ticket_backlog` (
+  `event_time` TIMESTAMP(3) COMMENT 'When the ticket was created, copied from ticket_verdicts',
   `ticket_id` STRING COMMENT 'The ticket id in its source: ZD-48215 for Zendesk, INC0041872 for ServiceNow',
   `source` STRING COMMENT 'Where the ticket was filed: ZENDESK or SERVICENOW',
   `service_name` STRING COMMENT 'The service the ticket is about: always checkout',
-  `priority` STRING COMMENT 'Always P1: lab 5.1 copies only the P1 tickets, so a P2 or P3 here is a filter leak',
+  `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it, copied from ticket_verdicts',
   `subject` STRING COMMENT 'The ticket subject line',
   `description` STRING COMMENT 'The ticket text: one to three sentences in English',
+  `severity` STRING NOT NULL COMMENT 'The classifier verdict: always LOW, since lab 5.2 routes only the LOW verdicts here',
+  `reason` STRING COMMENT 'The classifier explanation, one or two sentences',
+  `raw_response` STRING COMMENT 'The full classifier answer, kept for debugging when parsing returns null',
   WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
@@ -337,7 +538,7 @@ WITH (
 -- SINGLE SOURCE OF TRUTH for the ticket_decisions schema. The platform team's Terraform
 -- (platform-team/modules/workshop_stack/statements.tf) creates this table together with the
 -- others, so it exists before section 5. Lab 5.3 writes it: the responder agent's answer for
--- each ticket_triage row the classifier called HIGH, one row per ticket. ops-wall and
+-- each ticket_triage row a classifier called HIGH, one row per ticket. ops-wall and
 -- `uv run evaluate` read it. ops-sim does not: a ticket is about checkout, which never has an
 -- incident, so nothing the responder answers changes the simulation. (D-050, D-068, D-073)
 --
@@ -348,9 +549,9 @@ WITH (
 -- security agent got its own patch_decisions for the same reason (D-070).
 --
 -- The ticket comes first, copied from ticket_triage: enough to say which ticket, from where,
--- about what, without a join. Not service_name (always checkout) or priority (always P1), and
--- not the description or the classifier's reason, which ticket_triage holds for the same
--- ticket_id. Then the decision: action is ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM when the
+-- about what, without a join. Not service_name (always checkout), and not the priority, the
+-- description or the classifier's reason, which ticket_triage holds for the same ticket_id: the
+-- ops wall and `uv run evaluate` know each ticket's priority from support_tickets (D-089). Then the decision: action is ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM when the
 -- call succeeded and the answer parsed to one of them, and INVALID otherwise (never null, like
 -- ticket_triage.severity); reason is the responder's explanation; raw_response keeps the full
 -- answer. Nothing here says what the ticket really called for: that is in answer_key (D-076),
@@ -410,36 +611,100 @@ WITH (
 -- ============================================================
 -- sql/checkout/sink_ticket_triage.sql
 -- ============================================================
--- Output table: ticket_triage (the classifier's verdict on each P1 ticket, append-only)
+-- Output table: ticket_triage (the verdicts that need a look, HIGH or INVALID, append-only)
 --
 -- SINGLE SOURCE OF TRUTH for the ticket_triage schema. The platform team's Terraform
 -- (platform-team/modules/workshop_stack/statements.tf) creates this table together with the
--- others, so it exists before section 5. Lab 5.2 writes it: the classifier agent's
--- answer for each p1_tickets row, one row per ticket. Lab 5.3 reads its HIGH rows: the
--- responder agent gets one call per ticket the classifier called HIGH, and writes its
--- decision to ticket_decisions. ops-wall and `uv run evaluate` read it too. (D-050, D-068,
--- D-073)
+-- others, so it exists before section 5. Lab 5.2's router writes it: every ticket_verdicts row
+-- whose severity is not LOW, from either lane, P1 or not, one row per ticket. Lab 5.3 reads its
+-- HIGH rows: the responder agent gets one call per ticket a classifier called HIGH, and writes
+-- its decision to ticket_decisions. ops-wall and `uv run evaluate` read it too. (D-050, D-068,
+-- D-073, D-089)
 --
--- The seven ticket columns come first, copied from p1_tickets, so the responder reads
--- one table without a join. Then the verdict: severity is HIGH or LOW when the call
--- succeeded and the answer parsed to one of them, and INVALID otherwise (never null, like
--- ticket_decisions.action); reason is the classifier's explanation, which lab 5.3
--- passes on to the responder; raw_response keeps the full answer. Nothing here says what
--- the ticket really is: a truly HIGH one is in answer_key (D-076), which no agent reads.
+-- The queue people and the responder watch. HIGH is a real outage by a classifier's reading;
+-- INVALID, a call that failed or an answer that did not parse, comes here too, to fail safe: it
+-- might be a real outage, so it belongs where someone looks, not in ticket_backlog, where the
+-- router sends the LOW verdicts. The responder skips the INVALID rows (5.3 filters on HIGH).
 --
--- The same options as p1_tickets, 5 s watermark included. Read-uncommitted matters here
--- too: a committed reader would see each verdict up to a minute late, and the responder
--- would wait that long (D-063). Delete cleanup (not compaction) with 24h is what lets
--- `uv run reset` and `uv run reset-all` empty the topic with delete-records. One
--- bucket keeps the order. IF NOT EXISTS never changes an existing table: a changed DDL
--- needs a DROP TABLE first.
+-- The columns are ticket_verdicts', copied as they are: the seven ticket columns, so the
+-- responder reads one table without a join, then the verdict: severity, HIGH or INVALID here,
+-- never null (like ticket_decisions.action); reason, the classifier's explanation, which lab
+-- 5.3 passes on to the responder; raw_response, the full answer. Nothing here says what the
+-- ticket really is: a truly HIGH one is in answer_key (D-076), which no agent reads.
+--
+-- The same options as ticket_verdicts, 5 s watermark included. Read-uncommitted matters here
+-- too: a committed reader would see each verdict up to a minute late, and the responder would
+-- wait that long (D-063). Delete cleanup (not compaction) with 24h is what lets
+-- `uv run reset` and `uv run reset-all` empty the topic with delete-records. One bucket keeps
+-- the order. IF NOT EXISTS never changes an existing table: a changed DDL needs a DROP TABLE
+-- first.
 
 CREATE TABLE IF NOT EXISTS `ticket_triage` (
-  `event_time` TIMESTAMP(3) COMMENT 'When the ticket was created, copied from p1_tickets',
+  `event_time` TIMESTAMP(3) COMMENT 'When the ticket was created, copied from ticket_verdicts',
   `ticket_id` STRING COMMENT 'The ticket id in its source: ZD-48215 for Zendesk, INC0041872 for ServiceNow',
   `source` STRING COMMENT 'Where the ticket was filed: ZENDESK or SERVICENOW',
   `service_name` STRING COMMENT 'The service the ticket is about: always checkout',
-  `priority` STRING COMMENT 'Always P1, as in p1_tickets',
+  `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it, copied from ticket_verdicts',
+  `subject` STRING COMMENT 'The ticket subject line',
+  `description` STRING COMMENT 'The ticket text: one to three sentences in English',
+  `severity` STRING NOT NULL COMMENT 'The classifier verdict: HIGH, or INVALID when the call failed or the answer did not parse; lab 5.2 routes LOW to ticket_backlog',
+  `reason` STRING COMMENT 'The classifier explanation, one or two sentences; lab 5.3 passes it to the responder',
+  `raw_response` STRING COMMENT 'The full classifier answer, kept for debugging when parsing returns null',
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+)
+DISTRIBUTED INTO 1 BUCKETS
+WITH (
+  'changelog.mode' = 'append',
+  'connector' = 'confluent',
+  'kafka.cleanup-policy' = 'delete',
+  'kafka.consumer.isolation-level' = 'read-uncommitted',
+  'kafka.message-timestamp-type' = 'create-time',
+  'kafka.retention.time' = '24 h',
+  'scan.startup.mode' = 'earliest-offset',
+  'value.format' = 'avro-registry'
+);
+
+-- ============================================================
+-- sql/checkout/sink_ticket_verdicts.sql
+-- ============================================================
+-- Output table: ticket_verdicts (both classifiers' verdict on every ticket, append-only)
+--
+-- SINGLE SOURCE OF TRUTH for the ticket_verdicts schema. The platform team's Terraform
+-- (platform-team/modules/workshop_stack/statements.tf) creates this table together with the
+-- others, so it exists before section 5. Lab 5.1's two INSERTs write it, one per SLA lane
+-- (D-089): the P1 classifier's answer for each P1 ticket, and the non-P1 classifier's for each
+-- P2 and P3, one row per ticket. Lab 5.2's router reads it and sends each verdict on, the HIGH
+-- and INVALID ones to ticket_triage and the LOW ones to ticket_backlog. ops-wall and
+-- `uv run evaluate` read it too. (D-050, D-068, D-089)
+--
+-- One table for both lanes, written once per ticket, and routed afterwards: an INSERT has one
+-- target, so routing inside the classifiers' INSERTs would take a second model call per
+-- ticket (5.2_ticket_triage_and_backlog.sql says why).
+--
+-- The seven ticket columns come first, copied from support_tickets, so the router and the
+-- responder read one table without a join; priority tells which classifier wrote the row.
+-- Then the verdict: severity is HIGH or LOW when the call succeeded and the answer parsed to
+-- one of them, and INVALID otherwise (never null, like ticket_decisions.action, so the router
+-- puts every verdict in exactly one queue); reason is the classifier's explanation, which lab
+-- 5.3 passes on to the responder; raw_response keeps the full answer. Nothing here says what
+-- the ticket really is: a truly HIGH one is in answer_key (D-076), which no agent reads. A
+-- ticket here twice means a lane's filter leaks, so both classifiers judged it, or an INSERT
+-- ran twice.
+--
+-- The same options as support_tickets, 5 s watermark included. Read-uncommitted matters here:
+-- Flink commits its sink transactions about once a minute, so a committed reader of this
+-- table would see each verdict up to a minute late, and the router, and the responder after
+-- it, would wait that long (D-063). Delete cleanup (not compaction) with 24h is what lets
+-- `uv run reset` and `uv run reset-all` empty the topic with delete-records. One bucket keeps
+-- the order. IF NOT EXISTS never changes an existing table: a changed DDL needs a DROP TABLE
+-- first.
+
+CREATE TABLE IF NOT EXISTS `ticket_verdicts` (
+  `event_time` TIMESTAMP(3) COMMENT 'When the ticket was created, copied from support_tickets',
+  `ticket_id` STRING COMMENT 'The ticket id in its source: ZD-48215 for Zendesk, INC0041872 for ServiceNow',
+  `source` STRING COMMENT 'Where the ticket was filed: ZENDESK or SERVICENOW',
+  `service_name` STRING COMMENT 'The service the ticket is about: always checkout',
+  `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it: lab 5.1 writes the P1 rows from its P1 lane and the others from its non-P1 lane',
   `subject` STRING COMMENT 'The ticket subject line',
   `description` STRING COMMENT 'The ticket text: one to three sentences in English',
   `severity` STRING NOT NULL COMMENT 'The classifier verdict: HIGH or LOW, or INVALID when the call failed or the answer did not parse',
@@ -715,7 +980,7 @@ WITH (
 -- letters to match, each quote doubled inside the SQL string.
 --
 -- CONCAT returns null when any argument is null, and the agent would get no finding to read,
--- so each text column falls back to N/A, as in 5.2. The score needs none: 6.1 copies only
+-- so each text column falls back to N/A, as in 5.1. The score needs none: 6.1 copies only
 -- scores of 9.0 and above, never a null one.
 --
 -- Running it twice calls the agent, and the patch agent, twice for every finding, but a second
@@ -1030,7 +1295,7 @@ INSERT INTO `hackathon_ready` VALUES ('OK', 'If you can read this you are ready 
 -- retention deletes old records from a topic.
 --
 -- No offset hints: answer_key and the three decision tables all start at the earliest offset by
--- default, as in labs 5.1 and 6.1, so a start counts everything the topics hold. `uv run reset`
+-- default, as in lab 6.1, so a start counts everything the topics hold. `uv run reset`
 -- deletes every statement that names a lab agent, tool or connection, even in a string, so this
 -- statement names none of them.
 --
@@ -1598,8 +1863,8 @@ WITH (
 -- (D-076; it replaces service_incidents, ticket_answer_key and cve_answer_key): one record for
 -- everything that should reach its use case's decisions table, with the action it should get
 -- there. That is every injected incident (web-gateway and payments), every truly HIGH ticket
--- (always a P1) and every critical finding (CVSS 9.0 or more), PATCH and DISMISS alike, since
--- each one reaches patch_decisions.
+-- (at any priority, D-089) and every critical finding (CVSS 9.0 or more), PATCH and DISMISS
+-- alike, since each one reaches patch_decisions.
 --
 -- Anomalies only, so a record's absence says the item is a negative: a ticket with no record
 -- is LOW, and a finding with no record is not critical (which cve_scans shows too). The
@@ -1815,17 +2080,18 @@ WITH (
 --
 -- SINGLE SOURCE OF TRUTH for the support_tickets schema. The platform team's
 -- Terraform (platform-team/modules/workshop_stack/statements.tf) creates this table;
--- the generator (opsgen) writes to it, lab 5.1 routes its P1 tickets, and the
--- dashboard (ops-wall) reads from it. The .avsc copy in schemas/ is for --dry-run and
--- the schema-vs-DDL drift test only (tests/test_schema_vs_ddl.py), never for live
--- serialization.
+-- the generator (opsgen) writes to it, lab 5.1's two lanes classify its tickets, the P1s
+-- and the rest (D-089), and the dashboard (ops-wall) reads from it. The .avsc copy in
+-- schemas/ is for --dry-run and the schema-vs-DDL drift test only
+-- (tests/test_schema_vs_ddl.py), never for live serialization.
 --
 -- checkout produces no metrics (D-068). It produces support tickets instead, as if
 -- from Zendesk and ServiceNow, about 4 a minute: one record per ticket, written when
 -- it is created. The priority is what the reporter picked, and reporters
--- over-prioritise, so a P1 is not always a real outage: an agent recovers the real
--- severity. Nothing here says what the ticket really is; the simulator writes a truly HIGH
--- one to answer_key (D-076), which the agents never read. Append-only so the tickets can be
+-- over-prioritise, so a P1 is not always a real outage; some also file a real outage
+-- low, as a P2 or P3. An agent in each lane recovers the real severity. Nothing here
+-- says what the ticket really is; the simulator writes a truly HIGH one to answer_key
+-- (D-076), which the agents never read. Append-only so the tickets can be
 -- replayed. No key columns, exactly like service_metrics: the generator sends the raw
 -- service_name string as the message key, and service_name stays in the value. (DISTRIBUTED
 -- BY HASH would make service_name a key column, which Confluent Cloud requires first in
@@ -1840,7 +2106,7 @@ CREATE TABLE IF NOT EXISTS `support_tickets` (
   `ticket_id` STRING COMMENT 'The ticket id in its source: ZD-48215 for Zendesk, INC0041872 for ServiceNow',
   `source` STRING COMMENT 'Where the ticket was filed: ZENDESK or SERVICENOW',
   `service_name` STRING COMMENT 'The service the ticket is about: always checkout',
-  `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it; lab 5.1 routes the P1 tickets',
+  `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it; lab 5.1 classifies the P1 tickets in one lane and the others in a second',
   `subject` STRING COMMENT 'The ticket subject line',
   `description` STRING COMMENT 'The ticket text: one to three sentences in English',
   WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND

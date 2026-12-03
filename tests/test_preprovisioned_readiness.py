@@ -129,15 +129,16 @@ def test_the_ticket_cve_and_answer_key_source_tables_are_checked_too():
 
 
 def test_the_ticket_and_cve_output_tables_are_checked_too():
-    # D-068: lab 5.1 fills p1_tickets and lab 5.2 ticket_triage; D-073: lab 5.3 fills
-    # ticket_decisions; D-070 and D-088: lab 6.1 fills cve_findings and critical_cves and lab 6.4
-    # patch_decisions. Terraform creates all six.
+    # D-089: lab 5.1's two lanes fill ticket_verdicts and lab 5.2's router ticket_triage and
+    # ticket_backlog; D-073: lab 5.3 fills ticket_decisions; D-070 and D-088: lab 6.1 fills
+    # cve_findings and critical_cves and lab 6.4 patch_decisions. Terraform creates all seven.
     assert provision.OUTPUT_TABLES == (
         "service_error_rate",
         "service_health",
         "remediation_decisions",
-        "p1_tickets",
+        "ticket_verdicts",
         "ticket_triage",
+        "ticket_backlog",
         "ticket_decisions",
         "cve_findings",
         "critical_cves",
@@ -150,7 +151,7 @@ def test_the_progress_table_is_checked_too():
     # INSERT that fills it, so a missing one means the apply never finished.
     assert provision.PROGRESS_TABLE == "progress"
     assert provision.PLATFORM_TABLES == (*provision.SOURCE_TABLES, *provision.OUTPUT_TABLES, "progress")
-    assert len(provision.PLATFORM_TABLES) == 15
+    assert len(provision.PLATFORM_TABLES) == 16
 
 
 def test_a_missing_ticket_output_table_names_the_platform_team(monkeypatch, capsys, card_path):
@@ -159,7 +160,7 @@ def test_a_missing_ticket_output_table_names_the_platform_team(monkeypatch, caps
     assert provision._verify_ready(card_path.parent, card_path) is False
     out = capsys.readouterr().out
     assert "✗ table ticket_triage is missing — ask your platform team to re-run their apply." in out
-    assert "✓ table p1_tickets" in out
+    assert "✓ table ticket_verdicts" in out
 
 
 @pytest.mark.parametrize("missing", ["cve_scans", "answer_key", "critical_cves", "patch_decisions", "progress"])

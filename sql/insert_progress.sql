@@ -33,7 +33,7 @@
 -- retention deletes old records from a topic.
 --
 -- No offset hints: answer_key and the three decision tables all start at the earliest offset by
--- default, as in labs 5.1 and 6.1, so a start counts everything the topics hold. `uv run reset`
+-- default, as in lab 6.1, so a start counts everything the topics hold. `uv run reset`
 -- deletes every statement that names a lab agent, tool or connection, even in a string, so this
 -- statement names none of them.
 --

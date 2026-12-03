@@ -8,19 +8,20 @@ the continuous workshop never needs it in the normal flow. It:
    `--presenter`, since it would wipe every team's work. The two checks are independent;
 2. stops the developer's running Flink statements, the platform's progress INSERT among them
    (D-076), and waits until they are gone;
-3. drops the five agents, section 4's `release_agent` and `health_agent`, section 5's
-   `ticket_classifier` and `ticket_responder` and section 6's `security_agent`, then lab
-   6.2's `patch_agent_tool` and `patch_agent_connection`, in that order, since each uses the
-   next (D-070). `CREATE AGENT`, `CREATE TOOL` and `CREATE CONNECTION` have no
-   `IF NOT EXISTS`, so labs 4.2, 5.2, 5.3, 6.2 and 6.3 could not be run again otherwise.
+3. drops the six agents, section 4's `release_agent` and `health_agent`, section 5's
+   `p1_ticket_classifier`, `ticket_responder` and `non_p1_ticket_classifier` (D-089) and
+   section 6's `security_agent`, then lab 6.2's `patch_agent_tool` and
+   `patch_agent_connection`, in that order, since each uses the next (D-070). `CREATE AGENT`,
+   `CREATE TOOL` and `CREATE CONNECTION` have no `IF NOT EXISTS`, so labs 4.2, 5.1, 5.3, 6.2
+   and 6.3 could not be run again otherwise.
    In a shared environment too: the teams create the connection there as well (D-085);
-4. empties fifteen topics, all with delete cleanup: the five source topics (checkout's
+4. empties sixteen topics, all with delete cleanup: the five source topics (checkout's
    `support_tickets`, D-068, the scanner's `cve_scans`, D-070, and `answer_key`, D-076, among
-   them), the nine lab output topics
+   them), the ten lab output topics
    (`service_error_rate`, `service_health`, `remediation_decisions`, section 5's
-   `p1_tickets`, `ticket_triage` and `ticket_decisions` (D-073), and section 6's
-   `cve_findings` (D-088), `critical_cves` and `patch_decisions`), and `progress`, the
-   platform's running score (D-076);
+   `ticket_verdicts`, `ticket_triage` and `ticket_backlog` (D-089) and `ticket_decisions`
+   (D-073), and section 6's `cve_findings` (D-088), `critical_cves` and `patch_decisions`),
+   and `progress`, the platform's running score (D-076);
 5. deletes the generator's persisted state (versions, incident counter, ticket numbers and
    finding number). Step 4 already emptied the ground truth: it lives in the `answer_key`
    topic (D-076).
@@ -161,8 +162,9 @@ def main(argv: list[str] | None = None) -> None:
         print("\nReset finished with problems: " + "; ".join(problems))
         sys.exit(1)
     print("\nReset complete. The output tables are still there, and nothing was rebuilt: start `uv run ops-sim`,")
-    print("then run the lab INSERTs (2.2, 2.5, 4.3, 5.1, 5.2, 5.3, 6.1 and 6.4) again,")
-    print("and create the agents again in labs 4.2, 5.2, 5.3, 6.2 (the patch agent's connection and tool) and 6.3.")
+    print("then create the agents again in labs 4.2, 5.1, 5.3, 6.2 (the patch agent's connection and tool)")
+    print("and 6.3, and run the lab INSERTs (2.2, 2.5, 4.3, 5.1, 5.2's router, 5.3, 6.1 and 6.4) again,")
+    print("each agent before its INSERT.")
     print("The platform's progress INSERT, the running score, was stopped too: ask your platform team to re-apply.")
 
 

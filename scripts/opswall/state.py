@@ -79,28 +79,34 @@ one key, the first write time is kept and the newer content wins, as before (D-0
   and newest windows; a ticket row its sources, list and timeline. The words the page shows
   come with the snapshot too: ``actionWords`` for every action, a ticket source's name, a
   lane's state.
-- A **ticket** is one record per ``ticket_id``, filled in from five topics in any order: its
-  fields (``support_tickets``), when lab 5.1 routed it (the ``p1_tickets`` record's Kafka
-  timestamp), the classifier's verdict and reason and when it gave them (``ticket_triage``),
-  for a truly HIGH one its expected action (``answer_key``; a ticket without a record there is
-  LOW, D-076), and the responder's action and reason and when it gave them (a
-  ``ticket_decisions`` record, lab 5.3, and its Kafka timestamp). The responder has its own
+- A **ticket** is one record per ``ticket_id``, filled in from four topics in any order: its
+  fields and when it arrived (``support_tickets`` and its Kafka timestamp), its classifier's
+  verdict and reason and when it gave them (``ticket_verdicts``, which lab 5.1's two classifier
+  lanes write, one for P1 and one for P2 and P3, D-089), for a truly HIGH one its expected
+  action (``answer_key``; a ticket without a record there is LOW, D-076), and the responder's
+  action and reason and when it gave them (a ``ticket_decisions`` record, lab 5.3, and its
+  Kafka timestamp). The wall reads neither ``ticket_triage`` nor ``ticket_backlog``: lab 5.2's
+  router only splits ``ticket_verdicts`` by severity (D-089). The responder has its own
   table, one per use case (D-073), so its decisions come in on their own topic, through
   ``apply_ticket_decision``, and never reach ``apply_decision``: a ticket decision can't close
   a metric block, count as a false alarm or set a metric row's status. Until D-073 the
   responder wrote ``remediation_decisions`` (D-068), and ``apply_decision`` had to send every
   record with a ``ticket_id`` to its ticket instead.
-- A ticket row's **runs** (the chart's last 2 minutes): the classifier's, from the ``p1_tickets``
-  record to the verdict ("High in 4s"), and for a HIGH verdict the responder's, from the
-  verdict to the decision ("Scale out in 6s"). A run with no answer is open ("Working 3s")
+- A ticket row's **runs** (the chart's last 2 minutes), in three lanes, top to bottom (D-089):
+  the classifier's, from the ``support_tickets`` record to the verdict ("High in 4s"), in the
+  "P1 classifier" lane for a P1 and the "Non-P1 classifier" lane for a P2 or P3, as each
+  classifier's INSERT filters on the priority; and for a HIGH verdict in either, the
+  responder's, from the verdict to the decision ("Scale out in 6s"), in the "Responder" lane.
+  A run with no answer is open ("Working 3s")
   until 30 s after it started, then ends there ("No answer"). Each run also carries the
   ``tone`` of its words ("good" for a HIGH verdict or any action but INVALID, "muted" for LOW,
   "bad" for INVALID and "No answer", null while open: the outcome, not whether it was right),
   and its ``track`` and ``split`` in its lane, by the security row's rule, each lane on its own
-  and over every run the state holds (checkout's issue 13). The row is "Agent resolving P1"
-  while a run is open; ``openP1`` counts the open runs' tickets, and each lane says whether it
-  is Working or Idle. Its **medians** are over the really-HIGH P1 tickets
-  created in the last 10 minutes: ticket -> HIGH verdict, ticket -> action. Its list is the
+  and over every run the state holds (checkout's issue 13). The row is "Agents on tickets"
+  while a run in any lane is open; ``openTickets`` counts the open runs' tickets, and each lane
+  says whether it is Working or Idle. Its **medians** are over the really-HIGH P1 tickets
+  created in the last 10 minutes, the lane with the SLA (D-089; evaluate compares the lanes):
+  ticket -> HIGH verdict, ticket -> action. Its list is the
   newest 5 tickets, each with its source's name, and the count of the last 10 minutes; its
   marks are the tickets of the last 2 minutes, each with its subject and its source's name.
 - The **"Code security incidents" row** (``row: "security"``, D-070) comes after the services'
@@ -282,10 +288,10 @@ class Ticket:
     service_name: str | None = None
     priority: str | None = None      # P1, P2 or P3
     subject: str | None = None
-    p1_at: float | None = None          # the p1_tickets record's Kafka timestamp (lab 5.1)
-    verdict: str | None = None          # ticket_triage.severity: HIGH, LOW or INVALID (lab 5.2)
+    arrived_at: float | None = None     # the support_tickets record's Kafka timestamp: its classifier starts (D-089)
+    verdict: str | None = None          # ticket_verdicts.severity: HIGH, LOW or INVALID (lab 5.1, either lane, D-089)
     verdict_reason: str | None = None
-    classified_at: float | None = None  # the ticket_triage record's Kafka timestamp
+    classified_at: float | None = None  # the ticket_verdicts record's Kafka timestamp
     # HIGH once its answer_key record has come, LOW without one: only a truly HIGH ticket has a
     # record (D-076). ops-sim writes it on the ticket's own tick, so a HIGH ticket reads LOW for
     # a moment at most. Nothing on the page shows this field (the medians only count the
@@ -548,27 +554,24 @@ class OpsWallState:
                 else:
                     samples.insert(i, sample)
 
-    # A ticket (D-068) fills in from five topics, in whatever order their records arrive. As
+    # A ticket (D-068) fills in from four topics, in whatever order their records arrive. As
     # for decisions, a record written twice keeps its first Kafka timestamp and the newer
     # content (D-063). A record without a timestamp falls back to the ticket's event_time.
 
-    def apply_ticket(self, record: dict) -> None:
-        """One ``support_tickets`` record: the ticket's fields."""
+    def apply_ticket(self, record: dict, kafka_ts: float | None = None) -> None:
+        """One ``support_tickets`` record: the ticket's fields, and its Kafka timestamp as the
+        moment its classifier's run starts. Each classifier reads ``support_tickets`` itself, the
+        P1 lane's and the non-P1 lane's alike, so that is where both lanes start (D-089)."""
         with self._lock:
             ticket = self._ticket(record)
             if ticket is not None:
                 _fill(ticket, record, TICKET_FIELDS)
+                ticket.arrived_at = _earliest(ticket.arrived_at, _written(kafka_ts, ticket))
 
-    def apply_p1_ticket(self, record: dict, kafka_ts: float | None = None) -> None:
-        """One ``p1_tickets`` record (lab 5.1): the moment the classifier's run starts."""
-        with self._lock:
-            ticket = self._ticket(record)
-            if ticket is not None:
-                _fill(ticket, record, TICKET_FIELDS)
-                ticket.p1_at = _earliest(ticket.p1_at, _written(kafka_ts, ticket))
-
-    def apply_triage(self, record: dict, kafka_ts: float | None = None) -> None:
-        """One ``ticket_triage`` record (lab 5.2): the classifier's verdict and reason."""
+    def apply_verdict(self, record: dict, kafka_ts: float | None = None) -> None:
+        """One ``ticket_verdicts`` record (lab 5.1's P1 classifier or its non-P1 one,
+        D-089): the classifier's verdict and reason. Every verdict lands here, so the wall reads
+        no ``ticket_triage`` or ``ticket_backlog``, which only split these by severity."""
         with self._lock:
             ticket = self._ticket(record)
             if ticket is not None:
@@ -592,8 +595,8 @@ class OpsWallState:
         its ticket, and its Kafka timestamp as the moment the responder answered. Its own topic
         since D-073, so it never goes near ``apply_decision`` or a metric row. The record also
         copies the ticket's source and subject, for readers without a join; the wall leaves them
-        to the ticket's own records (``support_tickets``, ``p1_tickets``, ``ticket_triage``), as
-        it did before D-073, so nothing on the page changes."""
+        to the ticket's own records (``support_tickets``, ``ticket_verdicts``), as it did before
+        D-073, so nothing on the page changes."""
         with self._lock:
             ticket = self._ticket(record)
             if ticket is not None:
@@ -741,7 +744,7 @@ class OpsWallState:
                                if (i.ended_at or i.started_at) >= cutoff]
             # A ticket or a finding goes once the last thing that happened to it is that old.
             self._tickets = {tid: t for tid, t in self._tickets.items()
-                             if _latest(t.event_time, t.p1_at, t.classified_at, t.answered_at) >= cutoff}
+                             if _latest(t.event_time, t.arrived_at, t.classified_at, t.answered_at) >= cutoff}
             self._findings = {fid: f for fid, f in self._findings.items()
                               if _latest(f.event_time, f.critical_at, f.decided_at, f.patch_finished_at) >= cutoff}
 
@@ -1058,16 +1061,19 @@ def _lanes_json(lanes: tuple[Lane, ...], busy: set[Lane]) -> list[dict]:
 LIST_LENGTH = 5           # the newest tickets the list shows
 RECEIVED_SECONDS = 600.0  # "N received" counts the tickets created this long ago or since
 TICKET_WAIT_SECONDS = 30.0  # a run nobody answered ends this long after it started
-CLASSIFIER_LANE = Lane("classifier", "Classifier")
+# The two SLA lanes' classifiers (D-089), both lab 5.1's: one on the P1 tickets, one on the P2 and P3.
+P1_CLASSIFIER_LANE = Lane("p1_classifier", "P1 classifier")
+NON_P1_CLASSIFIER_LANE = Lane("non_p1_classifier", "Non-P1 classifier")
 RESPONDER_LANE = Lane("responder", "Responder")
-TICKET_LANES = (CLASSIFIER_LANE, RESPONDER_LANE)  # the timeline's, top to bottom
-TICKET_FIELDS = ("source", "service_name", "priority", "subject")  # what p1_tickets and ticket_triage copy
+TICKET_LANES = (P1_CLASSIFIER_LANE, NON_P1_CLASSIFIER_LANE, RESPONDER_LANE)  # the timeline's, top to bottom
+TICKET_FIELDS = ("source", "service_name", "priority", "subject")  # what ticket_verdicts copies
 
 
 def _ticket_row(name: str, tickets: list[Ticket], now: float) -> dict:
     """A ticket service's row: its status, its two sources, the list, and the
     timeline with each lane's state and each run's tone and track. Timeline positions are
-    seconds from its left edge, ``now - CHART_SECONDS``."""
+    seconds from its left edge, ``now - CHART_SECONDS``. The status and ``openTickets`` take an
+    open run in any of the three lanes (D-089)."""
     left = now - CHART_SECONDS
     listed = sorted((t for t in tickets if t.event_time is not None and t.priority is not None),
                     key=lambda t: t.event_time, reverse=True)
@@ -1083,7 +1089,7 @@ def _ticket_row(name: str, tickets: list[Ticket], now: float) -> dict:
         "name": name,
         "row": "tickets",  # which kind of row the page builds (D-068)
         "status": "working" if working else "healthy",
-        "statusText": "Agent resolving P1" if working else "Healthy",
+        "statusText": "Agents on tickets" if working else "Healthy",
         "sources": [{"key": s.code, "name": s.name} for s in SOURCES],
         "tickets": {
             "received": sum(1 for t in listed if now - RECEIVED_SECONDS <= t.event_time <= now),
@@ -1096,7 +1102,7 @@ def _ticket_row(name: str, tickets: list[Ticket], now: float) -> dict:
                   for t in reversed(listed) if left <= t.event_time <= now],
         "runs": [_ticket_run_json(r, left, tracks[r.lane]) for r in runs],
         "lanes": _lanes_json(TICKET_LANES, busy),
-        "openP1": len({r.item.ticket_id for r in working}),
+        "openTickets": len({r.item.ticket_id for r in working}),
     }
 
 
@@ -1109,7 +1115,8 @@ def _ticket_times(tickets: list[Ticket], now: float) -> Times:
     """A ticket service's times for its medians (spec decision 36, D-081), over the P1 tickets created in the
     last 10 minutes that are truly HIGH (an ``answer_key`` record; a ticket without one is LOW,
     D-076): ticket -> the classifier's HIGH verdict, and ticket -> the responder's action,
-    whatever it is."""
+    whatever it is. P1s only, the lane with the SLA, though the responder answers a HIGH P2 or P3
+    too: evaluate compares the two lanes' times, the wall doesn't (D-089)."""
     injected = [t for t in tickets if t.priority == "P1" and t.true_severity == HIGH
                 and t.event_time is not None and now - RECEIVED_SECONDS <= t.event_time <= now]
     return (
@@ -1119,16 +1126,27 @@ def _ticket_times(tickets: list[Ticket], now: float) -> Times:
 
 
 def _agent_runs(ticket: Ticket, now: float) -> list[_Run]:
-    """The classifier's run, from the p1_tickets record to the verdict, and for a HIGH
-    verdict the responder's, from the verdict to the decision."""
+    """The classifier's run, from the support_tickets record to the verdict, in its priority's
+    lane, and for a HIGH verdict in either lane the responder's, from the verdict to the decision
+    (D-089). A ticket with no priority gets no classifier run: neither INSERT's filter takes it."""
     runs = []
-    if ticket.p1_at is not None:
-        runs.append(_ticket_run(CLASSIFIER_LANE, ticket, ticket.p1_at, ticket.classified_at,
+    lane = _classifier_lane(ticket.priority)
+    if ticket.arrived_at is not None and lane is not None:
+        runs.append(_ticket_run(lane, ticket, ticket.arrived_at, ticket.classified_at,
                                 _words(ticket.verdict, VERDICT_WORDS), ticket.verdict_reason, now))
     if ticket.verdict == HIGH and ticket.classified_at is not None:
         runs.append(_ticket_run(RESPONDER_LANE, ticket, ticket.classified_at, ticket.answered_at,
                                 _words(ticket.action, ACTION_WORDS), ticket.action_reason, now))
     return runs
+
+
+def _classifier_lane(priority: str | None) -> Lane | None:
+    """The lane whose classifier reads a ticket of this priority, by the two INSERTs' filters
+    (D-089): ``priority = 'P1'`` the P1 lane's, ``priority <> 'P1'`` the non-P1 lane's. A null
+    priority passes neither."""
+    if priority is None:
+        return None
+    return P1_CLASSIFIER_LANE if priority == "P1" else NON_P1_CLASSIFIER_LANE
 
 
 def _ticket_run(lane: Lane, ticket: Ticket, start: float, answered: float | None, outcome: str | None,
@@ -1141,15 +1159,15 @@ def _ticket_run(lane: Lane, ticket: Ticket, start: float, answered: float | None
 
 def _ticket_tone(run: _Run) -> str | None:
     """The colour of what a ticket run reads, by name, for the page (issue 13), as
-    ``_security_tone`` names our security agent's: the classifier's "good" for a HIGH verdict,
-    "muted" for LOW, "bad" for INVALID and "No answer"; the responder's "good" for any action
-    but INVALID, "bad" for INVALID and "No answer"; None while the run is open, which the page
-    draws in the text colour. It says the outcome, not whether it was right: that is the
-    score's and evaluate's (spec decision 36)."""
+    ``_security_tone`` names our security agent's: either classifier's "good" for a HIGH verdict,
+    "muted" for LOW, "bad" for INVALID and "No answer" (both lanes alike, D-089); the
+    responder's "good" for any action but INVALID, "bad" for INVALID and "No answer"; None while
+    the run is open, which the page draws in the text colour. It says the outcome, not whether it
+    was right: that is the score's and evaluate's (spec decision 36)."""
     if run.open:
         return None
     t = run.item
-    if run.lane is CLASSIFIER_LANE:
+    if run.lane is not RESPONDER_LANE:
         return VERDICT_TONES.get(t.verdict, "bad")
     return "bad" if t.action in (None, INVALID) else "good"
 
@@ -1201,7 +1219,7 @@ def _written(kafka_ts: float | None, item: Ticket | Finding) -> float | None:
 
 def _fill(item: Ticket | Finding, record: dict, fields: tuple[str, ...]) -> None:
     """A ticket's or a finding's own fields from any record that carries them (support_tickets or
-    cve_scans, and the records that copy them: p1_tickets and ticket_triage, critical_cves and
+    cve_scans, and the records that copy them: ticket_verdicts, critical_cves and
     patch_decisions). A field already known stays; one a record leaves empty (None or "") waits
     for a record that carries it."""
     if item.event_time is None:
@@ -1302,7 +1320,7 @@ def _tracks(runs: list[_Run], id_of: Callable[[_Run], str]) -> dict[str, tuple[i
     start order, a run takes track 0 unless a run it overlaps has it, else track 1; with both
     taken, the track whose run ends first, though those two bars may then overlap. The security
     row's issue 13 drew our security agent's lane this way, and checkout's issue 13 draws each of
-    its two lanes so, each on its own."""
+    its lanes so, each on its own (three since D-089)."""
     lane = sorted(runs, key=lambda r: (r.start, id_of(r)))
     placed: list[tuple[_Run, int]] = []
     for run in lane:

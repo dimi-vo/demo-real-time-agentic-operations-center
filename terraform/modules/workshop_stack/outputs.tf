@@ -13,26 +13,28 @@ output "compute_pool_name" {
 }
 
 locals {
-  # The labs' statements that exist: all seventeen with deploy_labs, none without (D-069).
+  # The labs' statements that exist: all nineteen with deploy_labs, none without (D-069).
   lab_statements = {
     for key, list in {
-      insert_service_error_rate     = confluent_flink_statement.insert_service_error_rate
-      insert_service_health         = confluent_flink_statement.insert_service_health
-      create_release_agent          = confluent_flink_statement.create_release_agent
-      create_health_agent           = confluent_flink_statement.create_health_agent
-      insert_release_agent          = confluent_flink_statement.insert_release_agent
-      insert_health_agent           = confluent_flink_statement.insert_health_agent
-      insert_p1_tickets             = confluent_flink_statement.insert_p1_tickets
-      create_ticket_classifier      = confluent_flink_statement.create_ticket_classifier
-      insert_ticket_classifier      = confluent_flink_statement.insert_ticket_classifier
-      create_ticket_responder       = confluent_flink_statement.create_ticket_responder
-      insert_ticket_responder       = confluent_flink_statement.insert_ticket_responder
-      insert_cve_findings           = confluent_flink_statement.insert_cve_findings
-      insert_critical_cves          = confluent_flink_statement.insert_critical_cves
-      create_patch_agent_connection = confluent_flink_statement.create_patch_agent_connection
-      create_patch_agent_tool       = confluent_flink_statement.create_patch_agent_tool
-      create_security_agent         = confluent_flink_statement.create_security_agent
-      insert_security_agent         = confluent_flink_statement.insert_security_agent
+      insert_service_error_rate        = confluent_flink_statement.insert_service_error_rate
+      insert_service_health            = confluent_flink_statement.insert_service_health
+      create_release_agent             = confluent_flink_statement.create_release_agent
+      create_health_agent              = confluent_flink_statement.create_health_agent
+      insert_release_agent             = confluent_flink_statement.insert_release_agent
+      insert_health_agent              = confluent_flink_statement.insert_health_agent
+      create_p1_ticket_classifier      = confluent_flink_statement.create_p1_ticket_classifier
+      create_non_p1_ticket_classifier  = confluent_flink_statement.create_non_p1_ticket_classifier
+      insert_p1_ticket_classifier      = confluent_flink_statement.insert_p1_ticket_classifier
+      insert_non_p1_ticket_classifier  = confluent_flink_statement.insert_non_p1_ticket_classifier
+      insert_ticket_triage_and_backlog = confluent_flink_statement.insert_ticket_triage_and_backlog
+      create_ticket_responder          = confluent_flink_statement.create_ticket_responder
+      insert_ticket_responder          = confluent_flink_statement.insert_ticket_responder
+      insert_cve_findings              = confluent_flink_statement.insert_cve_findings
+      insert_critical_cves             = confluent_flink_statement.insert_critical_cves
+      create_patch_agent_connection    = confluent_flink_statement.create_patch_agent_connection
+      create_patch_agent_tool          = confluent_flink_statement.create_patch_agent_tool
+      create_security_agent            = confluent_flink_statement.create_security_agent
+      insert_security_agent            = confluent_flink_statement.insert_security_agent
     } : key => list[0] if length(list) > 0
   }
 }
@@ -53,8 +55,9 @@ output "flink_statements" {
       service_error_rate     = confluent_flink_statement.create_service_error_rate_table
       service_health         = confluent_flink_statement.create_service_health_table
       remediation_decisions  = confluent_flink_statement.create_remediation_decisions_table
-      p1_tickets             = confluent_flink_statement.create_p1_tickets_table
+      ticket_verdicts        = confluent_flink_statement.create_ticket_verdicts_table
       ticket_triage          = confluent_flink_statement.create_ticket_triage_table
+      ticket_backlog         = confluent_flink_statement.create_ticket_backlog_table
       ticket_decisions       = confluent_flink_statement.create_ticket_decisions_table
       cve_findings           = confluent_flink_statement.create_cve_findings_table
       critical_cves          = confluent_flink_statement.create_critical_cves_table

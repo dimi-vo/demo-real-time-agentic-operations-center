@@ -177,8 +177,9 @@ run "no_lab_statement_and_the_rtce_topic" {
       "service_error_rate",
       "service_health",
       "remediation_decisions",
-      "p1_tickets",
+      "ticket_verdicts",
       "ticket_triage",
+      "ticket_backlog",
       "ticket_decisions",
       "cve_findings",
       "critical_cves",
@@ -189,7 +190,7 @@ run "no_lab_statement_and_the_rtce_topic" {
       "hackathon_ready",
       "insert_hackathon_ready",
     ])
-    error_message = "the shared environment must run the fifteen tables, the model, the progress INSERT and the setup check's table and INSERT, and no lab statement"
+    error_message = "the shared environment must run the sixteen tables, the model, the progress INSERT and the setup check's table and INSERT, and no lab statement"
   }
 
   assert {

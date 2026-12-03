@@ -1,12 +1,23 @@
--- 5.2 The ticket classifier: decides how severe a P1 ticket really is.
--- Input: one p1_tickets row, as text built by 5.2_insert_ticket_classifier.sql: the ticket
--- id, source, priority, subject and description.
+-- 5.1 Section 5, "A second architecture: support tickets": the P1 ticket classifier.
+-- checkout produces support tickets rather than metrics: about 4 a minute, from Zendesk and
+-- ServiceNow, into `support_tickets`. The reporter sets each ticket's priority, and the service
+-- desk runs two SLAs on it, as real ones do: the P1s get a dedicated, fast lane, and everything
+-- else is screened too, in a lane of its own, because reporters sometimes file a real outage
+-- low. Lab 5.1 builds both lanes, each its own statement, so the P1s never wait behind the
+-- P2/P3 stream: this agent (5.1.0) and the non-P1 one (5.1.1), then their INSERTs (5.1.2 and
+-- 5.1.3). 5.2 routes their verdicts, and 5.3's responder answers the HIGH tickets from both
+-- lanes (D-089). Run the files in the order of their numbers.
+--
+-- This agent decides how severe a P1 ticket really is.
+-- Input: one P1 support_tickets row, as text built by 5.1.2_insert_p1_ticket_classifier.sql:
+-- the ticket id, source, priority, subject and description.
 -- Output: the two labeled lines that INSERT parses, Severity (HIGH or LOW) and Reason.
 --
 -- Every ticket it reads was marked P1 by whoever filed it, and reporters over-prioritise: a
 -- customer shouting about a discount code files a P1 as readily as a shop that cannot take an
--- order. The classifier recovers the real severity, and only the HIGH tickets go on to the
--- responder (5.3) and its model call.
+-- order. The classifier recovers the real severity. Its verdict goes to ticket_verdicts, the
+-- router (5.2) sends the HIGH ones to ticket_triage, and only those go on to the responder
+-- (5.3) and its model call.
 --
 -- llm_textgen_model is pre-deployed by the platform team's Terraform, so there is no
 -- CREATE CONNECTION and no CREATE MODEL here. The agent calls no tools: it reasons over
@@ -15,7 +26,7 @@
 --
 -- The prompt is one single-quoted SQL string: it must not contain an apostrophe
 -- (doubling them works, but it is easy to get wrong when editing).
-CREATE AGENT `ticket_classifier`
+CREATE AGENT `p1_ticket_classifier`
 USING MODEL `llm_textgen_model`
 USING PROMPT 'OUTPUT FORMAT — respond with exactly these 2 labeled lines, in this order. Plain text only: no markdown, no bold, no bullet points, no blank lines, nothing before or after.
 

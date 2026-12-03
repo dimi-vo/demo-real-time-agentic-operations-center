@@ -145,7 +145,10 @@ def schedule_settings(config: Config) -> str:
     gaps = config.deploy_clock_gaps
     clock = f"{DEPLOY_CLOCK_SERVICE} deploys: first={config.deploy_clock_first:g}s every={min(gaps):g}-{max(gaps):g}s"
     prios = " ".join(f"{p}={w:.0%}" for p, w in zip(tickets.PRIORITIES, tickets.PRIORITY_WEIGHTS, strict=True))
-    ticket_clock = f"{tickets.SERVICE} tickets: 1/{1 / tickets.RATE:g}s {prios} P1-HIGH={tickets.P1_HIGH_SHARE:.0%}"
+    ticket_clock = (
+        f"{tickets.SERVICE} tickets: 1/{1 / tickets.RATE:g}s {prios} "
+        f"P1-HIGH={tickets.P1_HIGH_SHARE:.0%} P2/P3-HIGH={tickets.NON_P1_HIGH_SHARE:.0%}"
+    )
     scan_clock = (
         f"findings: 1/{1 / findings.RATE:g}s critical={findings.CRITICAL_SHARE:.0%} PATCH={findings.PATCH_SHARE:.0%} "
         f"re-reports={min(findings.REREPORTS)}-{max(findings.REREPORTS)} "

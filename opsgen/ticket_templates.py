@@ -13,7 +13,11 @@ The mix (spec decision 10):
 - 12 P1 that are really LOW: one customer, a question, a request or something cosmetic. Four
   of them shout (`shouting`): capitals, "URGENT!!!", "I am losing money". That is the
   over-prioritisation the classifier has to see through.
-- 8 P2 and 8 P3, all mundane and LOW.
+- 3 P2 and 3 P3 that are really HIGH, one per action: a real outage its reporter filed low
+  (D-089). Each is written calmly ("not urgent, but", "probably on their side"), yet still says many
+  customers cannot check out or pay since `{time}`, with exactly one cue to its action, as a P1
+  HIGH has. That is the under-prioritisation the non-P1 classifier has to see through.
+- 8 P2 and 8 P3 that are mundane and LOW.
 
 A description is one paragraph of one to three sentences. The ticket clock
 (`opsgen/tickets.py`) picks a template that matches the priority, severity and action it drew.
@@ -44,8 +48,8 @@ class Template:
     shouting: bool = False  # a LOW P1 written as if the shop were on fire
 
 
-def _high(action: str, subject: str, description: str) -> Template:
-    return Template("P1", HIGH, action, subject, description)
+def _high(action: str, subject: str, description: str, priority: str = "P1") -> Template:
+    return Template(priority, HIGH, action, subject, description)
 
 
 def _low(priority: str, subject: str, description: str, shouting: bool = False) -> Template:
@@ -212,6 +216,31 @@ TEMPLATES: tuple[Template, ...] = (
         "I need an invoice for order {order_id} with our company VAT number on it. Could you send "
         "me a corrected one?",
     ),
+    # --- P2, really HIGH: an outage filed low, one per action (D-089) --------------------
+    _high(
+        ROLLBACK,
+        "Card form missing at checkout since the update",
+        "Not urgent, but since the update at {time} the card form is missing from the payment step "
+        "for every customer we have checked, so nobody has managed to pay. Filing it here so it is "
+        "on the list.",
+        priority="P2",
+    ),
+    _high(
+        SCALE_OUT,
+        "Checkout timing out since the spring sale opened",
+        "Since the spring sale opened at {time}, checkout times out for everyone who tries to pay, "
+        "and the sale banner keeps sending more people in. Probably just the traffic, so it may "
+        "sort itself out.",
+        priority="P2",
+    ),
+    _high(
+        INVESTIGATE_UPSTREAM,
+        "Payment gateway returning errors on all orders",
+        "Filing this low because it looks like the payment gateway, not us: since {time} every "
+        "order fails at the payment step with {error_code}, so no order has gone through. Could "
+        "someone ask them when it will be fixed?",
+        priority="P2",
+    ),
     # --- P2, LOW ------------------------------------------------------------------------
     _low(
         "P2",
@@ -260,6 +289,31 @@ TEMPLATES: tuple[Template, ...] = (
         "Cannot remove an item from my cart on mobile",
         "On {browser}, the remove button next to the {product} in my cart does nothing. I can only "
         "set the quantity to zero.",
+    ),
+    # --- P3, really HIGH: an outage filed low, one per action (D-089) --------------------
+    _high(
+        ROLLBACK,
+        "Address step resets since the new version",
+        "Probably a teething problem, but since the new version went out at {time} the address "
+        "step clears itself when anyone presses Continue, so nobody gets as far as paying. "
+        "Mentioning it in case it is useful.",
+        priority="P3",
+    ),
+    _high(
+        SCALE_OUT,
+        "Payment page slow since the TV advert",
+        "Since the TV advert brought a wave of traffic at {time}, the payment page loads for ages "
+        "and then times out for every customer who reaches it. Guessing it is just the traffic and "
+        "will settle by itself, so filing it low.",
+        priority="P3",
+    ),
+    _high(
+        INVESTIGATE_UPSTREAM,
+        "Payment step erroring for all orders",
+        "Logging this for visibility: since {time} the payment provider has declined every payment "
+        "with {error_code}, {card_brand} and the rest alike. Probably on their side, so nothing for "
+        "us to do but wait.",
+        priority="P3",
     ),
     # --- P3, LOW ------------------------------------------------------------------------
     _low(

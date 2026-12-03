@@ -269,13 +269,18 @@ TICKET_COLUMNS = [
 ]
 
 
-def test_the_ticket_output_tables_carry_the_ticket_then_the_verdict():
-    # D-068, spec decisions 15 and 16: p1_tickets is the ticket as it came in; ticket_triage
-    # adds the classifier's verdict, so the responder reads one table without a join.
-    p1 = _ddl_columns((ROOT / "sql/checkout/sink_p1_tickets.sql").read_text())
-    assert list(p1.items()) == TICKET_COLUMNS
-    triage = _ddl_columns((ROOT / "sql/checkout/sink_ticket_triage.sql").read_text())
-    assert list(triage.items()) == [
+# D-089: the classifiers write ticket_verdicts, and the router copies each verdict into one of
+# the two queues, so the three have one shape.
+VERDICT_TABLES = ("ticket_verdicts", "ticket_triage", "ticket_backlog")
+
+
+@pytest.mark.parametrize("table", VERDICT_TABLES)
+def test_the_verdict_tables_carry_the_ticket_then_the_verdict(table):
+    # D-068 and D-089 decisions 10 to 12: the ticket as it came in, then the classifier's
+    # verdict, so the router and the responder read one table without a join, and a reader can
+    # union the three.
+    columns = _ddl_columns((ROOT / f"sql/checkout/sink_{table}.sql").read_text())
+    assert list(columns.items()) == [
         *TICKET_COLUMNS,
         ("severity", "string"),
         ("reason", "string"),
@@ -283,12 +288,17 @@ def test_the_ticket_output_tables_carry_the_ticket_then_the_verdict():
     ]
 
 
-@pytest.mark.parametrize("table", ["p1_tickets", "ticket_triage", "ticket_decisions"])
+def test_p1_tickets_is_gone():
+    # D-089 decision 3: each classifier reads support_tickets itself.
+    assert not list((ROOT / "sql").rglob("sink_p1_tickets.sql"))
+
+
+@pytest.mark.parametrize("table", [*VERDICT_TABLES, "ticket_decisions"])
 def test_the_ticket_output_tables_take_support_tickets_options(table):
     # The same WITH options, bucket and 5 s watermark as support_tickets: append-only and
-    # read-uncommitted, so the classifier never waits about a minute for a commit (D-063), and
-    # neither does the wall for a ticket decision (D-073). ticket_decisions adds its key
-    # (D-076), and nothing else.
+    # read-uncommitted, so neither the router nor the responder waits about a minute for a commit
+    # (D-063), and neither does the wall for a verdict or a ticket decision (D-073). ticket_decisions
+    # adds its key (D-076), and nothing else.
     def tail(name):
         sql = _sql(name)
         return sql[sql.index("  WATERMARK") :]
@@ -296,11 +306,19 @@ def test_the_ticket_output_tables_take_support_tickets_options(table):
     assert _without_the_key(tail(f"sink_{table}.sql"), table) == tail("source_support_tickets.sql")
 
 
-def test_the_verdict_is_never_null_and_names_its_three_values():
-    sql = (ROOT / "sql/checkout/sink_ticket_triage.sql").read_text()
+@pytest.mark.parametrize(
+    ("table", "values"),
+    [
+        ("ticket_verdicts", ("HIGH", "LOW", "INVALID")),
+        ("ticket_triage", ("HIGH", "INVALID")),  # the router's other leg takes LOW (D-089)
+        ("ticket_backlog", ("LOW",)),
+    ],
+)
+def test_the_verdict_is_never_null_and_names_the_values_its_table_holds(table, values):
+    sql = (ROOT / f"sql/checkout/sink_{table}.sql").read_text()
     line = re.search(r"^\s+`severity` (.+)$", sql, re.MULTILINE).group(1)
     assert line.startswith("STRING NOT NULL COMMENT ")
-    for value in ("HIGH", "LOW", "INVALID"):
+    for value in values:
         assert value in line, value
 
 
@@ -401,7 +419,7 @@ def test_the_decision_and_the_patch_status_name_their_three_values(column, value
 
 @pytest.mark.parametrize("table", ["cve_findings", "critical_cves", "patch_decisions"])
 def test_the_cve_output_tables_take_support_tickets_options(table):
-    # The WITH block of p1_tickets, which is support_tickets': append-only, read-uncommitted
+    # The WITH block of the ticket tables, which is support_tickets': append-only, read-uncommitted
     # so the security agent never waits about a minute for a commit (D-063), delete cleanup,
     # 24 h, one bucket, and a 5 s watermark on event_time. patch_decisions adds its key
     # (D-076), and nothing else.
@@ -409,7 +427,7 @@ def test_the_cve_output_tables_take_support_tickets_options(table):
         sql = _sql(name)
         return sql[sql.index("  WATERMARK") :]
 
-    assert _without_the_key(tail(f"sink_{table}.sql"), table) == tail("sink_p1_tickets.sql")
+    assert _without_the_key(tail(f"sink_{table}.sql"), table) == tail("sink_ticket_verdicts.sql")
 
 
 @pytest.mark.parametrize("table", ["cve_findings", "critical_cves", "patch_decisions"])

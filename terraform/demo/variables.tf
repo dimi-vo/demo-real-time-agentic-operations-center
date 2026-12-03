@@ -48,9 +48,9 @@ variable "region" {
 }
 
 variable "flink_max_cfu" {
-  description = "Autoscaling ceiling for the Flink compute pool; CFUs are consumed on demand, not reserved. The demo runs ten long-running INSERTs at once, the labs' nine and the progress INSERT."
+  description = "Autoscaling ceiling for the Flink compute pool; CFUs are consumed on demand, not reserved. The demo runs twelve long-running statements at once, the labs' eleven (5.2's router among them, D-089) and the progress INSERT. 50 is Confluent Cloud's maximum, as in per-developer and shared-env (D-089); not checked against the organization's Flink quota."
   type        = number
-  default     = 10
+  default     = 50
 }
 
 variable "csp_hosted_model" {

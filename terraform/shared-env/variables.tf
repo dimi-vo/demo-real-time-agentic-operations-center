@@ -63,9 +63,9 @@ variable "region" {
 }
 
 variable "flink_max_cfu" {
-  description = "Autoscaling ceiling for each Flink compute pool, the platform pool included; CFUs are consumed on demand, not reserved. The platform pool runs the platform's statements, the progress INSERT among them (D-076); each team pool runs its own team's statements and ad-hoc queries."
+  description = "Autoscaling ceiling for each Flink compute pool, the platform pool included; CFUs are consumed on demand, not reserved. The platform pool runs the platform's statements, the progress INSERT among them (D-076); each team pool runs its own team's statements and ad-hoc queries, checkout's the most: four long-running ones, the two classifier INSERTs of 5.1, 5.2's router and 5.3's INSERT (D-089). Every pool can reach this ceiling, so check the organization's Flink quota against it times the number of pools (D-089)."
   type        = number
-  default     = 10
+  default     = 50
 }
 
 variable "csp_hosted_model" {

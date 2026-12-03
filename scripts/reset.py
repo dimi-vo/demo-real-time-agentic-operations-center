@@ -3,18 +3,19 @@
 For iterating on your detection, your filters and your agents: change the SQL, reset, run it
 again, and the whole retained history flows through the new version. It:
 
-1. deletes every statement, in any phase, that writes one of the nine lab output tables
+1. deletes every statement, in any phase, that writes one of the ten lab output tables
    (`INSERT INTO service_error_rate`, `service_health`, `remediation_decisions`, section 5's
-   `p1_tickets`, `ticket_triage` and `ticket_decisions`, section 6's `cve_findings`,
-   `critical_cves` and `patch_decisions`) or names one of the five agents, lab 6.2's
+   `ticket_verdicts`, `ticket_triage`, `ticket_backlog` and `ticket_decisions`, section 6's
+   `cve_findings`, `critical_cves` and `patch_decisions`, also from inside a statement set, as
+   lab 5.2's router writes two of them) or names one of the six agents, lab 6.2's
    `patch_agent_tool` or `patch_agent_connection` outside a comment (an `AI_RUN_AGENT` SELECT,
    or the CREATE that made the object). It prints each one's SQL first, the way back if the workspace cell is
    gone, then waits until they are gone. If one stays, it drops nothing, deletes no record and
    exits nonzero, because a running INSERT would write into an emptied topic again, or write a
    decision again after its tombstone;
-2. drops the five agents, then the tool, then the connection, since each uses the next
+2. drops the six agents, then the tool, then the connection, since each uses the next
    (D-070). `CREATE AGENT`, `CREATE TOOL` and `CREATE CONNECTION` have no `IF NOT EXISTS`, so
-   labs 4.2, 5.2, 5.3, 6.2 and 6.3 could not run again otherwise, changed or not;
+   labs 4.2, 5.1, 5.3, 6.2 and 6.3 could not run again otherwise, changed or not;
 3. writes a tombstone for every decision in `remediation_decisions`, `ticket_decisions` and
    `patch_decisions` (D-076). They are upsert tables keyed by their leading columns, and Flink
    reads a tombstone as a DELETE of its key, so every statement downstream of them, the
@@ -22,7 +23,7 @@ again, and the whole retained history flows through the new version. It:
    the topics would not: a running statement that has already read a record never hears that
    it is gone. The topics are read uncommitted, since a statement just deleted can leave a
    transaction open;
-4. empties the other six output topics with delete-records. The tables are the platform
+4. empties the other seven output topics with delete-records. The tables are the platform
    team's (D-050), so they stay.
 
 It never touches the five source topics ops-sim writes to, ops-sim itself, or the generator's
@@ -34,8 +35,10 @@ from the earliest offset (D-071), so the INSERTs run again replay up to 24 h of 
 the emptied topics with no duplicates, and write each replayed decision under the key its
 tombstone deleted; the agents call the model for every replayed row.
 Statements are matched on their SQL text: comments, backticks, catalog and database prefixes
-and letter case are ignored. Nothing is rebuilt automatically: the SQL stays in your
-workspace, so click Run to start a statement again. For the full wipe, the source topics and
+and letter case are ignored. A statement set (`EXECUTE STATEMENT SET BEGIN ... END`) is matched
+by the INSERTs inside it: lab 5.2's router names no agent, and its text starts with EXECUTE.
+Nothing is rebuilt automatically: the SQL stays in your workspace, so click Run to start a
+statement again. For the full wipe, the source topics and
 the generator state included, use `uv run reset-all`.
 
 `--use-case web-gateway|payments|checkout|code-security` does all of that for one use case only
@@ -117,12 +120,14 @@ USE_CASES = {
         ),
     ),
     "checkout": UseCase(
-        tables=("p1_tickets", "ticket_triage", "ticket_decisions"),
-        objects=("ticket_classifier", "ticket_responder"),
+        tables=("ticket_verdicts", "ticket_triage", "ticket_backlog", "ticket_decisions"),
+        objects=("p1_ticket_classifier", "ticket_responder", "non_p1_ticket_classifier"),
         next_steps=(
-            "  1. 5.1 (5.1_p1_tickets.sql).",
-            "  2. 5.2's agent, then its INSERT (5.2_ticket_classifier.sql, 5.2_insert_ticket_classifier.sql).",
-            "  3. 5.3's agent, then its INSERT (5.3_ticket_responder.sql, 5.3_insert_ticket_responder.sql).",
+            "  1. 5.1's two agents (5.1.0_p1_ticket_classifier.sql, 5.1.1_non_p1_ticket_classifier.sql),",
+            "     then its two INSERTs (5.1.2_insert_p1_ticket_classifier.sql,",
+            "     5.1.3_insert_non_p1_ticket_classifier.sql).",
+            "  2. 5.2's router, one statement set (5.2_ticket_triage_and_backlog.sql).",
+            "  3. 5.3's agent, then its INSERT (5.3.0_ticket_responder.sql, 5.3.1_insert_ticket_responder.sql).",
         ),
     ),
     "code-security": UseCase(
@@ -155,6 +160,9 @@ def _either(names: tuple[str, ...]) -> str:
 
 _IDENT = r"(?:`[^`]+`|\w+)"
 _INSERT_INTO = re.compile(rf"INSERT\s+INTO\s+({_IDENT}(?:\s*\.\s*{_IDENT})*)(?![\w`])", re.IGNORECASE)
+# A statement set, Confluent Cloud's way to run several INSERTs as one statement (D-089): lab
+# 5.2's router. Its INSERTs follow BEGIN, each ended by a semicolon, then END.
+_STATEMENT_SET = re.compile(r"EXECUTE\s+STATEMENT\s+SET\s+BEGIN\b", re.IGNORECASE)
 _LAB_OBJECT = re.compile(rf"(?<!\w)(?:{'|'.join(LAB_OBJECT_NAMES)})(?!\w)", re.IGNORECASE)
 # A column or table COMMENT '...' (quotes doubled inside): the platform team's DDL names the
 # agents in them (sink_remediation_decisions.sql), and its CREATE TABLE is not a use (D-050).
@@ -187,17 +195,46 @@ def _strip_comments(sql: str) -> str:
     return "".join(out)
 
 
+def _split_statements(sql: str) -> list[str]:
+    """The SQL cut at every semicolon outside a quoted string or a backticked name."""
+    parts: list[str] = []
+    start, i, n = 0, 0, len(sql)
+    while i < n:
+        c = sql[i]
+        if c in "'`":
+            end = sql.find(c, i + 1)
+            i = n if end == -1 else end + 1
+        elif c == ";":
+            parts.append(sql[start:i])
+            start = i = i + 1
+        else:
+            i += 1
+    return [*parts, sql[start:]]
+
+
+def _insert_targets(sql: str) -> list[str]:
+    """The tables a statement inserts into, lowercased and without backticks or prefixes: one for
+    `INSERT INTO t ...`, one per INSERT for a statement set (`EXECUTE STATEMENT SET BEGIN INSERT
+    INTO a ...; INSERT INTO b ...; END`), none for anything else. Comments are ignored."""
+    text = _strip_comments(sql).lstrip()
+    m = _STATEMENT_SET.match(text)
+    heads = _split_statements(text[m.end() :]) if m else [text]
+    targets = []
+    for head in heads:
+        insert = _INSERT_INTO.match(head.lstrip())
+        if insert:
+            targets.append(re.findall(_IDENT, insert.group(1))[-1].strip("`").lower())
+    return targets
+
+
 def writes_output_table(sql: str, tables: Collection[str] = OUTPUT_TOPICS) -> bool:
-    """True when the statement is `INSERT INTO <one of tables> ...`: by default every output table
-    (OUTPUT_TOPICS), or one use case's.
+    """True when the statement is `INSERT INTO <one of tables> ...`, or a statement set with such
+    an INSERT in it (lab 5.2's router, D-089): by default every output table (OUTPUT_TOPICS), or
+    one use case's.
 
     Matching is on the text: comments, backticks, catalog and database prefixes and letter case
     are ignored. A SELECT, or an INSERT into another table, is not a target."""
-    m = _INSERT_INTO.match(_strip_comments(sql).lstrip())
-    if not m:
-        return False
-    last = re.findall(_IDENT, m.group(1))[-1]
-    return last.strip("`").lower() in tables
+    return any(table in tables for table in _insert_targets(sql))
 
 
 def uses_lab_object(sql: str, objects: Collection[str] = LAB_OBJECT_NAMES) -> bool:
@@ -272,9 +309,11 @@ def _print_next_steps() -> None:
     print("     `INSERT INTO service_health` (2.5_service_health.sql).")
     print("  2. 4.2's agents (4.2_release_agent.sql, 4.2_health_agent.sql), then 4.3's INSERTs")
     print("     (4.3_insert_release_agent.sql, 4.3_insert_health_agent.sql).")
-    print("  3. 5.1 (5.1_p1_tickets.sql).")
-    print("  4. 5.2's agent, then its INSERT (5.2_ticket_classifier.sql, 5.2_insert_ticket_classifier.sql).")
-    print("  5. 5.3's agent, then its INSERT (5.3_ticket_responder.sql, 5.3_insert_ticket_responder.sql).")
+    print("  3. 5.1's two agents (5.1.0_p1_ticket_classifier.sql, 5.1.1_non_p1_ticket_classifier.sql),")
+    print("     then its two INSERTs (5.1.2_insert_p1_ticket_classifier.sql,")
+    print("     5.1.3_insert_non_p1_ticket_classifier.sql).")
+    print("  4. 5.2's router, one statement set (5.2_ticket_triage_and_backlog.sql).")
+    print("  5. 5.3's agent, then its INSERT (5.3.0_ticket_responder.sql, 5.3.1_insert_ticket_responder.sql).")
     print("  6. 6.1's two INSERTs in order, one at a time (6.1_cve_findings_and_critical_cves.sql):")
     print("     `INSERT INTO cve_findings`, then `INSERT INTO critical_cves`.")
     print("  7. Start `uv run patch-agent` and its tunnel, then 6.2's connection and tool with the new")
@@ -282,7 +321,7 @@ def _print_next_steps() -> None:
     print("     INSERT (6.4_insert_security_agent.sql). Started before the patch agent and its tunnel")
     print("     are up, 6.4 writes FAILED for every replayed finding.")
     print("\nEach INSERT replays up to 24 hours of history. The agents call the model for every replayed")
-    print("anomaly, P1 ticket and critical finding first, so the ops wall shows misses until they have")
+    print("anomaly, ticket and critical finding first, so the ops wall shows misses until they have")
     print("caught up.")
     print("\nThe decisions in remediation_decisions, ticket_decisions and patch_decisions were deleted with a")
     print("tombstone per key, not emptied: they are upsert tables, and Flink reads a tombstone as a DELETE,")
@@ -323,10 +362,10 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description=(
             "Delete the statements that write service_error_rate, service_health, remediation_decisions, "
-            "p1_tickets, ticket_triage, ticket_decisions, cve_findings, critical_cves or patch_decisions, or use a "
-            "lab agent, tool or connection; drop the agents, the tool and the connection; delete every decision in "
-            "remediation_decisions, ticket_decisions and patch_decisions with a tombstone, and empty the other six "
-            "topics. The source topics, ops-sim and its state are left alone."
+            "ticket_verdicts, ticket_triage, ticket_backlog, ticket_decisions, cve_findings, critical_cves or "
+            "patch_decisions, or use a lab agent, tool or connection; drop the agents, the tool and the connection; "
+            "delete every decision in remediation_decisions, ticket_decisions and patch_decisions with a tombstone, "
+            "and empty the other seven topics. The source topics, ops-sim and its state are left alone."
         ),
         epilog="Your SQL stays in your workspace: click Run to start a statement again.",
     )

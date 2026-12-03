@@ -91,7 +91,7 @@ def test_simulate_banner_shows_the_schedule():
         "# ops-sim --simulate 1min  (quiet=150s max=35s gap=20s "
         "rests: BAD_DEPLOY=390s UPSTREAM_DROP=300s; "
         "web-gateway deploys: first=60s every=60-90s; "
-        "checkout tickets: 1/15s P1=30% P2=30% P3=40% P1-HIGH=50%; "  # D-068
+        "checkout tickets: 1/15s P1=30% P2=30% P3=40% P1-HIGH=50% P2/P3-HIGH=10%; "  # D-068, D-089
         "findings: 1/15s critical=30% PATCH=50% re-reports=1-3 after=120-600s)"  # D-070, D-088
     )
     no_incidents = _simulate(minutes=1, no_incidents=True).splitlines()[0]
@@ -384,10 +384,11 @@ def test_a_live_or_dry_run_tick_sends_its_tickets_to_the_sink():
     tickets = [r for r in sent if r.get("_stream") == "support_tickets"]
     keys = _answer_keys(sent, "HIGH_TICKET")
     assert len(tickets) >= 3 and keys
-    # A HIGH ticket's answer key comes right after it (D-076): always a P1.
+    # A HIGH ticket's answer key comes right after it (D-076), at any priority (D-089).
     for key in keys:
         t = sent[sent.index(key) - 1]
-        assert (t["_stream"], t["ticket_id"], t["priority"]) == ("support_tickets", key["trace_id"], "P1")
+        assert (t["_stream"], t["ticket_id"]) == ("support_tickets", key["trace_id"])
+        assert t["priority"] in ("P1", "P2", "P3")
 
 
 def test_show_records_checkout_prints_each_ticket_and_a_high_ones_answer_key_as_produced(capsys):
@@ -435,7 +436,7 @@ def test_simulate_ends_with_the_tickets_by_priority_and_true_severity_and_the_hi
         f"#   HIGH by expected action: ROLLBACK {actions['ROLLBACK']}, SCALE_OUT {actions['SCALE_OUT']}, "
         f"INVESTIGATE_UPSTREAM {actions['INVESTIGATE_UPSTREAM']}"
     )
-    assert by["P2", "HIGH"] == by["P3", "HIGH"] == 0 and min(actions.values()) > 0
+    assert by["P2", "HIGH"] + by["P3", "HIGH"] > 0 and min(actions.values()) > 0  # D-089: some filed low
 
 
 def test_simulate_without_incidents_says_tickets_and_findings_are_off():

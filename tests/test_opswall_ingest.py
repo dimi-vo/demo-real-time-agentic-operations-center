@@ -265,7 +265,7 @@ def test_live_metrics_records_reach_the_charts_and_the_rail(registry):
 # --- checkout's tickets through the real Avro path (D-068) ---------------------------
 
 # The tables the labs write have no repo .avsc: their value schemas as Confluent Cloud
-# registers them from sql/checkout/sink_p1_tickets.sql, sink_ticket_triage.sql and
+# registers them from sql/checkout/sink_ticket_verdicts.sql and
 # sink_ticket_decisions.sql (TIMESTAMP(3) as local-timestamp-millis, D-027; NOT NULL
 # columns bare, the rest nullable). A primary-key column is NOT NULL even where the DDL doesn't
 # say so (D-076, issue 04), so ticket_decisions' event_time and ticket_id are bare; not seen live
@@ -283,8 +283,8 @@ def _flink_schema(fields: list[dict]) -> Schema:
                               "fields": fields}), "AVRO")
 
 
-P1_TICKETS_SCHEMA = _flink_schema(_TICKET_FIELDS)
-TRIAGE_SCHEMA = _flink_schema([
+# Both classifier lanes' verdicts (D-089), in the columns ticket_triage and ticket_backlog share.
+VERDICTS_SCHEMA = _flink_schema([
     *_TICKET_FIELDS,
     {"name": "severity", "type": "string"},
     {"name": "reason", "type": ["null", "string"], "default": None},
@@ -302,20 +302,22 @@ TICKET_DECISIONS_SCHEMA = _flink_schema([
 ])
 
 
-def test_a_record_from_each_ticket_topic_reaches_checkouts_row(registry):
+@pytest.mark.parametrize(("lane", "priorities"), [("p1_classifier", {"P1"}), ("non_p1_classifier", {"P2", "P3"})])
+def test_a_record_from_each_ticket_topic_reaches_checkouts_row(registry, lane, priorities):
+    # A truly HIGH P1, and a truly HIGH P2 or P3, which the non-P1 lane catches and hands to the
+    # same responder (D-089).
     from opsgen.simulation import Simulation
 
     tickets_avsc = (ROOT / "schemas/support_tickets.avsc").read_text()
     registry.register_schema("support_tickets-value", Schema(tickets_avsc, "AVRO"))
-    registry.register_schema("p1_tickets-value", P1_TICKETS_SCHEMA)
-    registry.register_schema("ticket_triage-value", TRIAGE_SCHEMA)
+    registry.register_schema("ticket_verdicts-value", VERDICTS_SCHEMA)
     registry.register_schema("ticket_decisions-value", TICKET_DECISIONS_SCHEMA)
 
-    # The first P1 the real ticket clock produces that is really HIGH (seed 1).
+    # The first ticket of those priorities the real ticket clock produces that is really HIGH (seed 1).
     start = 1_800_000_000.0
     sim = Simulation(1, start=start)
     new = next(n for k in range(3600) for n in sim.tick(start + k).tickets
-               if n.ticket["priority"] == "P1" and n.true_severity == "HIGH")
+               if n.ticket["priority"] in priorities and n.true_severity == "HIGH")
     created = new.ticket["event_time"] / 1000
 
     deser = make_deserializer(registry)
@@ -324,13 +326,13 @@ def test_a_record_from_each_ticket_topic_reaches_checkouts_row(registry):
     def through(topic: str, record: dict) -> dict:
         return decode_record(_produce(registry, topic, MessageField.VALUE, record), None, topic, deser)
 
-    ticket = through("support_tickets", new.ticket)  # what ops-sim produces
-    st.apply_ticket(ticket)
+    ticket = through("support_tickets", new.ticket)  # what ops-sim produces, a second after its creation
+    st.apply_ticket(ticket, kafka_ts=created + 1)
     st.apply_answer_key(through(ANSWER_KEY_TOPIC, new.answer_key))  # a truly HIGH ticket has one (D-076)
-    # what labs 5.1-5.3 write, with each record's Kafka timestamp
-    st.apply_p1_ticket(through("p1_tickets", ticket), kafka_ts=created + 1)
-    st.apply_triage(through("ticket_triage", {**ticket, "severity": "HIGH", "reason": "Everyone is affected.",
-                                              "raw_response": "Severity: HIGH"}), kafka_ts=created + 4)
+    # what the lane's classifier (lab 5.1, either lane) and the responder (lab 5.3) write, with each
+    # record's Kafka timestamp
+    st.apply_verdict(through("ticket_verdicts", {**ticket, "severity": "HIGH", "reason": "Everyone is affected.",
+                                                 "raw_response": "Severity: HIGH"}), kafka_ts=created + 4)
     st.apply_ticket_decision(through("ticket_decisions", {
         **{k: ticket[k] for k in ("event_time", "ticket_id", "source", "subject")},
         "action": new.expected_action, "reason": "It matches the cue.", "raw_response": "Action: ..."}),
@@ -339,14 +341,19 @@ def test_a_record_from_each_ticket_topic_reaches_checkouts_row(registry):
     row = _service(st, "checkout", created + 30)
     assert row["tickets"]["newest"] == [{
         "id": new.ticket["ticket_id"], "source": new.ticket["source"],
-        "sourceName": {"ZENDESK": "Zendesk", "SERVICENOW": "ServiceNow"}[new.ticket["source"]], "priority": "P1",
-        "subject": new.ticket["subject"], "eventTime": pytest.approx(created)}]
+        "sourceName": {"ZENDESK": "Zendesk", "SERVICENOW": "ServiceNow"}[new.ticket["source"]],
+        "priority": new.ticket["priority"], "subject": new.ticket["subject"], "eventTime": pytest.approx(created)}]
     classifier, responder = row["runs"]
-    assert (classifier["label"], classifier["reason"]) == ("High in 3s", "Everyone is affected.")
+    assert (classifier["lane"], classifier["label"], classifier["reason"]) == (lane, "High in 3s",
+                                                                               "Everyone is affected.")
+    assert responder["lane"] == "responder"
     assert responder["label"].endswith(" in 5s") and responder["reason"] == "It matches the cue."
     score = next(r for r in st.snapshot(now=created + 30)["score"]["rows"] if r["name"] == "checkout")
-    assert (score["medianTimeToDetect"], score["medianTimeToRemediate"]) == (pytest.approx(4.0), pytest.approx(9.0))
-    assert (score["medianTimeToDetectText"], score["medianTimeToRemediateText"]) == ("4s", "9s")
+    if lane == "p1_classifier":
+        assert (score["medianTimeToDetect"], score["medianTimeToRemediate"]) == (pytest.approx(4.0), pytest.approx(9.0))
+        assert (score["medianTimeToDetectText"], score["medianTimeToRemediateText"]) == ("4s", "9s")
+    else:  # the medians are the P1 lane's, the SLA's (D-089)
+        assert (score["medianTimeToDetect"], score["medianTimeToRemediate"]) == (None, None)
 
 
 # --- the code security incidents through the real Avro path (D-070) ------------------
@@ -449,13 +456,14 @@ def test_the_consumer_tails_its_topics_from_where_the_chart_starts(monkeypatch):
                              "remediation_decisions", "service_metrics",
                              # the one answer key for every use case (D-076)
                              "answer_key",
-                             # checkout's tickets (D-068), the responder's decisions their own (D-073)
-                             "support_tickets", "p1_tickets", "ticket_triage", "ticket_decisions",
+                             # checkout's tickets (D-068), the responder's decisions their own (D-073),
+                             # both classifier lanes' verdicts in one topic (D-089)
+                             "support_tickets", "ticket_verdicts", "ticket_decisions",
                              # the code security incidents (D-070)
                              "cve_scans", "critical_cves", "patch_decisions",
                              # the running score, under the rows (D-076)
                              "progress"}
-    assert len(tails) == 14
+    assert len(tails) == 13
     metrics = by_topic[METRICS_TOPIC]
     assert metrics["apply"] == st.apply_metric
     assert metrics["key_deserializer"] is None and metrics["use_kafka_ts"] is False
@@ -473,12 +481,12 @@ def test_the_consumer_tails_its_topics_from_where_the_chart_starts(monkeypatch):
     assert (truth["apply"], truth["key_deserializer"], truth["use_kafka_ts"]) == (st.apply_answer_key, None, False)
     assert truth["assign"](object()) is True
     assert seeks[-1] == (ANSWER_KEY_TOPIC, 600)
-    # The ticket topics, from the same 10 minutes back. The three the labs write are read with
-    # their Kafka timestamps, as decisions are: they are when the classifier started, and when
-    # each agent answered (D-068, D-073).
-    for topic, apply, uses_ts in (("support_tickets", st.apply_ticket, False),
-                                  ("p1_tickets", st.apply_p1_ticket, True),
-                                  ("ticket_triage", st.apply_triage, True),
+    # The ticket topics, from the same 10 minutes back, all read with their Kafka timestamps, as
+    # decisions are: a ticket's is when its classifier starts, in either lane, and a verdict's and a
+    # decision's when each agent answered (D-068, D-073, D-089). Lab 5.2's router's two topics are
+    # not read: they hold the same verdicts, split by severity.
+    for topic, apply, uses_ts in (("support_tickets", st.apply_ticket, True),
+                                  ("ticket_verdicts", st.apply_verdict, True),
                                   ("ticket_decisions", st.apply_ticket_decision, True)):
         tail = by_topic[topic]
         assert (tail["apply"], tail["use_kafka_ts"]) == (apply, uses_ts), topic

@@ -40,11 +40,22 @@ def test_every_placeholder_in_every_template_has_a_pool():
     assert used == POOLS.keys(), f"pools no template uses: {POOLS.keys() - used}"
 
 
-def test_the_mix_is_12_high_p1_12_low_p1_and_8_each_of_p2_and_p3():
+def test_the_mix_is_12_and_12_p1_and_3_high_and_8_low_each_of_p2_and_p3():
     by = Counter((t.priority, t.true_severity) for t in TEMPLATES)
-    assert by == {("P1", "HIGH"): 12, ("P1", "LOW"): 12, ("P2", "LOW"): 8, ("P3", "LOW"): 8}
-    actions = Counter(t.expected_action for t in TEMPLATES if t.true_severity == "HIGH")
-    assert actions == {"ROLLBACK": 4, "SCALE_OUT": 4, "INVESTIGATE_UPSTREAM": 4}
+    assert by == {
+        ("P1", "HIGH"): 12,
+        ("P1", "LOW"): 12,
+        ("P2", "HIGH"): 3,  # D-089: a real outage filed low
+        ("P2", "LOW"): 8,
+        ("P3", "HIGH"): 3,
+        ("P3", "LOW"): 8,
+    }
+    actions = Counter((t.priority, t.expected_action) for t in TEMPLATES if t.true_severity == "HIGH")
+    assert actions == {
+        (p, a): n
+        for p, n in (("P1", 4), ("P2", 1), ("P3", 1))
+        for a in ("ROLLBACK", "SCALE_OUT", "INVESTIGATE_UPSTREAM")
+    }
     assert all(t.expected_action is None for t in TEMPLATES if t.true_severity == "LOW")
 
 
@@ -84,7 +95,8 @@ def test_every_template_matches_its_labels():
     for t in TEMPLATES:
         text = f"{t.subject} {t.description}"
         if t.true_severity == "HIGH":
-            assert t.priority == "P1", text  # P2 and P3 are always really LOW
+            if t.priority != "P1":  # D-089: filed low, so written calmly
+                assert "!" not in text and not re.search(r"\b[A-Z]{3,}\b", text), text
             assert MANY.search(text), f"a HIGH ticket says many customers are affected: {text}"
             assert "{time}" in t.description, f"a HIGH ticket gives a start time: {text}"
             assert _cues(text) == {t.expected_action}, (_cues(text), text)
@@ -119,12 +131,17 @@ def test_about_4_tickets_a_minute_with_the_spec_mix():
     assert prio["P2"] / n == pytest.approx(0.30, abs=0.02)
     assert prio["P3"] / n == pytest.approx(0.40, abs=0.02)
     p1 = [t for t in tickets if t.ticket["priority"] == "P1"]
-    high = [t for t in p1 if t.true_severity == "HIGH"]
-    assert len(high) / len(p1) == pytest.approx(0.5, abs=0.04)
-    assert all(t.true_severity == "LOW" for t in tickets if t.ticket["priority"] != "P1")
-    actions = Counter(t.expected_action for t in high)
-    assert set(actions) == {"ROLLBACK", "SCALE_OUT", "INVESTIGATE_UPSTREAM"}
-    assert all(c / len(high) == pytest.approx(1 / 3, abs=0.05) for c in actions.values())
+    p1_high = [t for t in p1 if t.true_severity == "HIGH"]
+    assert len(p1_high) / len(p1) == pytest.approx(0.5, abs=0.04)
+    # D-089: a P2 or P3 is a real outage filed low one time in ten.
+    for prio in ("P2", "P3"):
+        filed = [t for t in tickets if t.ticket["priority"] == prio]
+        assert sum(t.true_severity == "HIGH" for t in filed) / len(filed) == pytest.approx(0.1, abs=0.02)
+    non_p1_high = [t for t in tickets if t.ticket["priority"] != "P1" and t.true_severity == "HIGH"]
+    for high in (p1_high, non_p1_high):  # every priority picks its action with equal odds
+        actions = Counter(t.expected_action for t in high)
+        assert set(actions) == {"ROLLBACK", "SCALE_OUT", "INVESTIGATE_UPSTREAM"}
+        assert all(c / len(high) == pytest.approx(1 / 3, abs=0.05) for c in actions.values())
     sources = Counter(t.ticket["source"] for t in tickets)
     assert set(sources) == {"ZENDESK", "SERVICENOW"}
     assert sources["ZENDESK"] / n == pytest.approx(0.5, abs=0.03)
@@ -154,9 +171,12 @@ def _sim_tickets(sim, seconds, start=0):
 def test_only_a_high_ticket_has_an_answer_key_and_on_the_same_tick():
     # D-076: anomalies only. A LOW ticket publishes nothing, so its absence says it is LOW.
     sim = Simulation(1, start=1_800_000_000.0)
-    tickets = _sim_tickets(sim, 1800)
-    assert len(tickets) > 60
-    assert {t.true_severity for _, t in tickets} == {"HIGH", "LOW"}
+    tickets = _sim_tickets(sim, 3600)
+    assert len(tickets) > 120
+    # every priority has both, so a HIGH P2 or P3 gets its record too (D-089)
+    assert {(t.ticket["priority"], t.true_severity) for _, t in tickets} == {
+        (p, s) for p in ("P1", "P2", "P3") for s in ("HIGH", "LOW")
+    }
     for now, t in tickets:
         ticket, key = t.ticket, t.answer_key
         assert set(ticket) == TICKET_FIELDS
