@@ -1,9 +1,10 @@
 # =============================================================================
 # The workshop itself, inside an environment someone else made: a Kafka cluster, the
-# platform's Flink compute pool, and the workshop's sixteen tables (five source tables,
-# ten output tables and progress, the running score), patch_decisions' RTCE topic, the
-# model and the INSERT that keeps progress filled (statements.tf, D-076), and with
-# deploy_labs the labs' statements (D-069). It takes the environment as an input, so there
+# platform's Flink compute pool, and the workshop's tables (five source tables, the three
+# decision tables and progress, the running score), patch_decisions' RTCE topic, the
+# model and the INSERT that keeps progress filled (statements.tf, D-076), with
+# intermediate_tables the seven tables in between (D-090), and with deploy_labs the labs'
+# statements (D-069). It takes the environment as an input, so there
 # is one copy of every statement for whichever root makes the environment: modules/developer
 # calls it once per developer, in that developer's own environment, and shared-env/ once, in
 # the one environment every team shares, without the labs. The cluster and pool names are

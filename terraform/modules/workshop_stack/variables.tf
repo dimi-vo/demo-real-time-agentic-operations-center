@@ -28,6 +28,12 @@ variable "deploy_labs" {
   type        = bool
 }
 
+variable "intermediate_tables" {
+  description = "Also create the seven intermediate tables between the input and decision tables, which the labs' statements write (statements.tf, D-090); only demo/ sets it"
+  type        = bool
+  default     = false
+}
+
 variable "patch_agent_url" {
   description = "With deploy_labs, lab 6.2's connection endpoint: the tunnel's URL in front of the presenter's patch-agent (D-070)"
   type        = string

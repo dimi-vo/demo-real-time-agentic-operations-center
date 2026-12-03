@@ -70,11 +70,22 @@ run "handout_lists_every_developer" {
 }
 
 # The labs' statements never run in the workshop's apply: attendees write them, and the root
-# has no switch for them. A demo environment, with them running, is demo/'s (D-084).
+# has no switch for them. A demo environment, with them running, is demo/'s (D-084). Nor do the
+# seven intermediate tables the labs write: the root takes intermediate_tables' default (D-090).
 run "the_workshop_apply_runs_no_lab_statement" {
   assert {
-    condition     = alltrue([for m in values(module.developer) : length(m.flink_statements) == 20])
-    error_message = "every developer's stack must run only the sixteen tables, the model, the progress INSERT and the setup check's table and INSERT"
+    condition     = alltrue([for m in values(module.developer) : length(m.flink_statements) == 13])
+    error_message = "every developer's stack must run only the five input tables, the three decision tables, progress, the model, the progress INSERT and the setup check's table and INSERT"
+  }
+
+  assert {
+    condition = alltrue([
+      for m in values(module.developer) : alltrue([
+        for key in ["service_error_rate", "service_health", "ticket_verdicts", "ticket_triage", "ticket_backlog", "cve_findings", "critical_cves"] :
+        !contains(keys(m.flink_statements), key)
+      ])
+    ])
+    error_message = "no developer's stack may create an intermediate table (D-090)"
   }
 }
 

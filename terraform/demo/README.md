@@ -9,7 +9,9 @@ statements themselves (D-084).
 The demo environment is a per-developer stack (`../modules/developer`): a new environment, the
 presenter's **EnvironmentAdmin** binding, and the workshop in it (the cluster, the pool, the
 sixteen tables, the model, the progress `INSERT` and the Real-Time Context Engine on
-`patch_decisions`). The labs' statements come on top:
+`patch_decisions`). `main.tf` sets `intermediate_tables = true`, so the sixteen include the
+seven intermediate tables the labs write, which the other roots don't create (D-090). The labs'
+statements come on top:
 - the `INSERT`s of labs 2.2 and 2.5;
 - the six agents of 4.2, 5.1, 5.3 and 6.3;
 - the two agent `INSERT`s of 4.3, one per use case (D-072);
@@ -56,7 +58,7 @@ the [user](../per-developer/README.md#3-check-that-every-developer-is-a-user-in-
     suffix), then one Flink statement for each of the labs' 19 statements. The saved plan holds
     your API secret in plain text, hence the `rm`.
 4. **The presenter** runs `uv run deploy --environment <environment_name>` (the line
-   `terraform output -raw demo` prints), then `uv run ops-sim` and `uv run ops-wall`, as in
+   `terraform output -raw demo` prints), then `uv run ops-sim` and `uv run ops-wall --demo`, as in
    the walkthrough. `--environment` matters: an OrganizationAdmin sees every environment.
 
 `confluent flink statement list` then shows twelve statements `RUNNING`, the labs' eleven (5.2's

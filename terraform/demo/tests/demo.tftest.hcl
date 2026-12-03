@@ -68,11 +68,20 @@ run "the_environment_is_named_as_given_and_bound_to_the_presenter" {
 }
 
 # The labs' 19 statements always run here (D-069), as the key's owner, in the demo's catalog,
-# with lab 6.2's connection pointing at patch_agent_url (D-070).
+# with lab 6.2's connection pointing at patch_agent_url (D-070). So do the seven intermediate
+# tables they write: the demo sets intermediate_tables (D-090).
 run "the_labs_statements_always_run" {
   assert {
     condition     = length(module.demo.flink_statements) == 39
     error_message = "the demo must run the sixteen tables, the model, the progress INSERT, the setup check's table and INSERT, and the labs' 19 statements"
+  }
+
+  assert {
+    condition = alltrue([
+      for key in ["service_error_rate", "service_health", "ticket_verdicts", "ticket_triage", "ticket_backlog", "cve_findings", "critical_cves"] :
+      contains(keys(module.demo.flink_statements), key)
+    ])
+    error_message = "the demo must create all seven intermediate tables, which its lab statements write (D-090)"
   }
 
   assert {

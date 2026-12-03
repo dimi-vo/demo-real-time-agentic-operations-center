@@ -8,9 +8,10 @@ statements (D-069; section 4's four are one agent and one INSERT per use case, D
 D-088).
 This test keeps those copies in step with the single source of truth in sql/ (the tables
 with whitespace normalized, the INSERTs and agents character for character, apart from lab
-6.2's endpoint, which is patch_agent_url), the labs' statements behind deploy_labs and the
-platform's two INSERTs not, the statements chained in the order they are created in, and the
-Real-Time Context Engine on patch_decisions once its table exists (D-070)."""
+6.2's endpoint, which is patch_agent_url), the seven intermediate tables behind
+intermediate_tables (D-090), the labs' statements behind deploy_labs and the platform's two
+INSERTs not, the statements chained in the order they are created in, and the Real-Time Context
+Engine on patch_decisions once its table exists (D-070)."""
 
 import re
 import textwrap
@@ -42,6 +43,20 @@ COPIED_TABLES = (
     ("patch_decisions", "sql/code-security/sink_patch_decisions.sql"),
     ("progress", "sql/sink_progress.sql"),  # D-076: the running score
     ("hackathon_ready", "sql/hackathon_ready.sql"),  # the setup check
+)
+
+# The CREATE TABLE statements of the seven intermediate tables, between the inputs and the
+# decision tables. Only demo/, whose lab statements write them, creates them (D-090): a hackathon
+# team gets the inputs, the decision tables and progress, and designs the rest itself. Every one
+# is still copied from sql/, so COPIED_TABLES lists them all.
+INTERMEDIATE_TABLES = (
+    "create_service_error_rate_table",
+    "create_service_health_table",
+    "create_ticket_verdicts_table",
+    "create_ticket_triage_table",
+    "create_ticket_backlog_table",
+    "create_cve_findings_table",
+    "create_critical_cves_table",
 )
 
 # (resource, the sql/ file its statement is copied from) for the platform's own INSERTs, in every
@@ -260,6 +275,26 @@ def test_each_lab_statement_runs_only_with_deploy_labs(resource):
     assert _COUNT.findall(_resource_bodies()[resource]) == ["var.deploy_labs ? 1 : 0"]
 
 
+@pytest.mark.parametrize("resource", INTERMEDIATE_TABLES)
+def test_each_intermediate_table_is_created_only_with_intermediate_tables(resource):
+    """D-090: a participant's environment holds no table between the inputs and the decision
+    tables, so each of the seven is behind intermediate_tables, which only demo/ sets."""
+    assert _COUNT.findall(_resource_bodies()[resource]) == ["var.intermediate_tables ? 1 : 0"]
+
+
+def test_only_the_intermediate_tables_are_behind_intermediate_tables():
+    """D-090: the five input tables, the three decision tables, progress and its INSERT, the
+    model and the setup check stay in every environment: 13 statements, none behind a switch."""
+    bodies = _resource_bodies()
+    behind = {name for name, body in bodies.items() if "var.intermediate_tables" in body}
+    assert behind == set(INTERMEDIATE_TABLES)
+    lab_statements = {r for r, _ in COPIED_LAB_STATEMENTS}
+    always = [name for name, body in bodies.items() if name not in behind | lab_statements]
+    assert len(always) == 13
+    for name in always:
+        assert _COUNT.findall(bodies[name]) == [], name
+
+
 def test_lab_6_2s_connection_needs_a_patch_agent_url():
     """D-070: with deploy_labs the connection must point somewhere, so the plan fails without
     patch_agent_url."""
@@ -306,7 +341,11 @@ def test_the_statements_run_one_after_another_sources_then_outputs_then_the_mode
 
     D-079: the chain holds when lab 6.2's connection is created on its own, too. Terraform
     orders on the resource blocks, and a block with count 0 is still a node in its graph, so the
-    connection waits for insert_hackathon_ready through the fifteen empty lab statements before it."""
+    connection waits for insert_hackathon_ready through the fifteen empty lab statements before it.
+    D-090: the same holds without the seven intermediate tables. Each stays on the chain with
+    count 0, so remediation_decisions still waits for cve_scans, ticket_decisions for
+    remediation_decisions and patch_decisions for ticket_decisions, through the empty tables
+    between them, and the 13 left run in the same order."""
     bodies = _resource_bodies()
     after = {}
     for name, body in bodies.items():
@@ -340,6 +379,23 @@ def test_the_statements_run_one_after_another_sources_then_outputs_then_the_mode
         *(resource for resource, _ in COPIED_LAB_STATEMENTS),
     ]
     assert len(after) == len(bodies)  # every statement is on the chain
+    # Without intermediate_tables or the labs, what is left keeps today's order (D-090).
+    gated = {*INTERMEDIATE_TABLES, *(r for r, _ in COPIED_LAB_STATEMENTS)}
+    assert [s for s in chain if s not in gated] == [
+        "create_service_metrics_table",
+        "create_service_deployments_table",
+        "create_answer_key_table",
+        "create_support_tickets_table",
+        "create_cve_scans_table",
+        "create_remediation_decisions_table",
+        "create_ticket_decisions_table",
+        "create_patch_decisions_table",
+        "create_progress_table",
+        "llm_textgen_model",
+        "insert_progress",
+        "create_hackathon_ready_table",
+        "insert_hackathon_ready",
+    ]
 
 
 def test_rtce_is_on_for_patch_decisions_once_its_table_exists():

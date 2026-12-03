@@ -6,6 +6,9 @@ decoder), except `detected_at`, a TIMESTAMP_LTZ, which arrives as an aware UTC d
 decision's moment is its Kafka write time, passed as `kafka_ts`. Every scenario
 places an incident at T0 on a window boundary, flags windows the way the detector would and
 detects each one `DETECT` seconds after it closed.
+
+Today's wall is the demo view (D-090): every test builds its state in demo mode through
+`OpsWallState` below, but the hackathon view's, at the end, which build theirs with `_hackathon`.
 """
 
 from __future__ import annotations
@@ -16,13 +19,25 @@ from datetime import datetime, timezone
 
 import pytest
 
-from scripts.opswall.state import CHART_SECONDS, ERROR_RATE_THRESHOLD_PCT, HISTORY_SECONDS, OpsWallState
+from scripts.opswall import state as wall
+from scripts.opswall.state import CHART_SECONDS, ERROR_RATE_THRESHOLD_PCT, HISTORY_SECONDS
 from scripts.patchagent.reply import commit_for, format_reply
 
 NOW = 1_800_000_000.0  # fixed epoch so snapshots are deterministic; a multiple of 10
 T0 = NOW - 100         # incidents start here, on a window boundary, on the 2-minute chart
 DETECT = 6.0           # a window's verdict lands this long after window_end
 ANSWER = 8.0           # an agent's decision is written this long after the detection
+
+
+def OpsWallState(**kwargs) -> wall.OpsWallState:
+    """A state in the demo view, today's wall (D-090), which every test here but the hackathon
+    view's is about."""
+    return wall.OpsWallState(demo=True, **kwargs)
+
+
+def _hackathon(**kwargs) -> wall.OpsWallState:
+    """A state in the hackathon view, the wall's default (D-090)."""
+    return wall.OpsWallState(**kwargs)
 
 
 def _dt(t: float) -> datetime:
@@ -1253,7 +1268,7 @@ def _story(st, tid, t, truth="HIGH", priority="P1", verdict=None, verdict_after=
         _respond(st, tid, at=t + answer_after, t=t)
 
 
-def test_checkouts_medians_take_the_really_high_p1_tickets_of_the_last_10_minutes():
+def test_checkouts_medians_take_every_truly_high_ticket_of_the_last_10_minutes():
     st = OpsWallState()
     _story(st, "A", NOW - 300, verdict="HIGH", verdict_after=4, answer_after=10)
     _story(st, "B", NOW - 250, verdict="HIGH", verdict_after=6, answer_after=20)
@@ -1266,14 +1281,14 @@ def test_checkouts_medians_take_the_really_high_p1_tickets_of_the_last_10_minute
     _story(st, "G", NOW - 100, truth="LOW", verdict="HIGH", verdict_after=3, answer_after=9)  # left to evaluate
     _story(st, "H", NOW - 90, truth="LOW", priority="P2")
     _story(st, "I", NOW - 601, verdict="HIGH", verdict_after=4, answer_after=10)  # created before the window
-    # A truly HIGH P3 and P2 the non-P1 lane caught and the responder answered: not the SLA's lane, so
-    # in neither median (D-089); evaluate times that lane.
+    # A truly HIGH P3 and P2 the non-P1 lane caught and the responder answered: in both medians, as
+    # every truly HIGH ticket is, whatever its priority (D-090; D-089 took the P1s alone).
     _story(st, "L", NOW - 80, truth="HIGH", priority="P3", verdict="HIGH", verdict_after=2, answer_after=5)
     _story(st, "M", NOW - 70, truth="HIGH", priority="P2", verdict="HIGH", verdict_after=3, answer_after=6)
     assert _medians(st, "checkout") == {
-        "medianTimeToDetect": pytest.approx(7.0),       # 4, 6, 8, 40: ticket -> HIGH verdict
-        "medianTimeToRemediate": pytest.approx(15.0),   # 10, 20: ticket -> the responder's action
-        "medianTimeToDetectText": "7s", "medianTimeToRemediateText": "15s",
+        "medianTimeToDetect": pytest.approx(5.0),      # 2, 3, 4, 6, 8, 40: ticket -> HIGH verdict
+        "medianTimeToRemediate": pytest.approx(8.0),   # 5, 6, 10, 20: ticket -> the responder's action
+        "medianTimeToDetectText": "5s", "medianTimeToRemediateText": "8s",
     }
 
 
@@ -2389,3 +2404,328 @@ def test_trim_leaves_the_score_alone_and_the_score_leaves_the_rows_alone():
     assert st.snapshot(now=NOW)["services"] == rows_before  # progress reaches the score alone
     st.trim(NOW + HISTORY_SECONDS * 10)
     assert _score(st, now=NOW + HISTORY_SECONDS * 10)["rows"][0]["anomalies"] == 212
+
+
+# --- the hackathon view's metric rows (D-090) --------------------------------------------------
+# The wall's default: no intermediate tables, so no blocks, and nothing drawn from answer_key, so no
+# incident boxes; a decision mark per remediation_decisions record instead, and a neutral status.
+
+NEUTRAL = ("neutral", "Watching")
+
+
+def _status(row: dict) -> tuple[str, str]:
+    return row["status"], row["statusText"]
+
+
+def test_the_snapshot_says_its_view_the_hackathon_view_unless_demo():
+    assert _hackathon().snapshot(now=NOW)["view"] == "hackathon"
+    assert OpsWallState().snapshot(now=NOW)["view"] == "demo"
+
+
+def test_a_hackathon_metric_row_keeps_its_charts_samples_deploys_version_and_releases():
+    st = _hackathon()
+    for service in ("web-gateway", "payments"):
+        _sample(st, service, NOW - 2)
+    _deployment(st, "web-gateway", T0, "DEPLOY", "2.9.5", "2.9.4")
+    _deployment(st, "web-gateway", T0 + 30, "ROLLBACK", "2.9.4", "2.9.5")
+    snap = st.snapshot(now=NOW)
+    assert snap["errorThresholdPct"] == ERROR_RATE_THRESHOLD_PCT  # web-gateway's 25 % line: the teams are told it
+    wg, pay = _svc(st, "web-gateway"), _svc(st, "payments")
+    assert (wg["row"], wg["charts"]) == ("releases", ["errors"])
+    assert wg["metrics"] == [{"t": CHART_SECONDS - 2, "traffic": 50, "latency": 35.0, "errorPct": 0.0}]
+    assert [(d["kind"], d["t"]) for d in wg["deploys"]] == [("DEPLOY", _pos(T0)), ("ROLLBACK", _pos(T0 + 30))]
+    assert wg["version"] == "2.9.4"
+    assert [(r["version"], r["rolledBackAfterText"]) for r in wg["releases"]["newest"]] == [("2.9.5", "30s")]
+    # payments is no windows row here: its charts alone
+    assert (pay["row"], pay["charts"]) == ("metrics", ["latency", "traffic"])
+    assert pay["metrics"] == [{"t": CHART_SECONDS - 2, "traffic": 50, "latency": 35.0}]
+    for row in (wg, pay):
+        assert not {"blocks", "groundTruth", "windows", "windowSeconds"} & set(row), row["name"]
+
+
+def test_a_hackathon_metric_row_draws_nothing_from_the_answer_key_or_a_flagged_window():
+    # Its consumer reads no service_health or service_error_rate; were a row to come, it draws nothing.
+    st = _hackathon()
+    _incident(st, "payments", T0)  # still open
+    _incident(st, "web-gateway", T0, T0 + 40, incident_type="BAD_DEPLOY_ERRORS", iid="INC0002")
+    for w in (T0 + 10, T0 + 20):
+        _health(st, "payments", w, lat="HIGH")
+        _error_rate(st, w, status="HIGH")
+    for name in ("web-gateway", "payments"):
+        row = _svc(st, name)
+        assert not {"blocks", "groundTruth"} & set(row), name
+        assert row["decisions"] == [], name
+        assert _status(row) == NEUTRAL, name  # never "Anomaly detected", never "Healthy"
+
+
+def test_a_hackathon_metric_row_marks_each_decision_at_its_window_end_with_its_agent():
+    st = _hackathon()
+    _decide(st, "web-gateway", T0 + 20, at=T0 + 34, trigger="ERROR_RATE_HIGH", target="2.9.4")
+    _decide(st, "payments", T0 + 30, at=T0 + 44, action="INVESTIGATE_UPSTREAM", trigger="TRAFFIC_LOW",
+            target="bank-gateway")
+    _decide(st, "payments", T0 + 10, at=T0 + 24, action="OBSERVE", target=None, agent="team_7_agent")
+    _decide(st, "payments", NOW - CHART_SECONDS - 10, at=NOW - CHART_SECONDS - 4)  # off the chart
+    assert _svc(st, "web-gateway")["decisions"] == [{
+        "key": f"DEC@{round((T0 + 20) * 1000)}", "t": _pos(T0 + 20), "action": "ROLLBACK", "target": "2.9.4",
+        "reason": "because", "agent": "release_agent"}]
+    marks = _svc(st, "payments")["decisions"]  # by window
+    assert [(d["t"], d["action"], d["target"], d["agent"]) for d in marks] == [
+        (_pos(T0 + 10), "OBSERVE", None, "team_7_agent"),
+        (_pos(T0 + 30), "INVESTIGATE_UPSTREAM", "bank-gateway", "health_agent")]
+    # one per window, the table's key: a second record for it replaces the mark
+    _decide(st, "payments", T0 + 10, at=T0 + 50, action="ROLLBACK", target="1.2.3")
+    assert [d["action"] for d in _svc(st, "payments")["decisions"]] == ["ROLLBACK", "INVESTIGATE_UPSTREAM"]
+
+
+def test_a_tombstone_takes_its_decision_mark_and_its_status_off_the_hackathon_row():
+    st = _hackathon()
+    _decide(st, "web-gateway", T0 + 10, at=T0 + 24, action="OBSERVE", trigger="ERROR_RATE_HIGH", target=None)
+    _decide(st, "web-gateway", T0 + 20, at=T0 + 34, trigger="ERROR_RATE_HIGH", target="2.9.4")
+    assert _status(_svc(st, "web-gateway")) == ("remediated", "Rolled back to v2.9.4")
+    st.delete_decision({"service_name": "web-gateway", "window_end": _dt(T0 + 20)})  # a decoded key
+    row = _svc(st, "web-gateway")
+    assert [d["t"] for d in row["decisions"]] == [_pos(T0 + 10)]
+    assert _status(row) == NEUTRAL
+
+
+@pytest.mark.parametrize(("service", "action", "trigger", "target", "text"), [
+    ("web-gateway", "ROLLBACK", "ERROR_RATE_HIGH", "2.9.4", "Rolled back to v2.9.4"),
+    ("web-gateway", "ROLLBACK", "ERROR_RATE_HIGH", None, "Rolled back"),
+    ("payments", "INVESTIGATE_UPSTREAM", "TRAFFIC_LOW", "bank-gateway", "Traced to upstream"),
+])
+def test_a_hackathon_metric_rows_status_is_its_latest_fix_for_two_minutes_then_neutral(
+        service, action, trigger, target, text):
+    st = _hackathon()
+    assert _status(_svc(st, service)) == NEUTRAL
+    written = T0 + 14
+    _decide(st, service, T0, at=written, action=action, trigger=trigger, target=target)
+    assert _status(_svc(st, service, now=written + 120)) == ("remediated", text)
+    assert _status(_svc(st, service, now=written + 121)) == NEUTRAL
+
+
+def test_an_observe_leaves_a_hackathon_metric_row_neutral_and_the_latest_fix_wins():
+    st = _hackathon()
+    _decide(st, "payments", T0, at=T0 + 14, action="OBSERVE", trigger="TRAFFIC_LOW", target=None)
+    assert _status(_svc(st, "payments")) == NEUTRAL
+    _decide(st, "payments", T0 + 10, at=T0 + 24, action="ROLLBACK", target="1.2.3")
+    _decide(st, "payments", T0 + 20, at=T0 + 34, action="INVESTIGATE_UPSTREAM", trigger="TRAFFIC_LOW")
+    _decide(st, "payments", T0 + 30, at=T0 + 44, action="OBSERVE", trigger="TRAFFIC_LOW", target=None)
+    assert _status(_svc(st, "payments")) == ("remediated", "Traced to upstream")  # an OBSERVE is no fix
+
+
+# --- the hackathon view's checkout and security rows, and its timing (D-090) --------------------
+# No ticket_verdicts or critical_cves: checkout has one Decisions lane, and the security row our agent's
+# bar from the finding itself. A bar is drawn once its decision lands, so neither row has an open run.
+# The score has no time to detect, and a metric service's time to remediate follows progress's match.
+
+
+def test_a_hackathon_checkout_row_keeps_its_list_and_marks_and_has_one_decisions_lane():
+    st, demo = _hackathon(), OpsWallState()
+    for s in (st, demo):
+        _ticket(s, "ZD-48201", NOW - 30)
+        _ticket(s, "INC0041872", NOW - 20, priority="P3", source=SN)
+    row = _row(st)
+    assert set(row) == {"name", "row", "status", "statusText", "sources", "tickets", "marks", "runs", "lanes"}
+    assert {k: row[k] for k in ("row", "sources", "tickets", "marks")} == {
+        k: _row(demo)[k] for k in ("row", "sources", "tickets", "marks")}
+    assert row["tickets"]["received"] == 2 and len(row["marks"]) == 2
+    assert row["lanes"] == [{"key": "decisions", "name": "Decisions", "working": False, "state": None}]
+    assert _status(row) == NEUTRAL  # no "Agents on tickets", and never "Healthy": the wall can't know
+    assert row["runs"] == []
+
+
+def test_a_decision_bar_runs_from_the_tickets_arrival_to_the_decisions_kafka_timestamp_once_it_lands():
+    st = _hackathon()
+    _arrive(st, "ZD-48215", at=TK + 1)
+    _truth(st, "ZD-48215")
+    for now in (TK + 5, TK + 45):  # while it waits, and past the demo view's 30 s: no open bar, no "No answer"
+        assert _row(st, now=now)["runs"] == []
+    _respond(st, "ZD-48215", at=TK + 11)
+    assert _row(st)["runs"] == [{
+        "key": "decisions@ZD-48215", "lane": "decisions", "ticketId": "ZD-48215", "priority": "P1",
+        "subject": "Subject of ZD-48215", "start": pytest.approx(_tpos(TK + 1)), "end": pytest.approx(_tpos(TK + 11)),
+        "open": False, "label": "Scale out in 10s", "outcome": "Scale out",
+        "reason": "Checkout times out under the sale.", "tone": "good", "track": 0, "split": False,
+    }]
+
+
+def test_every_ticket_decision_is_a_bar_in_the_one_lane_whatever_the_priority_and_no_verdict_draws_one():
+    st = _hackathon()
+    for k, (tid, priority) in enumerate((("A", "P1"), ("B", "P2"), ("C", "P3"))):
+        _arrive(st, tid, at=TK + 20 * k, priority=priority)
+        _verdict(st, tid, at=TK + 20 * k + 3, priority=priority)  # were a verdict to come, nothing draws it here
+    assert _row(st)["runs"] == []
+    for k, tid in enumerate("ABC"):
+        _respond(st, tid, at=TK + 20 * k + 9)
+    assert [(r["lane"], r["ticketId"], r["label"], r["track"], r["split"]) for r in _row(st)["runs"]] == [
+        ("decisions", tid, "Scale out in 9s", 0, False) for tid in "ABC"]
+
+
+def test_without_its_ticket_a_decision_bar_starts_at_the_decisions_event_time():
+    st = _hackathon()
+    _respond(st, "ZD-48215", at=TK + 9)  # the wall holds no support_tickets record for it
+    row = _row(st)
+    [run] = row["runs"]
+    assert (run["start"], run["end"], run["label"]) == (
+        pytest.approx(_tpos(TK)), pytest.approx(_tpos(TK + 9)), "Scale out in 9s")
+    assert row["tickets"]["newest"] == []  # nothing to list it by
+
+
+@pytest.mark.parametrize(("action", "label", "tone"), [
+    ("SCALE_OUT", "Scale out in 6s", "good"),             # the right action
+    ("ROLLBACK", "Roll back in 6s", "good"),              # the wrong one: no colour for right or wrong
+    ("INVESTIGATE_UPSTREAM", "Investigate upstream in 6s", "good"),
+    ("INVALID", "Invalid in 6s", "bad"),
+])
+def test_a_decision_bar_reads_and_tones_as_the_responders_did(action, label, tone):
+    st = _hackathon()
+    _arrive(st, "ZD-48215", at=TK + 1)
+    _truth(st, "ZD-48215", action="SCALE_OUT")
+    _respond(st, "ZD-48215", at=TK + 7, action=action)
+    [run] = _row(st)["runs"]
+    assert (run["label"], run["tone"]) == (label, tone)
+
+
+def test_two_decision_bars_that_overlap_are_split():
+    st = _hackathon()
+    _arrive(st, "A", at=TK + 1)
+    _arrive(st, "B", at=TK + 4)
+    _respond(st, "A", at=TK + 10)
+    _respond(st, "B", at=TK + 12)
+    assert _ticket_tracks(_row(st), "decisions") == {"A": (0, True), "B": (1, True)}
+
+
+def test_a_hackathon_security_row_keeps_its_list_and_marks_and_draws_no_open_run():
+    st, demo = _hackathon(), OpsWallState()
+    for s in (st, demo):
+        _scan(s, "SCAN-000123")                         # critical
+        _scan(s, "SCAN-000124", t=FT + 5, score=7.5)    # not
+        _scan(s, "SCAN-000125", t=FT + 8)               # the first one's CVE reported again
+        _cve_truth(s, "SCAN-000123")
+        _cve_truth(s, "SCAN-000125")
+    _critical(st, "SCAN-000123", at=FT + 1)  # were lab 6.1's record to come, it opens nothing here
+    row = _sec(st, now=FT + 70)  # past the demo view's 60 s: no "No answer" either
+    assert set(row) == {"name", "row", "status", "statusText", "findings", "marks", "runs", "lanes"}
+    assert {k: row[k] for k in ("row", "findings", "marks")} == {
+        k: _sec(demo, now=FT + 70)[k] for k in ("row", "findings", "marks")}
+    assert row["findings"]["scanned"] == 3 and len(row["marks"]) == 3
+    assert row["runs"] == []
+    assert _status(row) == NEUTRAL  # no "Agent on critical CVE", and never "Healthy"
+    assert row["lanes"] == [
+        {"key": "security-agent", "name": "Security agent", "working": False, "state": None},
+        {"key": "external", "name": "External agent", "detail": "LangGraph · A2A", "working": False, "state": None}]
+
+
+def test_a_hackathon_security_agent_bar_runs_from_the_finding_to_its_patch_decision_once_it_lands():
+    st = _hackathon()
+    _scan(st, "SCAN-000123")
+    _critical(st, "SCAN-000123", at=FT + 0.6)  # were it to come, the bar still starts at the finding
+    assert _sec(st, now=FT + 10)["runs"] == []
+    _patched(st, "SCAN-000123", at=FT + 12.4, started=FT + 3.1, finished=FT + 9.1)
+    security, external = _sec(st)["runs"]
+    assert (security["lane"], security["start"], security["end"], security["open"]) == (
+        "security-agent", pytest.approx(_tpos(FT)), pytest.approx(_tpos(FT + 12.4)), False)
+    assert (security["label"], security["tone"], security["outcomeText"]) == (
+        "Patched in 12s", "good", f"Action: Patch. Commit {COMMIT}.")
+    assert (security["waitFrom"], security["waitTo"]) == (
+        pytest.approx(_tpos(FT + 3.1)), pytest.approx(_tpos(FT + 9.1)))
+    # the external lane as in the demo view: the patch's start to its finish, on our run's track
+    assert (external["lane"], external["start"], external["end"], external["label"], external["track"]) == (
+        "external", pytest.approx(_tpos(FT + 3.1)), pytest.approx(_tpos(FT + 9.1)), f"{COMMIT} in 6s", 0)
+
+
+@pytest.mark.parametrize(("decision", "label", "tone"), [
+    ({"action": "DISMISS", "status": "N/A"}, "Dismissed in 8s", "muted"),
+    ({"action": "PATCH", "status": "FAILED"}, "Patch agent unreachable", "bad"),
+    ({"action": "INVALID", "status": "N/A", "raw": A2A_ERROR}, "Patch agent unreachable", "bad"),
+    ({"action": "INVALID", "status": "N/A"}, "Invalid answer", "bad"),
+])
+def test_a_hackathon_security_agent_bar_reads_as_the_demo_views(decision, label, tone):
+    st = _hackathon()
+    _scan(st, "SCAN-000124")
+    _patch_decision(st, "SCAN-000124", at=FT + 8, **decision)
+    [run] = _sec(st)["runs"]
+    assert (run["lane"], run["start"], run["open"], run["label"], run["tone"]) == (
+        "security-agent", pytest.approx(_tpos(FT)), False, label, tone)
+
+
+def test_a_tombstone_takes_a_hackathon_bar_off_and_opens_nothing():
+    st = _hackathon()
+    _arrive(st, "ZD-48215", at=TK + 1)
+    _respond(st, "ZD-48215", at=TK + 11)
+    _scan(st, "SCAN-000123")
+    _patched(st, "SCAN-000123", at=FT + 12.4, started=FT + 3.1, finished=FT + 9.1)
+    st.delete_ticket_decision({"event_time": _dt(TK), "ticket_id": "ZD-48215"})  # decoded keys
+    st.delete_patch_decision({"event_time": _dt(FT), "finding_id": "SCAN-000123"})
+    assert _row(st)["runs"] == [] and _sec(st)["runs"] == []
+
+
+def test_the_hackathon_view_has_no_time_to_detect_and_keeps_the_counts():
+    st = _hackathon()
+    _story(st, "A", NOW - 300, verdict="HIGH", verdict_after=4, answer_after=10)  # were a verdict to come
+    _cve_story(st, "B", NOW - 200, action="PATCH", decided_after=12, finished_after=9)
+    _progress(st, "checkout", 3, 2, 1, 0)
+    score = _score(st)
+    for r in (*score["rows"], score["total"]):
+        assert (r["medianTimeToDetect"], r["medianTimeToDetectText"]) == (None, "—"), r.get("name", "Total")
+    assert (_medians(st, "checkout")["medianTimeToRemediate"], _medians(st, SECURITY)["medianTimeToRemediate"]) == (
+        pytest.approx(10.0), pytest.approx(9.0))
+    assert {k: score["rows"][2][k] for k in ZEROS} == {"anomalies": 3, "correct": 2, "wrongAction": 1, "falseAlarms": 0}
+
+
+def test_a_hackathon_metric_services_time_to_remediate_runs_to_the_decision_progress_matches():
+    # Spec decision 20: the incident's start -> the Kafka timestamp of the service's decision on the
+    # earliest window that overlaps [started_at, deadline), whatever its action. No block: no row flagged.
+    def records(st):
+        _incident(st, "payments", T0, T0 + 40)  # deadline T0 + 35
+        _decide(st, "payments", T0, at=T0 + 5)                                       # its window ends at the start
+        _decide(st, "payments", T0 + 20, at=T0 + 22)                                 # written first, a later window
+        _decide(st, "payments", T0 + 10, at=T0 + 30, action="OBSERVE", target=None)  # the earliest window
+    st, demo = _hackathon(), OpsWallState()
+    records(st)
+    records(demo)
+    assert {k: _medians(st, "payments")[k] for k in ("medianTimeToRemediate", "medianTimeToRemediateText")} == {
+        "medianTimeToRemediate": pytest.approx(30.0), "medianTimeToRemediateText": "30s"}
+    assert _medians(demo, "payments") == NO_MEDIANS  # the demo view times a block's answer, and none was flagged
+
+
+@pytest.mark.parametrize(("window_end", "matched"), [
+    (T0, False),        # window_end > started_at fails
+    (T0 + 0.5, True),
+    (T0 + 44.9, True),  # its window starts at T0 + 34.9, before the deadline
+    (T0 + 45, False),   # its window starts at the deadline: too late
+])
+def test_a_hackathon_decision_times_an_incident_whose_span_its_window_overlaps(window_end, matched):
+    st = _hackathon()
+    _incident(st, "payments", T0, T0 + 40)  # deadline T0 + 35
+    _decide(st, "payments", window_end, at=window_end + 3)
+    expected = pytest.approx(window_end + 3 - T0) if matched else None
+    assert _medians(st, "payments")["medianTimeToRemediate"] == expected
+
+
+def test_the_hackathon_view_times_the_incidents_that_started_in_the_last_10_minutes_each_on_its_service():
+    st = _hackathon()
+    _incident(st, "payments", NOW - 610, NOW - 575, iid="EDGE")  # started 10 s before the window
+    _decide(st, "payments", NOW - 590, at=NOW - 580)
+    _incident(st, "web-gateway", T0, incident_type="BAD_DEPLOY_ERRORS", iid="INC0002")  # still open
+    _decide(st, "web-gateway", T0 + 10, at=T0 + 16, trigger="ERROR_RATE_HIGH")
+    _decide(st, "payments", T0 + 10, at=T0 + 12)  # payments' decision answers no web-gateway incident
+    assert _medians(st, "payments")["medianTimeToRemediate"] is None
+    assert _medians(st, "web-gateway")["medianTimeToRemediate"] == pytest.approx(16.0)
+
+
+def test_the_hackathon_views_time_to_remediate_takes_every_truly_high_ticket_and_the_total_pools_them():
+    st = _hackathon()
+    _story(st, "A", NOW - 300, answer_after=10)                               # a truly HIGH P1
+    _story(st, "B", NOW - 200, priority="P3", answer_after=24)                # a truly HIGH P3 counts too
+    _story(st, "C", NOW - 100, truth="LOW", priority="P2", answer_after=4)    # LOW: nothing to remediate
+    _cve_story(st, "D", NOW - 250, action="PATCH", decided_after=12, finished_after=9, routed=False)
+    _cve_story(st, "E", NOW - 240, truth="DISMISS", action="DISMISS", decided_after=6, routed=False)  # no patch
+    _incident(st, "payments", T0, T0 + 40)
+    _decide(st, "payments", T0 + 10, at=T0 + 12)
+    assert _medians(st, "checkout")["medianTimeToRemediate"] == pytest.approx(17.0)  # of 10 and 24
+    assert _medians(st, SECURITY)["medianTimeToRemediate"] == pytest.approx(9.0)     # the patch's finish, as today
+    assert _medians(st, "payments")["medianTimeToRemediate"] == pytest.approx(12.0)
+    total = _score(st)["total"]
+    # of 9, 10, 12 and 24
+    assert (total["medianTimeToRemediate"], total["medianTimeToRemediateText"]) == (pytest.approx(11.0), "11s")

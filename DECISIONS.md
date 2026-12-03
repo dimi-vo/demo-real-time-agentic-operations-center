@@ -6007,3 +6007,64 @@ D-068 (P2 and P3 always LOW, `p1_tickets` and its routing lesson, every verdict 
 `ticket_triage`, `flink_max_cfu` at 10), D-071 (its lab list), D-073 (`ticket_decisions`'
 priority always P1), D-076 (a truly HIGH ticket always a P1) and D-079 (checkout's scoped
 reset, the pools' default ceiling).
+
+### D-090 · DECISION · The hackathon gets inputs, decision tables and `progress` only; the wall's hackathon view is the default
+**What.** At the hackathon on 2026-12-08 the teams design their own architecture, but every
+environment came with the reference pipeline's seven intermediate tables, and the ops wall drew
+its story from four of them. The user asked on 2026-12-03 for participants to get only the input
+topics, the decision tables and `progress`, with the wall still showing the full story in a demo.
+Spec: `.scratch/hackathon-view/spec.md`.
+**Options.** Decided with the user in a grilling session on 2026-12-03 (four rounds). The
+branches that mattered:
+- Remove the seven from Terraform, gate them on `deploy_labs`, or gate them on a variable of
+  their own. → A variable, `intermediate_tables`, default `false`. Only `demo`, whose lab
+  statements write them, sets it.
+- How the wall picks its view: a flag, the card's `AIOPS_SHARED_ENV`, or missing topics. → A
+  flag, the hackathon view the default and `--demo` today's wall. A team could create a table
+  named like an intermediate one, so missing topics can't decide it.
+- Recompute the derivable intermediate tables in the wall (lab 2.2's rule, lab 6.1's filter), or
+  draw only what is produced. → Only what is produced: the inputs, the decisions as they land,
+  and the score. A recomputed rule shows what the reference pipeline would detect, not what the
+  team built. Web-gateway's 25 % line stays, because the participants are told the threshold.
+- Agent actions after the fact from `progress`, or live from the decision tables. → Live, from
+  the decision tables. `progress` holds four counters per use case and no time column.
+- Timing: from `progress`, or in the wall from `answer_key` and the decisions. → In the wall.
+  Diffs of `progress` records can't pair an anomaly's start with its answer. A Flink timing
+  column would be an average, and a reset's replay would skew it. Time to detect needs the
+  intermediate tables, so the hackathon view shows time to remediate only.
+- Hide the score's anomaly count, which rises the moment an anomaly's `answer_key` record is
+  written. → Show it: the leak can't easily be reverse-engineered.
+- reset in a shared environment with team-named tables. → `--topics` and `--prefix` empty a
+  team's own topics, and `--use-case` only tombstones that use case's decisions.
+**Decision.**
+- **Terraform:** without `intermediate_tables`, 13 platform statements: the five inputs, the
+  three decision tables, `progress` and its INSERT, the model, and `hackathon_ready` and its
+  INSERT. `demo` keeps 39.
+- **Readiness check:** the deploy's check no longer requires the intermediate tables.
+- **reset:**
+  - `reset --topics a,b,c` and `reset --prefix <p>` delete records only. They refuse input
+    topics, `progress`, `hackathon_ready`, internal topics and decision tables.
+  - `reset --use-case` tombstones that use case's decision keys and nothing else.
+  - Plain `reset` and `reset-all` skip a missing intermediate topic.
+- **The wall's hackathon view:**
+  - It reads nine topics and draws nothing from `answer_key` but the remediate medians.
+  - Metric rows get a mark per decision instead of detection blocks.
+  - Checkout has one "Decisions" lane, and security no open runs.
+  - No time-to-detect, and no data-flow link.
+- **Checkout's medians:** they cover every truly HIGH ticket, any priority, in both views.
+- **`answer_key`:** it stays. `progress` scores against it. Teams are asked not to read it.
+**Why.** A team handed the reference pipeline's tables would build the reference pipeline. The
+hackathon is about learning Flink, so the wall shows what a team's architecture produces and how
+fast, not what the reference rules would have found.
+**Not checked live.** Terraform applying the gated chain; `reset --topics`/`--prefix` against
+Confluent Cloud; the hackathon view against live topics and team-built pipelines.
+**Impact.** `terraform/modules/workshop_stack/` and `modules/developer/`, `terraform/demo/main.tf`,
+the `.tftest.hcl` files, `tests/test_platform_team_sync.py`, the `shared-env` and `demo` READMEs;
+`scripts/preprovisioned/provision.py`, `scripts/common/topics.py`, `scripts/reset.py`,
+`scripts/reset_all.py`; `scripts/opswall/` (`app.py`, `consumer.py`, `state.py`, `static/`); their
+tests. `uv run pytest`: 1332 before, 1343 after issue 02, 1350 after issue 03, 1365 after issue
+04, 1389 after issue 05. `terraform test`: `modules` 20, `demo` 6, `per-developer` 7,
+`shared-env` 13.
+Amends D-050 (Terraform pre-creates the lab output tables: now only the decision tables
+everywhere, the intermediate ones in `demo`), D-071 and D-079 (reset and its scoped reset),
+D-081 (the medians) and D-089 (the score's medians over truly HIGH P1s).

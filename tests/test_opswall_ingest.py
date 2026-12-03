@@ -22,6 +22,9 @@ tables (D-076): their records carry an Avro key, and a tombstone (a key and no v
 decision; those go through a consumer thread over a fake consumer, and so does ``progress``, the
 running score, an upsert table keyed by ``service_name``. The last section checks which topics
 the consumer tails, and from when, without a broker.
+
+Today's wall is the demo view (D-090): every test builds its state in demo mode through
+`OpsWallState` below, but the hackathon view's topic set, which builds its own.
 """
 
 from __future__ import annotations
@@ -39,6 +42,7 @@ from confluent_kafka.serialization import MessageField, SerializationContext
 
 from scripts.common import topics
 from scripts.opswall import consumer
+from scripts.opswall import state as wall
 from scripts.opswall.consumer import (
     ANSWER_KEY_TOPIC,
     DECISIONS_TOPIC,
@@ -50,7 +54,7 @@ from scripts.opswall.consumer import (
     decode_record,
     make_deserializer,
 )
-from scripts.opswall.state import CHART_SECONDS, OpsWallState, _to_seconds
+from scripts.opswall.state import CHART_SECONDS, _to_seconds
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "opswall"
@@ -59,6 +63,12 @@ TIMESTAMP_COLUMNS = ("window_start", "window_end", "detected_at")
 # health row gets one this long after its window_end, an estimate of the real delay (the
 # window closes on the tick at its end, D-064, plus processing).
 SYNTHETIC_DETECTION_DELAY = 1.0
+
+
+def OpsWallState(**kwargs) -> wall.OpsWallState:
+    """A state in the demo view, today's wall (D-090), which every test here but the hackathon
+    view's topic set is about."""
+    return wall.OpsWallState(demo=True, **kwargs)
 
 
 def _epoch(text: str) -> float:
@@ -348,12 +358,10 @@ def test_a_record_from_each_ticket_topic_reaches_checkouts_row(registry, lane, p
                                                                                "Everyone is affected.")
     assert responder["lane"] == "responder"
     assert responder["label"].endswith(" in 5s") and responder["reason"] == "It matches the cue."
+    # Every truly HIGH ticket is in the medians, whatever its priority (D-090; D-089 took the P1s alone).
     score = next(r for r in st.snapshot(now=created + 30)["score"]["rows"] if r["name"] == "checkout")
-    if lane == "p1_classifier":
-        assert (score["medianTimeToDetect"], score["medianTimeToRemediate"]) == (pytest.approx(4.0), pytest.approx(9.0))
-        assert (score["medianTimeToDetectText"], score["medianTimeToRemediateText"]) == ("4s", "9s")
-    else:  # the medians are the P1 lane's, the SLA's (D-089)
-        assert (score["medianTimeToDetect"], score["medianTimeToRemediate"]) == (None, None)
+    assert (score["medianTimeToDetect"], score["medianTimeToRemediate"]) == (pytest.approx(4.0), pytest.approx(9.0))
+    assert (score["medianTimeToDetectText"], score["medianTimeToRemediateText"]) == ("4s", "9s")
 
 
 # --- the code security incidents through the real Avro path (D-070) ------------------
@@ -519,6 +527,31 @@ def test_the_consumer_tails_its_topics_from_where_the_chart_starts(monkeypatch):
         assert (tail["key_deserializer"] is tail["deserializer"]) is keyed, topic
         assert (tail["key_deserializer"] is None) is not keyed, topic
         assert tail["delete"] == deletes.get(topic), topic
+
+
+def test_the_hackathon_view_tails_nine_topics_and_no_intermediate_one(monkeypatch):
+    """The wall's default (D-090): the five inputs, the three decision tables and progress. The
+    teams build their own pipelines, so the reference pipeline's intermediate topics are not read,
+    even if they exist."""
+    tails = []
+    monkeypatch.setattr(consumer, "_schema_registry", lambda card: object())
+    monkeypatch.setattr(consumer, "make_deserializer", lambda sr: object())
+    monkeypatch.setattr(consumer, "_tail", lambda **kw: tails.append(kw))
+    st = wall.OpsWallState()
+    for t in consumer.start_threads(st, card={}, stop=threading.Event()):
+        t.join()
+
+    by_topic = {kw["topic"]: kw for kw in tails}
+    assert set(by_topic) == {"service_metrics", "service_deployments", "support_tickets", "cve_scans", "answer_key",
+                             "remediation_decisions", "ticket_decisions", "patch_decisions",
+                             "progress"}
+    assert set(by_topic) == {*topics.SOURCE_TOPICS, *topics.DECISION_TOPICS, topics.PROGRESS_TOPIC}
+    assert len(tails) == 9
+    assert not set(by_topic) & set(topics.INTERMEDIATE_TOPICS)
+    # each read as the demo view reads it
+    assert (by_topic[DECISIONS_TOPIC]["apply"], by_topic[DECISIONS_TOPIC]["delete"]) == (
+        st.apply_decision, st.delete_decision)
+    assert by_topic[ANSWER_KEY_TOPIC]["apply"] == st.apply_answer_key
 
 
 def test_the_consumer_reads_uncommitted_records(monkeypatch):

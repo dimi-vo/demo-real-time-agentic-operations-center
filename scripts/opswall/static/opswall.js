@@ -54,6 +54,16 @@
  *    and following it as it moves left
  *  The rows' status and the score's medians come ready-made as well; what each mark means is in
  *  its tooltip.
+ *  The view (D.view, D-090): everything above is the demo view's (`ops-wall --demo`). The
+ *  hackathon view, the default, draws only what is produced, so its snapshot brings less and the
+ *  page draws what it brings: a metric row has no incident boxes, detection marks or pills, only
+ *  an amber diamond on the marker strip per decision of the team's agent (svc.decisions, at its
+ *  window's end), and its status is neutral but for a recent fix; payments is a "metrics" row, its
+ *  charts alone. Checkout's timeline has one "Decisions" lane (DECISIONS_TIMELINE), and neither it
+ *  nor the security row has an open run, a lane chip or an open count in its header: every bar comes
+ *  with its decision. The scoreboard has no time to detect: its tile and the cards' "detect" chips
+ *  are hidden (CSS, body[data-view]). The header's "Data flow" link, which draws the reference
+ *  pipeline, shows only in the demo view (see "Data flow" below).
  *  All positions are axis-relative seconds (0 = left edge, chartSeconds = now). The DOM is
  *  made once and updated in place by every snapshot (D-062): a row per service, a box per
  *  incident and a mark group per block, kept by key; a ResizeObserver redraws a chart whose
@@ -139,6 +149,7 @@ const esc = v => String(v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;"
 const clip = (text, n) => text.length > n ? `${text.slice(0, n - 1).trimEnd()}…` : text;
 
 let ACTION = {};  // the snapshot's actionWords: every action in words, as the responder's bars read it (actionSummary)
+let VIEW = "hackathon";  // D.view: "hackathon" (the default) or "demo" (D-090)
 
 // ---------- Model ----------
 // A chart's model is a filter of the snapshot: one service's incidents and blocks for one
@@ -157,6 +168,7 @@ function metricModel(svc, kind) {
     records: svc.metrics || [],  // service_metrics samples on the axis, oldest first
     value: VALUE[kind],          // a record's value on this chart; null leaves a gap
     deploys: svc.deploys || [],  // version changes on the axis, drawn on every chart of the row
+    decisions: svc.decisions || [],  // the hackathon view's decision marks, drawn on every chart of the row
   };
 }
 
@@ -181,7 +193,8 @@ const triggerLabel = b => TRIGGER[b.trigger]
 // - mitigation: an amber diamond, when the agent answered it;
 // - block: the line between them (and the keyboard's stop): both of the above;
 // - deploy: a diamond on the track, the white one a release, the grey one the rollback the agent took;
-// - incident: an injected incident's box (the keyboard's; the pointer gets it from the crosshair).
+// - incident: an injected incident's box (the keyboard's; the pointer gets it from the crosshair);
+// - decision: the hackathon view's amber diamond, one remediation_decisions record at its window.
 // The keys in flags are in the accent: an error rate over the threshold, a false alarm, the
 // agent's action, a release's version, a rolled-back release, a missed incident.
 const VALUE_KEY = { latency: "latency_ms", traffic: "requests_per_s", errors: "error_rate_pct" };
@@ -299,6 +312,19 @@ const CHART_INFO = {
       flags: back ? ["version", "rolled_back"] : ["version"],
     };
   },
+  decision: (m, d) => ({
+    data: {
+      event: "decision",
+      service: m.service,
+      window_end: isoLocal(axisTime(d.t)),
+      ago: ago(d.t),
+      action: d.action ?? null,
+      target: d.target ?? null,
+      reason: d.reason ?? null,
+      agent: d.agent ?? null,
+    },
+    flags: ["action"],
+  }),
   incident: (m, t) => ({
     data: {
       event: "incident",
@@ -414,7 +440,7 @@ function hostWidth(host) {
 function chartLayers(host) {
   if (!host._svg) {
     host._svg = s("svg", { class: "chart" }, host);
-    host._layers = Object.fromEntries(["boxes", "plot", "deploys", "labels", "hover", "marks", "pills"]
+    host._layers = Object.fromEntries(["boxes", "plot", "deploys", "labels", "hover", "marks", "decisions", "pills"]
       .map(n => [n, s("g", {}, host._svg)]));
   }
   return host._layers;
@@ -434,7 +460,7 @@ function drawChart(host) {
   if (host._now) setText(host._now, nowText(m.kind, recs, m.value));
   if (host._range) setText(host._range, recs.length ? scale.range : "");
 
-  const { boxes, deploys, plot, labels, hover, marks, pills } = chartLayers(host);
+  const { boxes, deploys, plot, labels, hover, marks, decisions, pills } = chartLayers(host);
   attrs(host._svg, { width: w, height: CHART_H, viewBox: `0 0 ${w} ${CHART_H}` });
 
   // The injected incidents on this metric (INCIDENT_METRIC in the state), by incident id.
@@ -517,10 +543,11 @@ function drawChart(host) {
     attrs(label, { y: TRACK_Y });
     setText(label, deployLabel(d));
   });
-  // What the track already holds: every diamond, and every block from its detection's half to its
-  // answer's (to the right edge while the agent decides).
+  // What the track already holds: every diamond, the decisions' too, and every block from its
+  // detection's half to its answer's (to the right edge while the agent decides).
   const taken = [
     ...m.deploys.map(d => [X(d.t) - HALF_R, X(d.t) + HALF_R]),
+    ...m.decisions.map(d => [X(d.t) - HALF_R, X(d.t) + HALF_R]),
     ...m.blocks.map(b => [X(b.start) - HALF_R, b.open ? w : Math.max(X(b.start), X(b.end)) + HALF_R]),
   ];
   const newest = m.deployLabels === false ? [] : m.deploys.map((d, i) => i).reverse();
@@ -612,6 +639,22 @@ function drawChart(host) {
       setAttr(ag, "data-tip", jsonTip(CHART_INFO.mitigation(m, b)));
       ag.setAttribute("visibility", "visible");
     }
+  });
+
+  // The hackathon view's decisions (D-090): an amber diamond on the track at each decision's window
+  // end, in front of the deploys, with no line and no pill; its tooltip the decision, beside it.
+  sync(decisions, m.decisions, d => d.key, () => {
+    const g = s("g", { tabindex: 0, "data-tip-beside": "mark" });
+    s("rect", { class: "decision-hit" }, g);
+    g._anchor = s("path", { class: "decision-mark" }, g);
+    return g;
+  }, (g, d) => {
+    const x = X(d.t), [hitArea, mark] = g.children;
+    setClass(g, "decision");
+    setAttr(g, "data-tip", jsonTip(CHART_INFO.decision(m, d)));
+    setAttr(g, "data-hk", hk("dec", d.key));
+    attrs(hitArea, { x: x - HIT, y: TRACK_Y - HIT, width: 2 * HIT, height: 2 * HIT });
+    attrs(mark, { d: diamond(x, TRACK_Y, HALF_R) });
   });
 
   // The pills (see "Chart pills"): one per dot and one per diamond in the window, under the strip.
@@ -810,6 +853,7 @@ function ensureCharts(row, kinds) {
 const ROW_KINDS = {
   releases: { cls: "releases-row", charts: true, update: updateReleaseRow },
   windows: { cls: "windows-row", charts: true, update: updateWindowsRow },
+  metrics: { cls: "metrics-row", charts: true, update: () => {} },  // the hackathon view's payments (D-090)
   tickets: { cls: "ticket-row", charts: false, update: updateTicketRow },
   security: { cls: "security-row", charts: false, update: updateSecurityRow },
 };
@@ -950,8 +994,8 @@ const ROW_INFO = {
   },
   score: r => {  // a use case's card, or the Total's, whose medians pool them all (D-083)
     const n = k => r[k] ?? 0, anomalies = n("anomalies");
-    const medians = {
-      median_time_to_detect_seconds: tenth(r.medianTimeToDetect) ?? null,
+    const medians = {  // the hackathon view has no time to detect (D-090)
+      ...(VIEW === "demo" ? { median_time_to_detect_seconds: tenth(r.medianTimeToDetect) ?? null } : {}),
       median_time_to_remediate_seconds: tenth(r.medianTimeToRemediate) ?? null,
     };
     return {
@@ -1223,10 +1267,13 @@ const ticketTime = sec => {  // "24.11.2026 09:26", local time
 };
 const prioClass = p => (p === "P1" || p === "P2" ? p.toLowerCase() : "p3");
 
-function createTicketBody(row, svcSources) {
+// The hackathon view (D-090) draws its one Decisions lane (DECISIONS_TIMELINE) and no open-tickets
+// count, which its snapshot doesn't bring.
+function createTicketBody(row, svc) {
+  const svcSources = svc.sources || [], cfg = VIEW === "demo" ? TICKET_TIMELINE : DECISIONS_TIMELINE;
   const SOURCES = SOURCE_LAYOUT.map((at, k) => ({ ...at, key: svcSources[k]?.key ?? "", name: esc(svcSources[k]?.name ?? "") }));
   const body = document.createElement("div");
-  body.className = "flow-body tk-body";
+  body.className = cfg === DECISIONS_TIMELINE ? "flow-body tk-body decisions" : "flow-body tk-body";
   body.innerHTML = `
     <div class="flow-left">
       <div class="tk-sources">
@@ -1253,28 +1300,32 @@ function createTicketBody(row, svcSources) {
         <div class="list-view tk-view" aria-live="polite"><div class="tk-rows"></div></div>
       </div>
     </div>
-    ${timelineHTML(TICKET_TIMELINE)}`;
+    ${timelineHTML(cfg)}`;
   row.querySelector(".row-main").appendChild(body);
   const q = sel => body.querySelector(sel);
   row._tk = {
-    body, chart: timelineHost(q(".tl-chart"), TICKET_TIMELINE), rows: q(".tk-rows"), received: q(".list-count"),
+    body, chart: timelineHost(q(".tl-chart"), cfg), rows: q(".tk-rows"), received: q(".list-count"),
     sources: Object.fromEntries(SOURCES.map(x => [x.key, q(`.tk-src[data-src="${x.key}"]`)])),
     packets: Object.fromEntries(SOURCES.map(x => [x.key, q(`.tk-packet[data-src="${x.key}"]`)])),
     merge: q(".tk-merge"), seen: null,  // the ids on the previous snapshot; null before the first
+    open: null,
   };
+  if (svc.openTickets == null) return;
   const detail = row.querySelector(".detail");
   detail.innerHTML = '<span>Open tickets <span class="open-tickets"></span></span>';
   row._tk.open = detail.querySelector(".open-tickets");
 }
 
 function updateTicketRow(row, svc) {
-  if (!row._tk) createTicketBody(row, svc.sources || []);
+  if (!row._tk) createTicketBody(row, svc);
   const tk = row._tk, list = (svc.tickets && svc.tickets.newest) || [];
 
   // Header: the tickets an agent works on, in any of the three lanes (D-089), in the accent above 0.
-  const open = svc.openTickets || 0;
-  setText(tk.open, String(open));
-  setClass(tk.open, open ? "open-tickets some" : "open-tickets");
+  if (tk.open) {
+    const open = svc.openTickets || 0;
+    setText(tk.open, String(open));
+    setClass(tk.open, open ? "open-tickets some" : "open-tickets");
+  }
 
   // The ids this snapshot brings that the page hasn't seen: they animate (not on the first).
   const fresh = freshItems(tk, list, t => t.id, t => t.eventTime);
@@ -1314,14 +1365,14 @@ function updateTicketRow(row, svc) {
 // its priority, id and source; then each agent's run, as its lane names it (svc.lanes), with its
 // label and its verdict or action (the lane's answer in TICKET_TIMELINE), or that it is still
 // waiting or gave no answer, and its reason.
-function ticketTip(it, lanes) {
+function ticketTip(it, lanes, cfg = TICKET_TIMELINE) {
   const mark = it.mark || {}, listed = it.listed || {}, run = it.runs.find(r => r) || {};
   const priority = mark.priority || run.priority || listed.priority, source = mark.sourceName || listed.sourceName;
   const parts = [["strong", mark.subject || run.subject || listed.subject || it.id],
                  ["", `${priority ? `${priority} ` : ""}${it.id}${source ? ` from ${source}` : ""}`]];
   it.runs.forEach((x, k) => {
     if (!x) return;
-    const agent = lanes[k]?.name || "Agent", what = TICKET_TIMELINE.lanes[k]?.answer || "Answer";
+    const agent = lanes[k]?.name || "Agent", what = cfg.lanes[k]?.answer || "Answer";
     const the = agent.replace(/^[A-Z](?![A-Z0-9])/, c => c.toLowerCase());  // "the non-P1 classifier", "the P1 classifier"
     const answer = x.outcome != null ? `${what}: ${x.outcome}.`
       : x.open ? `Waiting for the ${the}.` : `The ${the} gave no answer.`;
@@ -1331,14 +1382,14 @@ function ticketTip(it, lanes) {
   return tipWords(parts);
 }
 
-// A ticket's group: the dotted link from its diamond (a P1's), a bar per lane, each with its cap,
-// the arrow down to the responder and its hit strip, then its diamond.
-function createTicket() {
+// A ticket's group: the dotted link from its diamond (a P1's), a bar per lane of its row's config,
+// each with its cap, the arrow down to the responder and its hit strip, then its diamond.
+function createTicket(cfg) {
   const g = s("g", { class: "tl-f" });
   const part = (tag, cls) => s(tag, { class: cls }, g);
   g._p = {
     link: part("line", "tl-link"),
-    bars: TICKET_TIMELINE.lanes.map(() => ({ run: part("rect", "tl-run"), cap: part("rect", "tl-cap") })),
+    bars: cfg.lanes.map(() => ({ run: part("rect", "tl-run"), cap: part("rect", "tl-cap") })),
     call: part("path", "tl-call"), callHit: part("rect", "tl-hit call"), ...createMark(g),
   };
   return g;
@@ -1349,7 +1400,7 @@ function createTicket() {
 // Streaming Agents, and none waits on another, so none is hatched), and, for a ticket the responder
 // took over (a HIGH verdict in either lane), one arrow down at the moment it did, from the
 // classifier's bar's bottom edge to the responder's bar's top edge; a P1's crosses the non-P1 lane.
-// An arrow before the window is left out.
+// An arrow before the window is left out. The hackathon view's one lane has a bar and no arrow.
 function updateTicket(g, it, X, Y) {
   const P = g._p, runs = it.runs, last = runs.length - 1, r = runs[last];
   setAttr(g, "data-fid", it.id);
@@ -1358,7 +1409,7 @@ function updateTicket(g, it, X, Y) {
   const bars = P.bars.map((bar, k) => drawBar(bar, runs[k], Y.lanes[k][0], X));
   const k = Math.max(0, runs.slice(0, last).findIndex(x => x)), a = bars[k], b = bars[last];  // the classifier's
   updateLink(P, mx, runs[k], a.x0, a.y);
-  arrow(P.call, P.callHit, !!(r && r.start > 0), b.x0, a.y + a.h, b.y);
+  arrow(P.call, P.callHit, !!(last > 0 && r && r.start > 0), b.x0, a.y + a.h, b.y);
 }
 
 // ---------- Security row ----------
@@ -1379,7 +1430,7 @@ function updateTicket(g, it, X, Y) {
 // come with the decision (spec decision 24), so all of that appears when our agent answers, not
 // while the patch runs. An external run takes the track of the run that called it (the state's).
 
-function createSecurityBody(row) {
+function createSecurityBody(row, svc) {
   const body = document.createElement("div");
   body.className = "flow-body sc-body";
   body.innerHTML = `
@@ -1407,20 +1458,24 @@ function createSecurityBody(row) {
   row._sc = {
     body, chart: timelineHost(q(".tl-chart"), SECURITY_TIMELINE), rows: q(".sc-rows"), scanned: q(".list-count"),
     laptop: q(".sc-laptop"), packet: q(".sc-packet"), seen: null,  // the ids on the previous snapshot; null before the first
+    open: null,
   };
+  if (svc.openCriticals == null) return;  // the hackathon view draws no open run, so it counts none (D-090)
   const detail = row.querySelector(".detail");
   detail.innerHTML = '<span>Open criticals <span class="open-crit"></span></span>';
   row._sc.open = detail.querySelector(".open-crit");
 }
 
 function updateSecurityRow(row, svc) {
-  if (!row._sc) createSecurityBody(row);
+  if (!row._sc) createSecurityBody(row, svc);
   const sc = row._sc, findings = svc.findings || {}, list = findings.newest || [];
 
   // Header: the critical findings our agent is working on, in the accent above 0.
-  const open = svc.openCriticals || 0;
-  setText(sc.open, String(open));
-  setClass(sc.open, open ? "open-crit some" : "open-crit");
+  if (sc.open) {
+    const open = svc.openCriticals || 0;
+    setText(sc.open, String(open));
+    setClass(sc.open, open ? "open-crit some" : "open-crit");
+  }
 
   // The ids this snapshot brings that the page hasn't seen: they animate (not on the first).
   const fresh = freshItems(sc, list, f => f.id, f => f.eventTime);
@@ -1553,7 +1608,19 @@ const TICKET_TIMELINE = {
   major: m => m.priority === "P1", idOf: r => r.ticketId, listed: svc => (svc.tickets || {}).newest,
   tip: ticketTip,
   pill: it => ({ head: it.id, run: it.runs.findLast(r => r) }),  // the latest run: the responder's, if it took over
-  createItem: createTicket, updateItem: updateTicket,
+  createItem: () => createTicket(TICKET_TIMELINE), updateItem: updateTicket,
+};
+// The hackathon view's checkout timeline (D-090): the same tickets, and one lane, the team's
+// decisions, a bar per ticket_decisions record from the ticket's arrival to the decision, drawn
+// when it lands (the state's); no handoff, so no gap and no arrow.
+const DECISIONS_TIMELINE = {
+  ...TICKET_TIMELINE, id: "tkd",
+  label: "Tickets over the last 2 minutes, with each decision on them",
+  gutter: { event: "P1 tickets", other: "Other tickets" },
+  lanes: [{ square: "ours", chip: false, answer: "Action" }],
+  bands: { lanes: [80], otherTop: 128, otherBot: 138, axis: 146, label: 164, H: 172 },
+  tip: (it, lanes) => ticketTip(it, lanes, DECISIONS_TIMELINE),
+  createItem: () => createTicket(DECISIONS_TIMELINE),
 };
 const SECURITY_TIMELINE = {
   id: "sc", title: "Findings and agent runs",
@@ -1653,12 +1720,12 @@ function timelineChart(host, cfg) {
   // The gutter: fixed text, never inside the plot. Each lane's square and name, and under the name
   // its chip or its detail; the gap's words between the last two lanes.
   const Y = timelineY(cfg), last = cfg.lanes.length - 1, mids = Y.lanes.map(([top, bot]) => (top + bot) / 2);
-  const gap = (Y.lanes[last - 1][1] + Y.lanes[last][0]) / 2;
+  const gap = last > 0 ? (Y.lanes[last - 1][1] + Y.lanes[last][0]) / 2 : null;  // none with one lane
   const gutter = s("g", { class: "tl-gutter" }, svg);
   s("text", { class: "tl-gl", x: 0, y: Y.event + 4 * FS }, gutter).textContent = cfg.gutter.event;
   cfg.lanes.forEach((lane, k) => {
     const mid = mids[k];
-    if (k === last) s("text", { class: "tl-gs", x: 0, y: gap + 4 * FS }, gutter).textContent = cfg.gutter.gap;
+    if (k === last && gap != null) s("text", { class: "tl-gs", x: 0, y: gap + 4 * FS }, gutter).textContent = cfg.gutter.gap;
     // Each offset is the design's at 100 %, times the text size, as the text it sits by is.
     const f = FS;
     if (lane.square === "ext") s("rect", { class: "tl-sq ext", x: 0.5, y: mid - 12.5 * f, width: 8 * f, height: 8 * f, rx: 2 }, gutter);
@@ -1751,6 +1818,8 @@ function drawTimeline(host) {
     if (p.details[k]) setText(p.details[k], lane.detail || "");
     if (!chip) return;
     const state = lane.state || "", working = !!lane.working;
+    setAttr(chip.g, "display", state ? "inline" : "none");  // a lane with no state has no chip (the hackathon view's, D-090)
+    if (!state) return;
     setClass(chip.g, working ? "tl-chip working" : "tl-chip");
     put(chip.box, { width: Math.ceil(textWidth(state, TL_FONT.chip)) + (working ? 24 : 14) * FS });
     show(chip.dot, working);
@@ -2185,7 +2254,9 @@ document.addEventListener("keydown", e => {
 // behind it keeps taking and drawing snapshots, but is inert and doesn't scroll. A plain
 // click or "/" opens it; a click with a modifier still follows the link, to a new tab. "/"
 // takes Shift, which some layouts need for it, but no other modifier. The × or Esc closes
-// it, Esc in the iframe too: after a click in the diagram, keys go to its window.
+// it, Esc in the iframe too: after a click in the diagram, keys go to its window. The diagram
+// draws the reference pipeline, so the link and "/" are the demo view's only (D-090): the link is
+// hidden until a snapshot says "demo" (render()).
 const diagram = document.getElementById("diagram");
 const diagramLink = document.getElementById("diagram-link");
 function openDiagram() {
@@ -2209,7 +2280,7 @@ diagramLink.addEventListener("click", e => {
   openDiagram();
 });
 document.addEventListener("keydown", e => {
-  if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || diagram.open) return;
+  if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || diagram.open || VIEW !== "demo") return;
   e.preventDefault();  // Firefox's Quick Find
   openDiagram();
 });
@@ -2302,6 +2373,15 @@ function render(D) {
   UPDATED = D.updatedAt || Date.now() / 1000;
   THRESHOLD = D.errorThresholdPct ?? THRESHOLD;
   ACTION = D.actionWords || ACTION;
+  const view = D.view || "hackathon";
+  if (view !== VIEW) {  // a wall restarted in the other view: its rows are made again for it
+    const rows = document.getElementById("rows");
+    rows.replaceChildren();
+    rows._keyed = null;
+  }
+  VIEW = view;
+  setAttr(document.body, "data-view", VIEW);  // the view the page draws, for CSS
+  if (diagramLink.hidden !== (VIEW !== "demo")) diagramLink.hidden = VIEW !== "demo";
   sync(document.getElementById("rows"), D.services || [], svc => svc.name, createRow, updateRow);
   renderScore(D.score);
   setText(document.getElementById("updated"), clockText(D.updatedAt || Date.now() / 1000));

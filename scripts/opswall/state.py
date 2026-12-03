@@ -73,10 +73,10 @@ one key, the first write time is kept and the newer content wins, as before (D-0
   status columns that flag it, and the count of flagged windows of the last 10 minutes.
 - The **row kind** (``row``): ``"tickets"`` for the ticket services of ``opsgen.services``
   (checkout), ``"releases"`` for a row with the errors chart (web-gateway), ``"windows"`` for
-  the others (payments), so the page holds no service names (D-068). Each kind carries only
-  what the page draws for it: a metric row its charts, samples, deploys, blocks and
-  incidents, a releases row its version and Releases list as well, a windows row its window
-  and newest windows; a ticket row its sources, list and timeline. The words the page shows
+  the others (payments; ``"metrics"`` in the hackathon view, below), so the page holds no service
+  names (D-068). Each kind carries only what the page draws for it: a metric row its charts,
+  samples, deploys, blocks and incidents, a releases row its version and Releases list as well, a
+  windows row its window and newest windows; a ticket row its sources, list and timeline. The words the page shows
   come with the snapshot too: ``actionWords`` for every action, a ticket source's name, a
   lane's state.
 - A **ticket** is one record per ``ticket_id``, filled in from four topics in any order: its
@@ -104,9 +104,9 @@ one key, the first write time is kept and the newer content wins, as before (D-0
   and its ``track`` and ``split`` in its lane, by the security row's rule, each lane on its own
   and over every run the state holds (checkout's issue 13). The row is "Agents on tickets"
   while a run in any lane is open; ``openTickets`` counts the open runs' tickets, and each lane
-  says whether it is Working or Idle. Its **medians** are over the really-HIGH P1 tickets
-  created in the last 10 minutes, the lane with the SLA (D-089; evaluate compares the lanes):
-  ticket -> HIGH verdict, ticket -> action. Its list is the
+  says whether it is Working or Idle. Its **medians** are over every truly HIGH ticket created
+  in the last 10 minutes, whatever its priority (D-090; D-089 took the P1s alone): ticket -> HIGH
+  verdict, ticket -> action. Its list is the
   newest 5 tickets, each with its source's name, and the count of the last 10 minutes; its
   marks are the tickets of the last 2 minutes, each with its subject and its source's name.
 - The **"Code security incidents" row** (``row: "security"``, D-070) comes after the services'
@@ -146,6 +146,28 @@ minutes, so ``trim()`` leaves them alone. Each row also carries its use case's t
 the wall works out over the last 10 minutes (D-081); the Total carries the medians of every use
 case's times pooled, for the scoreboard's headline tiles (D-083).
 
+The **view** (D-090): the hackathon view is the wall's default, ``OpsWallState(demo=True)`` today's
+wall, the demo view, and the snapshot says which (``view``: ``"hackathon"`` or ``"demo"``) so the
+page knows. Everything above is the demo view's. The hackathon view draws only what is produced,
+the inputs and the teams' decisions: its consumer reads none of the four intermediate topics
+(``service_health``, ``service_error_rate``, ``ticket_verdicts``, ``critical_cves``), so its metric
+rows have no blocks, and it draws nothing from ``answer_key``, so they have no incident boxes. A
+**metric row in the hackathon view** keeps its charts, samples and deploy marks, and web-gateway
+its running version, Releases list and threshold line; it adds a **decision mark** per
+``remediation_decisions`` record at its ``window_end`` (a tombstone removes it), with the action,
+target, reason and agent for its tooltip. Its status is the latest fix's, as the demo view words
+it, for 120 s after it was written, and otherwise ``NEUTRAL_STATUS``: never "Healthy" or "Anomaly
+detected", which the wall can't know. Payments is a ``"metrics"`` row there, its charts alone: no
+windows, no "Window 10s". **Checkout's row** keeps its list and marks, and has one "Decisions" lane:
+a bar per ``ticket_decisions`` record, drawn once it has landed, from the ticket's arrival to the
+decision's Kafka timestamp, read and toned as the responder's. **The security row** keeps its list,
+marks and external lane; our agent's bar runs from the finding's ``event_time`` to the
+``patch_decisions`` record's Kafka timestamp, drawn once it has landed. Neither has an open run, a
+"No answer", an open count or a lane's Working or Idle, and both are ``NEUTRAL_STATUS``. **The
+score** is the demo view's but for its timing: no time to detect, and the metric services' time to
+remediate runs from the incident's start to the decision ``progress`` matches to it (the earliest
+window that overlaps ``[started_at, deadline)``, any action), not to a block's answer.
+
 State stores absolute epoch seconds everywhere. The snapshot turns positions into the
 axis-relative seconds the page draws with: ``t - (now - CHART_SECONDS)``, clipped to
 ``[0, CHART_SECONDS]``. Durations stay plain seconds; the Releases list's dates stay absolute.
@@ -175,6 +197,10 @@ ANSWER_WAIT_SECONDS = 30.0      # an unanswered block goes this long after its r
 OWNERSHIP_GRACE_SECONDS = 30.0  # a run starting this long after its incident ended still belongs to it
 MISSED_AFTER_SECONDS = 30.0     # an incident nobody answered is missed this long after it ended
 FIX_RECENT_SECONDS = 120.0      # the tile shows a fix this long
+# The snapshot's view (D-090): the hackathon view, the default, or today's wall, the demo view.
+HACKATHON_VIEW, DEMO_VIEW = "hackathon", "demo"
+# A hackathon view metric row's status with no recent fix: it can't know healthy from anomalous.
+NEUTRAL_STATUS = ("neutral", "Watching")
 # The section 4 agents' answers that change something: the tile shows them as a fix. OBSERVE is
 # none. The ticket responder's actions never reach a metric row (D-073).
 FIX_ACTIONS = ("ROLLBACK", "INVESTIGATE_UPSTREAM")
@@ -266,6 +292,9 @@ class IncidentEvent:
     ended_at: float | None
     expected_trigger: str
     expected_action: str
+    # started_at plus the incident cap, fixed at the start: the end of the span progress matches a
+    # decision's window against, which the hackathon view's time to remediate follows (D-090)
+    deadline: float | None = None
 
 
 @dataclass
@@ -376,8 +405,11 @@ class _Block:
 class OpsWallState:
     """Thread-safe collector + snapshotter for the dashboard."""
 
-    def __init__(self, history_seconds: int = HISTORY_SECONDS) -> None:
+    def __init__(self, history_seconds: int = HISTORY_SECONDS, demo: bool = False) -> None:
         self.history_seconds = history_seconds
+        # The demo view (D-090): today's wall over the reference pipeline's intermediate tables.
+        # The consumer reads it too, to know which topics to tail.
+        self.demo = demo
         self._lock = threading.RLock()
         self._services = _seeded_services()
         self._tickets: dict[str, Ticket] = {}  # by ticket_id
@@ -524,11 +556,15 @@ class OpsWallState:
             ended_at=_to_seconds(record.get("ended_at")),
             expected_trigger=record.get("expected_trigger") or "",
             expected_action=record.get("expected_action") or "",
+            deadline=_to_seconds(record.get("deadline")),
         )
         for i, prior in enumerate(s.incidents):
             if prior.incident_id == iid:
-                # End record arriving after start; keep the later ended_at.
-                s.incidents[i] = ev if ev.ended_at is not None else prior
+                # End record arriving after start; keep the later ended_at. The end record repeats
+                # the deadline; one without keeps the start's.
+                if ev.ended_at is not None:
+                    ev.deadline = ev.deadline if ev.deadline is not None else prior.deadline
+                    s.incidents[i] = ev
                 return
         s.incidents.append(ev)
 
@@ -766,16 +802,24 @@ class OpsWallState:
             for s in sorted(self._services.values(), key=lambda s: s.name in TICKET_SERVICES):
                 if s.name in TICKET_SERVICES:
                     tickets = [t for t in self._tickets.values() if t.service_name in (None, s.name)]
-                    services.append(_ticket_row(s.name, tickets, now))
+                    row = _ticket_row if self.demo else _hackathon_ticket_row
+                    services.append(row(s.name, tickets, now))
                     times[s.name] = _ticket_times(tickets, now)
-                else:
+                elif self.demo:
                     incidents, blocks = _incidents_and_blocks(s, now, left)
                     services.append(_metric_row(s, incidents, blocks, now, left, chart_left, rel))
                     times[s.name] = _incident_times(incidents, blocks, left, now)
+                else:
+                    services.append(_hackathon_metric_row(s, now, left, chart_left, rel))
+                    times[s.name] = _hackathon_incident_times(s, left)
             findings = list(self._findings.values())
-            services.append(_security_row(findings, now))  # no service: beside them (D-070)
+            row = _security_row if self.demo else _hackathon_security_row
+            services.append(row(findings, now))  # no service: beside them (D-070)
             times[FINDING_SERVICE] = _finding_times(findings, now)
+            if not self.demo:  # the hackathon view times remediation alone: no time to detect (D-090)
+                times = {name: ([], to_remediate) for name, (_, to_remediate) in times.items()}
             return {
+                "view": DEMO_VIEW if self.demo else HACKATHON_VIEW,  # which wall the page draws (D-090)
                 "chartSeconds": CHART_SECONDS,  # every row's time axis
                 "errorThresholdPct": ERROR_RATE_THRESHOLD_PCT,
                 "actionWords": dict(ACTION_WORDS),  # how the page names an action, in every tooltip
@@ -829,6 +873,40 @@ def _metric_row(s: ServiceState, incidents: list[IncidentEvent], blocks: list[_B
         row["windowSeconds"] = int(WINDOW_SECONDS)
         row["windows"] = _windows_json(s.health, left, now)
     return row
+
+
+def _hackathon_metric_row(s: ServiceState, now: float, left: float, chart_left: float, rel) -> dict:
+    """A metric service's row in the hackathon view (D-090): its charts, their samples and deploy
+    marks, and a decision mark per ``remediation_decisions`` record on the chart, at its
+    ``window_end``; its status the latest fix's for 120 s, else neutral. No blocks, no incident
+    boxes. A "releases" row adds its running version and Releases list; payments is a "metrics"
+    row, its charts alone, with no windows."""
+    charts = _charts(s.name)
+    status, status_text = _fix_status(s.decisions, now) or NEUTRAL_STATUS
+    kind = "releases" if s.name in ERRORS_CHART_SERVICES else "metrics"
+    row = {
+        "name": s.name,
+        "row": kind,
+        "status": status,
+        "statusText": status_text,
+        "charts": charts,
+        "metrics": _samples_json(s.samples, chart_left, now, errors="errors" in charts),
+        "deploys": [_deploy_json(d, rel) for d in s.deploys if d.at >= chart_left],
+        "decisions": [_decision_json(d, rel) for d in sorted(s.decisions, key=lambda d: d.window_end)
+                      if chart_left <= d.window_end <= now],
+    }
+    if kind == "releases":
+        row["version"] = s.version
+        row["releases"] = _releases_json(s.deploys, left, now)
+    return row
+
+
+def _decision_json(d: DecisionMark, rel) -> dict:
+    """A decision mark of the hackathon view: one ``remediation_decisions`` record, at its
+    ``window_end``, keyed by it as the table is (one decision per window, D-076), with what its
+    tooltip shows."""
+    return {"key": f"DEC@{_ms(d.window_end)}", "t": rel(d.window_end), "action": d.action,
+            "target": d.target, "reason": d.reason, "agent": d.agent or None}
 
 
 def _charts(name: str) -> list[str]:
@@ -1004,6 +1082,23 @@ def _incident_times(incidents: list[IncidentEvent], blocks: list[_Block], left: 
     return to_detect, to_remediate
 
 
+def _hackathon_incident_times(s: ServiceState, left: float) -> Times:
+    """A metric service's times in the hackathon view (D-090), which has no blocks: over the incidents
+    that started in the last 10 minutes, the incident's start -> the Kafka timestamp of the decision
+    ``progress`` matches to it (sql/insert_progress.sql): the service's ``remediation_decisions``
+    record on the earliest window that overlaps ``[started_at, deadline)``, ``window_end > started_at``
+    and ``window_end - 10 s < deadline``, whatever its action. No time to detect."""
+    to_remediate = []
+    for inc in s.incidents:
+        if inc.started_at < left or inc.deadline is None:
+            continue
+        matched = [d for d in s.decisions
+                   if d.window_end > inc.started_at and d.window_end - WINDOW_SECONDS < inc.deadline]
+        if matched:
+            to_remediate.append(min(matched, key=lambda d: d.window_end).at - inc.started_at)
+    return [], to_remediate
+
+
 # ---- a timeline's runs: checkout's (D-068) and the security row's (D-070) --------------------
 
 @dataclass
@@ -1048,12 +1143,14 @@ def _run_json(run: _Run, left: float, item_id: str, about: dict, tip: dict) -> d
     }
 
 
-def _lanes_json(lanes: tuple[Lane, ...], busy: set[Lane]) -> list[dict]:
+def _lanes_json(lanes: tuple[Lane, ...], busy: set[Lane], states: bool = True) -> list[dict]:
     """The lanes, top to bottom, each with its name, the line under it if it has one, whether its
-    agent is working, and that in words ("Working" or "Idle") unless the lane has no state."""
+    agent is working, and that in words ("Working" or "Idle") unless the lane has no state. Without
+    ``states`` no lane has one: the hackathon view draws no open run, so it never knows (D-090)."""
     return [{"key": lane.key, "name": lane.name, **({"detail": lane.detail} if lane.detail is not None else {}),
              "working": lane in busy,
-             "state": ("Working" if lane in busy else "Idle") if lane.has_state else None} for lane in lanes]
+             "state": ("Working" if lane in busy else "Idle") if lane.has_state and states else None}
+            for lane in lanes]
 
 
 # ---- a ticket row (D-068) ---------------------------------------------------------
@@ -1065,8 +1162,30 @@ TICKET_WAIT_SECONDS = 30.0  # a run nobody answered ends this long after it star
 P1_CLASSIFIER_LANE = Lane("p1_classifier", "P1 classifier")
 NON_P1_CLASSIFIER_LANE = Lane("non_p1_classifier", "Non-P1 classifier")
 RESPONDER_LANE = Lane("responder", "Responder")
-TICKET_LANES = (P1_CLASSIFIER_LANE, NON_P1_CLASSIFIER_LANE, RESPONDER_LANE)  # the timeline's, top to bottom
+CLASSIFIER_LANES = (P1_CLASSIFIER_LANE, NON_P1_CLASSIFIER_LANE)
+TICKET_LANES = (*CLASSIFIER_LANES, RESPONDER_LANE)  # the timeline's, top to bottom
+# The hackathon view's one lane (D-090): the teams' ticket_decisions, whatever reads the tickets before.
+DECISIONS_LANE = Lane("decisions", "Decisions", has_state=False)
 TICKET_FIELDS = ("source", "service_name", "priority", "subject")  # what ticket_verdicts copies
+
+
+def _ticket_list_json(tickets: list[Ticket], now: float, left: float) -> dict:
+    """What a ticket row shows in both views: its two sources, the list (the newest 5 and the count
+    of the last 10 minutes) and the marks of the timeline whose left edge is ``left``."""
+    listed = sorted((t for t in tickets if t.event_time is not None and t.priority is not None),
+                    key=lambda t: t.event_time, reverse=True)
+    return {
+        "sources": [{"key": s.code, "name": s.name} for s in SOURCES],
+        "tickets": {
+            "received": sum(1 for t in listed if now - RECEIVED_SECONDS <= t.event_time <= now),
+            "newest": [{"id": t.ticket_id, "source": t.source, "sourceName": _source_name(t.source),
+                        "priority": t.priority, "subject": t.subject, "eventTime": t.event_time}
+                       for t in listed[:LIST_LENGTH]],
+        },
+        "marks": [{"id": t.ticket_id, "priority": t.priority, "subject": t.subject,
+                   "sourceName": _source_name(t.source), "t": t.event_time - left}
+                  for t in reversed(listed) if left <= t.event_time <= now],
+    }
 
 
 def _ticket_row(name: str, tickets: list[Ticket], now: float) -> dict:
@@ -1075,8 +1194,6 @@ def _ticket_row(name: str, tickets: list[Ticket], now: float) -> dict:
     seconds from its left edge, ``now - CHART_SECONDS``. The status and ``openTickets`` take an
     open run in any of the three lanes (D-089)."""
     left = now - CHART_SECONDS
-    listed = sorted((t for t in tickets if t.event_time is not None and t.priority is not None),
-                    key=lambda t: t.event_time, reverse=True)
     every_run = sorted((r for t in tickets for r in _agent_runs(t, now)), key=lambda r: r.start)
     # Each lane on its own, over every run the state holds, so a run's track never changes as an
     # earlier one scrolls out (issue 13).
@@ -1090,20 +1207,43 @@ def _ticket_row(name: str, tickets: list[Ticket], now: float) -> dict:
         "row": "tickets",  # which kind of row the page builds (D-068)
         "status": "working" if working else "healthy",
         "statusText": "Agents on tickets" if working else "Healthy",
-        "sources": [{"key": s.code, "name": s.name} for s in SOURCES],
-        "tickets": {
-            "received": sum(1 for t in listed if now - RECEIVED_SECONDS <= t.event_time <= now),
-            "newest": [{"id": t.ticket_id, "source": t.source, "sourceName": _source_name(t.source),
-                        "priority": t.priority, "subject": t.subject, "eventTime": t.event_time}
-                       for t in listed[:LIST_LENGTH]],
-        },
-        "marks": [{"id": t.ticket_id, "priority": t.priority, "subject": t.subject,
-                   "sourceName": _source_name(t.source), "t": t.event_time - left}
-                  for t in reversed(listed) if left <= t.event_time <= now],
+        **_ticket_list_json(tickets, now, left),
         "runs": [_ticket_run_json(r, left, tracks[r.lane]) for r in runs],
         "lanes": _lanes_json(TICKET_LANES, busy),
         "openTickets": len({r.item.ticket_id for r in working}),
     }
+
+
+def _hackathon_ticket_row(name: str, tickets: list[Ticket], now: float) -> dict:
+    """A ticket service's row in the hackathon view (D-090): the sources, the list and the marks as in
+    the demo view, and one "Decisions" lane, a closed bar per ``ticket_decisions`` record
+    (``_decision_run``), with its tone and its track. No open runs, so no "No answer", no "Agents on
+    tickets" and no ``openTickets``: the status is neutral, as a metric row's is there."""
+    left = now - CHART_SECONDS
+    every_run = sorted((r for t in tickets if (r := _decision_run(t, now)) is not None), key=lambda r: r.start)
+    tracks = _tracks(every_run, lambda r: r.item.ticket_id)
+    status, status_text = NEUTRAL_STATUS
+    return {
+        "name": name,
+        "row": "tickets",
+        "status": status,
+        "statusText": status_text,
+        **_ticket_list_json(tickets, now, left),
+        "runs": [_ticket_run_json(r, left, tracks) for r in every_run if r.end >= left],
+        "lanes": _lanes_json((DECISIONS_LANE,), set(), states=False),
+    }
+
+
+def _decision_run(ticket: Ticket, now: float) -> _Run | None:
+    """The hackathon view's bar for a ticket's ``ticket_decisions`` record, drawn once it has landed:
+    from the ticket's arrival (its ``support_tickets`` record's Kafka timestamp, or its event_time, the
+    decision's key, when the wall doesn't hold that record) to the decision's Kafka timestamp. It
+    reads as the responder's does ("Scale out in 6s"). None before the decision."""
+    start = ticket.arrived_at if ticket.arrived_at is not None else ticket.event_time
+    if ticket.answered_at is None or start is None:
+        return None
+    return _ticket_run(DECISIONS_LANE, ticket, start, ticket.answered_at, _words(ticket.action, ACTION_WORDS),
+                       ticket.action_reason, now)
 
 
 def _source_name(code: str | None) -> str | None:
@@ -1112,12 +1252,12 @@ def _source_name(code: str | None) -> str | None:
 
 
 def _ticket_times(tickets: list[Ticket], now: float) -> Times:
-    """A ticket service's times for its medians (spec decision 36, D-081), over the P1 tickets created in the
-    last 10 minutes that are truly HIGH (an ``answer_key`` record; a ticket without one is LOW,
-    D-076): ticket -> the classifier's HIGH verdict, and ticket -> the responder's action,
-    whatever it is. P1s only, the lane with the SLA, though the responder answers a HIGH P2 or P3
-    too: evaluate compares the two lanes' times, the wall doesn't (D-089)."""
-    injected = [t for t in tickets if t.priority == "P1" and t.true_severity == HIGH
+    """A ticket service's times for its medians (spec decision 36, D-081), over every truly HIGH ticket
+    created in the last 10 minutes (an ``answer_key`` record; a ticket without one is LOW, D-076),
+    whatever its priority (D-090; D-089 took the P1s alone): ticket -> the classifier's HIGH verdict,
+    and ticket -> its ``ticket_decisions`` record, whatever the action. The hackathon view keeps the
+    second alone (``snapshot``): it has no time to detect."""
+    injected = [t for t in tickets if t.true_severity == HIGH
                 and t.event_time is not None and now - RECEIVED_SECONDS <= t.event_time <= now]
     return (
         [t.classified_at - t.event_time for t in injected if t.verdict == HIGH and t.classified_at is not None],
@@ -1161,13 +1301,14 @@ def _ticket_tone(run: _Run) -> str | None:
     """The colour of what a ticket run reads, by name, for the page (issue 13), as
     ``_security_tone`` names our security agent's: either classifier's "good" for a HIGH verdict,
     "muted" for LOW, "bad" for INVALID and "No answer" (both lanes alike, D-089); the
-    responder's "good" for any action but INVALID, "bad" for INVALID and "No answer"; None while
-    the run is open, which the page draws in the text colour. It says the outcome, not whether it
-    was right: that is the score's and evaluate's (spec decision 36)."""
+    responder's, and the hackathon view's Decisions lane's (D-090), "good" for any action but
+    INVALID, "bad" for INVALID and "No answer"; None while the run is open, which the page draws in
+    the text colour. It says the outcome, not whether it was right: that is the score's and
+    evaluate's (spec decision 36)."""
     if run.open:
         return None
     t = run.item
-    if run.lane is not RESPONDER_LANE:
+    if run.lane in CLASSIFIER_LANES:
         return VERDICT_TONES.get(t.verdict, "bad")
     return "bad" if t.action in (None, INVALID) else "good"
 
@@ -1261,8 +1402,6 @@ def _security_row(findings: list[Finding], now: float) -> dict:
     and the timeline with its two lanes. Timeline positions are seconds from its left edge,
     ``now - CHART_SECONDS``."""
     left = now - CHART_SECONDS
-    listed = sorted((f for f in findings if f.event_time is not None and f.cvss_score is not None),
-                    key=lambda f: f.event_time, reverse=True)
     every_run = sorted((r for f in findings for r in _finding_runs(f, now)), key=lambda r: r.start)
     # Our agent's runs, over every run, so a run's track never changes as an earlier one scrolls
     # out; the patch agent's take their caller's (_finding_run_json).
@@ -1275,6 +1414,40 @@ def _security_row(findings: list[Finding], now: float) -> dict:
         "row": SECURITY_ROW,  # which kind of row the page builds
         "status": "working" if working else "healthy",
         "statusText": "Agent on critical CVE" if working else "Healthy",
+        **_finding_list_json(findings, now, left),
+        "runs": [_finding_run_json(r, left, tracks) for r in runs],
+        "lanes": _lanes_json(SECURITY_LANES, busy),
+        "openCriticals": len({r.item.finding_id for r in working}),
+    }
+
+
+def _hackathon_security_row(findings: list[Finding], now: float) -> dict:
+    """The "Code security incidents" row in the hackathon view (D-090): the list and the marks as in
+    the demo view, and the two lanes with the bars of the decisions that have landed
+    (``_hackathon_finding_runs``). No open runs, so no "Working" bar, no "No answer", no "Agent on
+    critical CVE" and no ``openCriticals``, and no lane says Working or Idle: the status is neutral,
+    as a metric row's is there."""
+    left = now - CHART_SECONDS
+    every_run = sorted((r for f in findings for r in _hackathon_finding_runs(f, now)), key=lambda r: r.start)
+    tracks = _tracks([r for r in every_run if r.lane is SECURITY_AGENT_LANE], lambda r: r.item.finding_id)
+    status, status_text = NEUTRAL_STATUS
+    return {
+        "name": SECURITY_NAME,
+        "row": SECURITY_ROW,
+        "status": status,
+        "statusText": status_text,
+        **_finding_list_json(findings, now, left),
+        "runs": [_finding_run_json(r, left, tracks) for r in every_run if r.end >= left],
+        "lanes": _lanes_json(SECURITY_LANES, set(), states=False),
+    }
+
+
+def _finding_list_json(findings: list[Finding], now: float, left: float) -> dict:
+    """What the security row shows in both views: the list of findings (the newest 5 and the count of
+    the last 10 minutes) and the marks of the timeline whose left edge is ``left``."""
+    listed = sorted((f for f in findings if f.event_time is not None and f.cvss_score is not None),
+                    key=lambda f: f.event_time, reverse=True)
+    return {
         "findings": {
             "scanned": sum(1 for f in listed if now - SCANNED_SECONDS <= f.event_time <= now),
             "newest": [{"id": f.finding_id, "repository": f.repository, "cveId": f.cve_id, "cvssScore": f.cvss_score,
@@ -1282,16 +1455,12 @@ def _security_row(findings: list[Finding], now: float) -> dict:
         },
         "marks": [{"id": f.finding_id, "cveId": f.cve_id, "critical": f.critical, "t": f.event_time - left}
                   for f in reversed(listed) if left <= f.event_time <= now],
-        "runs": [_finding_run_json(r, left, tracks) for r in runs],
-        "lanes": _lanes_json(SECURITY_LANES, busy),
-        "openCriticals": len({r.item.finding_id for r in working}),
     }
 
 
 def _finding_runs(finding: Finding, now: float) -> list[_Run]:
     """Our agent's run, from lab 6.1's record (the finding's event_time when only the decision
-    has come) to the decision, and the patch agent's, from the patch's start to its finish once
-    the decision has brought both."""
+    has come) to the decision, and the patch agent's (``_external_run``)."""
     runs = []
     start = finding.critical_at
     if start is None and finding.decided_at is not None:
@@ -1299,12 +1468,31 @@ def _finding_runs(finding: Finding, now: float) -> list[_Run]:
     if start is not None:
         runs.append(_run(SECURITY_AGENT_LANE, finding, start, finding.decided_at, SECURITY_WAIT_SECONDS, now,
                          lambda took: _security_label(finding, took)))
+    external = _external_run(finding)
+    return [*runs, external] if external else runs
+
+
+def _hackathon_finding_runs(finding: Finding, now: float) -> list[_Run]:
+    """The hackathon view's runs of a finding (D-090), once its ``patch_decisions`` record has landed:
+    our agent's, from the finding's event_time to the record's Kafka timestamp, read as the demo
+    view's ("Patched in 12s"), and the patch agent's (``_external_run``). None before."""
+    if finding.decided_at is None or finding.event_time is None:
+        return []
+    ours = _run(SECURITY_AGENT_LANE, finding, finding.event_time, finding.decided_at, SECURITY_WAIT_SECONDS, now,
+                lambda took: _security_label(finding, took))
+    external = _external_run(finding)
+    return [ours, external] if external else [ours]
+
+
+def _external_run(finding: Finding) -> _Run | None:
+    """The patch agent's run, from the patch's start to its finish, once the decision has brought
+    both."""
     began, ended = finding.patch_started_at, finding.patch_finished_at
-    if began is not None and ended is not None:
-        took = _dur_words(max(began, ended) - began)
-        label = f"{finding.commit_sha} in {took}" if finding.commit_sha else took
-        runs.append(_Run(EXTERNAL_LANE, finding, began, max(began, ended), False, label))
-    return runs
+    if began is None or ended is None:
+        return None
+    took = _dur_words(max(began, ended) - began)
+    label = f"{finding.commit_sha} in {took}" if finding.commit_sha else took
+    return _Run(EXTERNAL_LANE, finding, began, max(began, ended), False, label)
 
 
 def _overlap(a: _Run, b: _Run) -> bool:
@@ -1500,16 +1688,21 @@ def _status(blocks: list[_Block], now: float) -> tuple[str, str]:
     waiting = [t.words for t in TRIGGERS if any(b.trigger is t and not b.closer for b in blocks)]
     if waiting:
         return "anomaly", f"Anomaly detected: {' and '.join(waiting)}, waiting for the agent"
-    fixes = [d for b in blocks for d in b.decisions
-             if d.action in FIX_ACTIONS and now - d.at <= FIX_RECENT_SECONDS]
-    if fixes:
-        d = max(fixes, key=lambda d: d.at)
-        label = {
-            "ROLLBACK": f"Rolled back to v{d.target}" if d.target else "Rolled back",
-            "INVESTIGATE_UPSTREAM": "Traced to upstream",
-        }[d.action]
-        return "remediated", label
-    return "healthy", "Healthy"
+    return _fix_status([d for b in blocks for d in b.decisions], now) or ("healthy", "Healthy")
+
+
+def _fix_status(decisions: list[DecisionMark], now: float) -> tuple[str, str] | None:
+    """The status of the latest fix among ``decisions`` written in the last 120 s ("Rolled back to
+    v2.9.4", "Traced to upstream"), or None with none. An OBSERVE is no fix."""
+    fixes = [d for d in decisions if d.action in FIX_ACTIONS and now - d.at <= FIX_RECENT_SECONDS]
+    if not fixes:
+        return None
+    d = max(fixes, key=lambda d: d.at)
+    label = {
+        "ROLLBACK": f"Rolled back to v{d.target}" if d.target else "Rolled back",
+        "INVESTIGATE_UPSTREAM": "Traced to upstream",
+    }[d.action]
+    return "remediated", label
 
 
 # ---- helpers ------------------------------------------------------------------

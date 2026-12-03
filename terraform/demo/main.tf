@@ -2,8 +2,9 @@
 # A demo environment (D-069, D-084): one presenter's environment with the finished pipeline
 # already running, so a demo shows it without anyone typing the labs. It is a per-developer
 # stack (../modules/developer): a new environment, the presenter's EnvironmentAdmin binding,
-# and the workshop (../modules/workshop_stack) in it, with the labs' 19 statements always on
-# and lab 6.2's connection pointing at the presenter's patch agent (patch_agent_url).
+# and the workshop (../modules/workshop_stack) in it, with the seven intermediate tables the
+# labs write (intermediate_tables, D-090) and the labs' 19 statements always on, and lab 6.2's
+# connection pointing at the presenter's patch agent (patch_agent_url).
 #
 # Its own root, with its own state and tfvars, so the workshop's apply (../per-developer) can
 # never start the labs' statements, which attendees write themselves. The environment is named as
@@ -49,6 +50,7 @@ module "demo" {
   flink_max_cfu              = var.flink_max_cfu
   csp_hosted_model           = var.csp_hosted_model
   deploy_labs                = true
+  intermediate_tables        = true
   patch_agent_url            = var.patch_agent_url
   principal_id               = local.principal_id
   confluent_cloud_api_key    = var.confluent_cloud_api_key

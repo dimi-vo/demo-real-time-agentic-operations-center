@@ -1,8 +1,9 @@
 # =============================================================================
 # One developer's stack: their own environment and their EnvironmentAdmin binding on it,
 # and in it the workshop (modules/workshop_stack): the Kafka cluster, the platform's Flink
-# compute pool, the sixteen tables, patch_decisions' RTCE topic, the model, the progress
-# INSERT (D-076), and with deploy_labs the labs' statements (D-069).
+# compute pool, the tables, patch_decisions' RTCE topic, the model, the progress INSERT
+# (D-076), with intermediate_tables the seven intermediate tables (D-090), and with
+# deploy_labs the labs' statements (D-069).
 #
 # No service accounts, no API keys: the platform team's one Global key signs
 # every statement and runs as its owner (principal_id).
@@ -35,6 +36,7 @@ module "workshop_stack" {
   flink_max_cfu              = var.flink_max_cfu
   csp_hosted_model           = var.csp_hosted_model
   deploy_labs                = var.deploy_labs
+  intermediate_tables        = var.intermediate_tables
   patch_agent_url            = var.patch_agent_url
   principal_id               = var.principal_id
   confluent_cloud_api_key    = var.confluent_cloud_api_key

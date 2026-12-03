@@ -303,12 +303,12 @@ are out. Each team takes one use case. **Payments is the joker,** left for a tea
 early, and a fast team can take more than one. The names are the ones in `progress`, on the ops
 wall, and in `--use-case`.
 
-| Use case | Labs | Output tables | Lab objects |
-|---|---|---|---|
-| `web-gateway` | 2.2, 4.2's release agent, its 4.3 `INSERT` | `service_error_rate`; its own keys in `remediation_decisions` | `release_agent` |
-| `payments` (the joker) | 2.3 to 2.5, 4.2's health agent, its 4.3 `INSERT` | `service_health`; its own keys in `remediation_decisions` | `health_agent` |
-| `checkout` | 5.1 to 5.3 | `ticket_verdicts`, `ticket_triage`, `ticket_backlog`, `ticket_decisions` | `p1_ticket_classifier`, `non_p1_ticket_classifier`, `ticket_responder` |
-| `code-security` | 6.1 to 6.4 | `cve_findings`, `critical_cves`, `patch_decisions` | `patch_agent_connection`, `patch_agent_tool`, `security_agent` |
+| Use case | Labs | Input topics | Decision table | Lab objects |
+|---|---|---|---|---|
+| `web-gateway` | 2.2, 4.2's release agent, its 4.3 `INSERT` | `service_metrics`, `service_deployments` | its own keys in `remediation_decisions` | `release_agent` |
+| `payments` (the joker) | 2.3 to 2.5, 4.2's health agent, its 4.3 `INSERT` | `service_metrics`, `service_deployments` | its own keys in `remediation_decisions` | `health_agent` |
+| `checkout` | 5.1 to 5.3 | `support_tickets` | `ticket_decisions` | `p1_ticket_classifier`, `non_p1_ticket_classifier`, `ticket_responder` |
+| `code-security` | 6.1 to 6.4 | `cve_scans` | `patch_decisions` | `patch_agent_connection`, `patch_agent_tool`, `security_agent` |
 
 **checkout creates its three agents once** (D-089): one person runs each `CREATE AGENT`, 5.1's
 two and 5.3's, for the team, since the environment holds one of each.

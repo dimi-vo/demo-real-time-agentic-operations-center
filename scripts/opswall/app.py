@@ -1,12 +1,16 @@
 """`uv run ops-wall` — local live dashboard for the Self-Healing IT workshop.
 
-Reads the attendee's thirteen topics with the Kafka + Schema Registry keys on their
-credential card (``credentials.env`` or ``--creds <prefix>.env``) into an
-OpsWallState (``scripts/opswall/consumer.py``), serves a FastAPI + static-JS
+Reads the attendee's topics with the Kafka + Schema Registry keys on their credential
+card (``credentials.env`` or ``--creds <prefix>.env``) into an OpsWallState
+(``scripts/opswall/consumer.py``), serves a FastAPI + static-JS
 single-page app at http://localhost:8000, and pushes updates over a websocket at
 ~4 Hz. Only consumes — never touches Flink, never produces, costs nothing beyond
 the Kafka egress. Missing topics are not fatal — the wall renders with empty
 charts, and ``/healthz`` carries the reason. Stop with Ctrl-C.
+
+The hackathon view is the default: nine topics, the inputs, the teams' decisions and the score.
+``--demo`` gives the demo view, today's wall over the reference pipeline's intermediate tables
+too: thirteen topics (D-090).
 
 ``--validate-setup`` serves the setup check in place of the wall: one consumer reads
 ``hackathon_ready`` from the beginning (``scripts/opswall/setup_check.py``), and the page shows a
@@ -45,6 +49,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--no-browser", action="store_true", help="Do not auto-open a browser")
     p.add_argument(
+        "--demo",
+        action="store_true",
+        help="The demo view: the full wall over the reference pipeline's intermediate tables "
+        "(default: the hackathon view, the inputs, the teams' decisions and the score)",
+    )
+    p.add_argument(
         "--validate-setup",
         action="store_true",
         help="Show only the setup check: wait for the hackathon_ready record and display it",
@@ -61,7 +71,7 @@ def main() -> None:
     )
     path, card = load_card(args.creds)
     logger.info("Using credential card: %s", path)
-    app, stop = _setup_check(card) if args.validate_setup else _wall(card)
+    app, stop = _setup_check(card) if args.validate_setup else _wall(card, demo=args.demo)
 
     url = f"http://{args.host if args.host != '0.0.0.0' else 'localhost'}:{args.port}"
     logger.info("ops-wall live at %s  (Ctrl-C to stop)", url)
@@ -76,9 +86,10 @@ def main() -> None:
         stop()
 
 
-def _wall(card: dict[str, str]) -> tuple[FastAPI, Callable[[], None]]:
-    """The wall's app, its feed started, and what stops the feed."""
-    state = OpsWallState()
+def _wall(card: dict[str, str], demo: bool = False) -> tuple[FastAPI, Callable[[], None]]:
+    """The wall's app in its view (the demo view with `demo`, D-090), its feed started, and what
+    stops the feed. The state carries the view to the consumer and the snapshot."""
+    state = OpsWallState(demo=demo)
 
     def starter(stop: threading.Event) -> list[threading.Thread]:
         return start_threads(state=state, card=card, stop=stop)

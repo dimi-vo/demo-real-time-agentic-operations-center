@@ -1,9 +1,10 @@
 """The guards of a shared environment (D-079, spec decision 18).
 
 With `AIOPS_SHARED_ENV=1` in the active card, the three commands that damage every team's work
-refuse: live `ops-sim` and `reset-all` without `--presenter`, and `reset` without `--use-case`
-(there is no `--presenter` escape for it). Each refusal exits nonzero before any Confluent or
-Kafka call, in two lines: why, and what to do instead. `ops-sim --dry-run` needs no card, so it
+refuse: live `ops-sim` and `reset-all` without `--presenter`, and `reset` without `--use-case`,
+`--topics` or `--prefix` (there is no `--presenter` escape for it, and those three need none,
+D-090). Each refusal exits nonzero before any Confluent or Kafka call, in two lines: why, and
+what to do instead. `ops-sim --dry-run` needs no card, so it
 is never guarded. A per-developer card changes nothing, and `--presenter` is accepted and
 ignored there.
 
@@ -24,7 +25,7 @@ import opsgen.cli as ops_sim
 from opsgen.sinks import DryRunSink
 from opsgen.state import state_path
 from scripts import reset, reset_all
-from scripts.common.topics import OUTPUT_TOPICS, PROGRESS_TOPIC, SOURCE_TOPICS
+from scripts.common.topics import INTERMEDIATE_TOPICS, OUTPUT_TOPICS, PROGRESS_TOPIC, SOURCE_TOPICS
 
 ALL_TOPICS = (*SOURCE_TOPICS, *OUTPUT_TOPICS, PROGRESS_TOPIC)
 USE_CASES = ("web-gateway", "payments", "checkout", "code-security")
@@ -305,18 +306,34 @@ def test_reset_has_no_presenter_escape(fakes, tmp_path, capsys):
     assert h.clients == []
 
 
+SCOPED_STATEMENTS = [
+    {"name": "p1-lane", "sql": "INSERT INTO `ticket_verdicts` SELECT 1"},
+    {"name": "router", "sql": "EXECUTE STATEMENT SET BEGIN INSERT INTO `ticket_triage` SELECT 1; END;"},
+    {"name": "insert-health", "sql": "INSERT INTO `service_health` SELECT 1"},
+]
+
+
 def test_reset_with_a_use_case_goes_ahead_on_a_shared_card(fakes, tmp_path):
-    h = fakes(
-        reset,
-        statements=[
-            {"name": "p1-lane", "sql": "INSERT INTO `ticket_verdicts` SELECT 1"},
-            {"name": "router", "sql": "EXECUTE STATEMENT SET BEGIN INSERT INTO `ticket_triage` SELECT 1; END;"},
-            {"name": "insert-health", "sql": "INSERT INTO `service_health` SELECT 1"},
-        ],
-    )
+    # D-090: it only tombstones checkout's decisions; every statement and topic stays.
+    h = fakes(reset, statements=SCOPED_STATEMENTS, records={"ticket_decisions": [(b"k", b"decision")]})
     reset.main(["--creds", write_card(tmp_path, "SHARED.env", SHARED), "--use-case", "checkout"])
-    assert set(h.session.statements) == {"insert-health"}  # payments' work stays
-    assert h.admin.emptied == ["ticket_verdicts", "ticket_triage", "ticket_backlog"]
+    assert set(h.session.statements) == {"p1-lane", "router", "insert-health"}
+    assert h.admin.emptied == [] and "flink" not in h.clients
+    assert h.kafka.produced == [("ticket_decisions", 0, b"k", None)]
+
+
+@pytest.mark.parametrize("args", [["--topics", "ticket_triage"], ["--prefix", "ticket_t"]])
+def test_reset_with_topics_or_prefix_goes_ahead_on_a_shared_card_without_presenter(fakes, tmp_path, args):
+    h = fakes(reset, statements=SCOPED_STATEMENTS)
+    reset.main(["--creds", write_card(tmp_path, "SHARED.env", SHARED), *args])
+    assert h.admin.emptied == ["ticket_triage"]
+    assert set(h.session.statements) == {"p1-lane", "router", "insert-health"} and "flink" not in h.clients
+
+
+def test_the_reset_refusal_names_the_scoped_options_too(fakes, tmp_path):
+    fakes(reset)
+    message = refusal(lambda: reset.main(["--creds", write_card(tmp_path, "SHARED.env", SHARED)]))
+    assert "`--topics a,b,c` or `--prefix <p>` for your own topics" in message
 
 
 @pytest.mark.parametrize("text", PER_DEVELOPER_CARDS)
@@ -324,7 +341,7 @@ def test_a_plain_reset_on_a_per_developer_card_is_as_before(fakes, tmp_path, tex
     h = fakes(reset, statements=[{"name": "insert-health", "sql": "INSERT INTO `service_health` SELECT 1"}])
     reset.main(["--creds", write_card(tmp_path, "DEMO.env", text)])
     assert ("deleted", "insert-health") in h.events
-    assert sorted(h.admin.emptied) == sorted(reset.EMPTIED_TOPICS)
+    assert sorted(h.admin.emptied) == sorted(INTERMEDIATE_TOPICS)
 
 
 def test_the_reset_guard_reads_the_active_card(fakes, tmp_path):

@@ -94,30 +94,26 @@ run "statements_signed_as_principal_in_the_environment_catalog" {
     error_message = "every statement must target the given environment and its cluster"
   }
 
+  # By default (intermediate_tables off, D-090), the platform's 13: the five input tables, the
+  # three decision tables, progress, the model, the progress INSERT and the setup check's table
+  # and INSERT, and nothing else.
   assert {
-    condition = (
-      contains(keys(output.flink_statements), "service_metrics") &&
-      contains(keys(output.flink_statements), "service_deployments") &&
-      contains(keys(output.flink_statements), "answer_key") &&
-      contains(keys(output.flink_statements), "support_tickets") &&
-      contains(keys(output.flink_statements), "cve_scans") &&
-      contains(keys(output.flink_statements), "service_error_rate") &&
-      contains(keys(output.flink_statements), "service_health") &&
-      contains(keys(output.flink_statements), "remediation_decisions") &&
-      contains(keys(output.flink_statements), "ticket_verdicts") &&
-      contains(keys(output.flink_statements), "ticket_triage") &&
-      contains(keys(output.flink_statements), "ticket_backlog") &&
-      contains(keys(output.flink_statements), "ticket_decisions") &&
-      contains(keys(output.flink_statements), "cve_findings") &&
-      contains(keys(output.flink_statements), "critical_cves") &&
-      contains(keys(output.flink_statements), "patch_decisions") &&
-      contains(keys(output.flink_statements), "progress") &&
-      contains(keys(output.flink_statements), "llm_textgen_model") &&
-      contains(keys(output.flink_statements), "insert_progress") &&
-      contains(keys(output.flink_statements), "hackathon_ready") &&
-      contains(keys(output.flink_statements), "insert_hackathon_ready")
-    )
-    error_message = "the module must create the five source tables, the ten output tables, progress, the model, the progress INSERT and the setup check's table and INSERT"
+    condition = sort(keys(output.flink_statements)) == sort([
+      "service_metrics",
+      "service_deployments",
+      "answer_key",
+      "support_tickets",
+      "cve_scans",
+      "remediation_decisions",
+      "ticket_decisions",
+      "patch_decisions",
+      "progress",
+      "llm_textgen_model",
+      "insert_progress",
+      "hackathon_ready",
+      "insert_hackathon_ready",
+    ])
+    error_message = "by default the module must create the five input tables, the three decision tables, progress, the model, the progress INSERT and the setup check's table and INSERT, and nothing else"
   }
 
   # No p1_tickets since D-089: each classifier reads support_tickets itself.
@@ -127,8 +123,65 @@ run "statements_signed_as_principal_in_the_environment_catalog" {
   }
 
   assert {
-    condition     = length(output.flink_statements) == 20
-    error_message = "the module must create sixteen tables, the model, the progress INSERT and the setup check's table and INSERT, and nothing else"
+    condition     = length(output.flink_statements) == 13
+    error_message = "by default the module must create 13 statements: eight tables and progress, the model, the progress INSERT and the setup check's table and INSERT"
+  }
+}
+
+# A hackathon team designs its own pipeline (D-090), so by default the module plans none of the
+# seven intermediate tables between the inputs and the decision tables.
+run "no_intermediate_tables_by_default" {
+  command = plan
+
+  module {
+    source = "./workshop_stack"
+  }
+
+  assert {
+    condition = alltrue([
+      for s in [
+        confluent_flink_statement.create_service_error_rate_table,
+        confluent_flink_statement.create_service_health_table,
+        confluent_flink_statement.create_ticket_verdicts_table,
+        confluent_flink_statement.create_ticket_triage_table,
+        confluent_flink_statement.create_ticket_backlog_table,
+        confluent_flink_statement.create_cve_findings_table,
+        confluent_flink_statement.create_critical_cves_table,
+      ] : length(s) == 0
+    ])
+    error_message = "without intermediate_tables, the module must plan none of the seven intermediate tables"
+  }
+}
+
+# demo/ sets intermediate_tables, since its lab statements write the seven (D-090): the module
+# then creates all of them, 20 statements without the labs.
+run "intermediate_tables_creates_the_seven" {
+  variables {
+    intermediate_tables = true
+  }
+
+  module {
+    source = "./workshop_stack"
+  }
+
+  assert {
+    condition = (
+      length(output.flink_statements) == 20 &&
+      alltrue([
+        for key in ["service_error_rate", "service_health", "ticket_verdicts", "ticket_triage", "ticket_backlog", "cve_findings", "critical_cves"] :
+        contains(keys(output.flink_statements), key)
+      ])
+    )
+    error_message = "with intermediate_tables, the module must create the seven intermediate tables on top of the platform's 13 statements"
+  }
+
+  assert {
+    condition = alltrue([
+      for s in values(output.flink_statements) :
+      s.principal == "u-abc123" && s.catalog == "John-Doe-c21e_env" && s.database == "RIVER-OOPS-DEMO-CLUSTER" &&
+      s.compute_pool == confluent_flink_compute_pool.main.id
+    ])
+    error_message = "every intermediate table must be created as principal_id on the platform pool, in the given environment and its cluster"
   }
 }
 
@@ -284,9 +337,13 @@ run "the_cve_source_table_is_created" {
 # Flink commit (D-063). ticket_verdicts, ticket_triage and ticket_backlog have one shape, the
 # ticket and then the verdict. Lab 5.3's ticket_decisions (D-073) takes the options too, but is
 # an upsert table keyed by its leading columns (D-076): see the_decision_tables_are_upsert_tables
-# below.
+# below. The first three are intermediate tables, so this run turns intermediate_tables on (D-090).
 run "the_ticket_output_tables_are_created" {
   command = plan
+
+  variables {
+    intermediate_tables = true
+  }
 
   module {
     source = "./workshop_stack"
@@ -295,9 +352,9 @@ run "the_ticket_output_tables_are_created" {
   assert {
     condition = alltrue([
       for s in [
-        confluent_flink_statement.create_ticket_verdicts_table,
-        confluent_flink_statement.create_ticket_triage_table,
-        confluent_flink_statement.create_ticket_backlog_table,
+        confluent_flink_statement.create_ticket_verdicts_table[0],
+        confluent_flink_statement.create_ticket_triage_table[0],
+        confluent_flink_statement.create_ticket_backlog_table[0],
         ] : (
         can(regex("'changelog.mode' = 'append'", s.statement)) &&
         can(regex("'kafka.consumer.isolation-level' = 'read-uncommitted'", s.statement)) &&
@@ -313,9 +370,9 @@ run "the_ticket_output_tables_are_created" {
 
   assert {
     condition = (
-      can(regex("^CREATE TABLE IF NOT EXISTS `ticket_verdicts`", confluent_flink_statement.create_ticket_verdicts_table.statement)) &&
-      can(regex("^CREATE TABLE IF NOT EXISTS `ticket_triage`", confluent_flink_statement.create_ticket_triage_table.statement)) &&
-      can(regex("^CREATE TABLE IF NOT EXISTS `ticket_backlog`", confluent_flink_statement.create_ticket_backlog_table.statement)) &&
+      can(regex("^CREATE TABLE IF NOT EXISTS `ticket_verdicts`", confluent_flink_statement.create_ticket_verdicts_table[0].statement)) &&
+      can(regex("^CREATE TABLE IF NOT EXISTS `ticket_triage`", confluent_flink_statement.create_ticket_triage_table[0].statement)) &&
+      can(regex("^CREATE TABLE IF NOT EXISTS `ticket_backlog`", confluent_flink_statement.create_ticket_backlog_table[0].statement)) &&
       can(regex("^CREATE TABLE IF NOT EXISTS `ticket_decisions`", confluent_flink_statement.create_ticket_decisions_table.statement)) &&
       can(regex("`action` STRING NOT NULL", confluent_flink_statement.create_ticket_decisions_table.statement))
     )
@@ -327,9 +384,9 @@ run "the_ticket_output_tables_are_created" {
   assert {
     condition = alltrue(flatten([
       for s in [
-        confluent_flink_statement.create_ticket_verdicts_table,
-        confluent_flink_statement.create_ticket_triage_table,
-        confluent_flink_statement.create_ticket_backlog_table,
+        confluent_flink_statement.create_ticket_verdicts_table[0],
+        confluent_flink_statement.create_ticket_triage_table[0],
+        confluent_flink_statement.create_ticket_backlog_table[0],
         ] : [
         for column in ["`event_time` TIMESTAMP\\(3\\)", "`ticket_id` STRING", "`source` STRING", "`service_name` STRING", "`priority` STRING", "`subject` STRING", "`description` STRING", "`severity` STRING NOT NULL", "`reason` STRING", "`raw_response` STRING"] :
         can(regex(column, s.statement))
@@ -360,9 +417,14 @@ run "the_ticket_output_tables_are_created" {
 # The outputs of labs 6.1 and 6.4 (D-070) take the ticket tables' options, so the security agent
 # never waits for a Flink commit either (D-063): cve_findings, where 6.1 keeps each finding once
 # (D-088), critical_cves and patch_decisions. patch_decisions is an upsert table keyed by its
-# leading columns (D-076): see the_decision_tables_are_upsert_tables below.
+# leading columns (D-076): see the_decision_tables_are_upsert_tables below. cve_findings and
+# critical_cves are intermediate tables, so this run turns intermediate_tables on (D-090).
 run "the_cve_output_tables_are_created" {
   command = plan
+
+  variables {
+    intermediate_tables = true
+  }
 
   module {
     source = "./workshop_stack"
@@ -371,8 +433,8 @@ run "the_cve_output_tables_are_created" {
   assert {
     condition = alltrue([
       for s in [
-        confluent_flink_statement.create_cve_findings_table,
-        confluent_flink_statement.create_critical_cves_table,
+        confluent_flink_statement.create_cve_findings_table[0],
+        confluent_flink_statement.create_critical_cves_table[0],
         ] : (
         can(regex("'changelog.mode' = 'append'", s.statement)) &&
         can(regex("'kafka.consumer.isolation-level' = 'read-uncommitted'", s.statement)) &&
@@ -388,10 +450,10 @@ run "the_cve_output_tables_are_created" {
 
   assert {
     condition = (
-      can(regex("^CREATE TABLE IF NOT EXISTS `cve_findings`", confluent_flink_statement.create_cve_findings_table.statement)) &&
-      can(regex("`cvss_score` DOUBLE", confluent_flink_statement.create_cve_findings_table.statement)) &&
-      can(regex("^CREATE TABLE IF NOT EXISTS `critical_cves`", confluent_flink_statement.create_critical_cves_table.statement)) &&
-      can(regex("`cvss_score` DOUBLE", confluent_flink_statement.create_critical_cves_table.statement)) &&
+      can(regex("^CREATE TABLE IF NOT EXISTS `cve_findings`", confluent_flink_statement.create_cve_findings_table[0].statement)) &&
+      can(regex("`cvss_score` DOUBLE", confluent_flink_statement.create_cve_findings_table[0].statement)) &&
+      can(regex("^CREATE TABLE IF NOT EXISTS `critical_cves`", confluent_flink_statement.create_critical_cves_table[0].statement)) &&
+      can(regex("`cvss_score` DOUBLE", confluent_flink_statement.create_critical_cves_table[0].statement)) &&
       can(regex("^CREATE TABLE IF NOT EXISTS `patch_decisions`", confluent_flink_statement.create_patch_decisions_table.statement)) &&
       can(regex("`action` STRING NOT NULL", confluent_flink_statement.create_patch_decisions_table.statement)) &&
       can(regex("`patch_status` STRING NOT NULL", confluent_flink_statement.create_patch_decisions_table.statement))
@@ -507,9 +569,14 @@ run "the_source_tables_and_model_are_created" {
 # The three lab output tables exist before the labs start: attendees only INSERT into them
 # (D-050, D-067). All are readable before commit, like the source tables. service_error_rate
 # and service_health are append-only; remediation_decisions is an upsert table keyed by its
-# leading columns (D-076): see the_decision_tables_are_upsert_tables below.
+# leading columns (D-076): see the_decision_tables_are_upsert_tables below. The first two are
+# intermediate tables, so this run turns intermediate_tables on (D-090).
 run "the_three_output_tables_are_created" {
   command = plan
+
+  variables {
+    intermediate_tables = true
+  }
 
   module {
     source = "./workshop_stack"
@@ -517,21 +584,21 @@ run "the_three_output_tables_are_created" {
 
   assert {
     condition = (
-      can(regex("^CREATE TABLE IF NOT EXISTS `service_error_rate`", confluent_flink_statement.create_service_error_rate_table.statement)) &&
-      can(regex("`error_status` STRING NOT NULL", confluent_flink_statement.create_service_error_rate_table.statement)) &&
-      can(regex("'changelog.mode' = 'append'", confluent_flink_statement.create_service_error_rate_table.statement)) &&
-      can(regex("'kafka.consumer.isolation-level' = 'read-uncommitted'", confluent_flink_statement.create_service_error_rate_table.statement)) &&
-      can(regex("'kafka.cleanup-policy' = 'delete'", confluent_flink_statement.create_service_error_rate_table.statement))
+      can(regex("^CREATE TABLE IF NOT EXISTS `service_error_rate`", confluent_flink_statement.create_service_error_rate_table[0].statement)) &&
+      can(regex("`error_status` STRING NOT NULL", confluent_flink_statement.create_service_error_rate_table[0].statement)) &&
+      can(regex("'changelog.mode' = 'append'", confluent_flink_statement.create_service_error_rate_table[0].statement)) &&
+      can(regex("'kafka.consumer.isolation-level' = 'read-uncommitted'", confluent_flink_statement.create_service_error_rate_table[0].statement)) &&
+      can(regex("'kafka.cleanup-policy' = 'delete'", confluent_flink_statement.create_service_error_rate_table[0].statement))
     )
     error_message = "service_error_rate must be an append-only, read-uncommitted table with delete cleanup and a STRING error_status"
   }
 
   assert {
     condition = (
-      can(regex("^CREATE TABLE IF NOT EXISTS `service_health`", confluent_flink_statement.create_service_health_table.statement)) &&
-      can(regex("'changelog.mode' = 'append'", confluent_flink_statement.create_service_health_table.statement)) &&
-      can(regex("'kafka.consumer.isolation-level' = 'read-uncommitted'", confluent_flink_statement.create_service_health_table.statement)) &&
-      can(regex("'kafka.cleanup-policy' = 'delete'", confluent_flink_statement.create_service_health_table.statement))
+      can(regex("^CREATE TABLE IF NOT EXISTS `service_health`", confluent_flink_statement.create_service_health_table[0].statement)) &&
+      can(regex("'changelog.mode' = 'append'", confluent_flink_statement.create_service_health_table[0].statement)) &&
+      can(regex("'kafka.consumer.isolation-level' = 'read-uncommitted'", confluent_flink_statement.create_service_health_table[0].statement)) &&
+      can(regex("'kafka.cleanup-policy' = 'delete'", confluent_flink_statement.create_service_health_table[0].statement))
     )
     error_message = "service_health must be an append-only, read-uncommitted table with delete cleanup"
   }
@@ -549,8 +616,8 @@ run "the_three_output_tables_are_created" {
   assert {
     condition = alltrue([
       for s in [
-        confluent_flink_statement.create_service_error_rate_table,
-        confluent_flink_statement.create_service_health_table,
+        confluent_flink_statement.create_service_error_rate_table[0],
+        confluent_flink_statement.create_service_health_table[0],
         confluent_flink_statement.create_remediation_decisions_table,
       ] : can(regex("DISTRIBUTED (BY \\([^)]*\\) )?INTO 1 BUCKETS", s.statement)) && can(regex("'kafka.retention.time' = '24 h'", s.statement))
     ])
@@ -597,8 +664,9 @@ run "no_lab_statements_without_deploy_labs" {
 
 run "deploy_labs_runs_the_nineteen_lab_statements_as_principal_in_the_environment_catalog" {
   variables {
-    deploy_labs     = true
-    patch_agent_url = "https://patch-agent.example.com"
+    intermediate_tables = true
+    deploy_labs         = true
+    patch_agent_url     = "https://patch-agent.example.com"
   }
 
   module {
@@ -607,7 +675,7 @@ run "deploy_labs_runs_the_nineteen_lab_statements_as_principal_in_the_environmen
 
   assert {
     condition     = length(output.flink_statements) == 39
-    error_message = "with deploy_labs, the module must create the sixteen tables, the model, the progress INSERT, the setup check's table and INSERT, and the labs' 19 statements"
+    error_message = "with intermediate_tables and deploy_labs, as in demo/, the module must create the sixteen tables, the model, the progress INSERT, the setup check's table and INSERT, and the labs' 19 statements"
   }
 
   assert {

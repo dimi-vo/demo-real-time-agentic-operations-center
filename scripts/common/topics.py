@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from collections.abc import Collection
 
 from scripts.common.topic_reader import decode_key, schema_registry
 
@@ -26,8 +27,9 @@ from scripts.common.topic_reader import decode_key, schema_registry
 # decisions; the two ticket classifiers' verdicts, lab 5.1's two lanes, and the two queues lab
 # 5.2's router fills from them, D-089, and lab 5.3's ticket decisions, D-073; lab 6.1's
 # findings, each kept once, D-088, and its critical findings, and lab 6.4's patch decisions,
-# D-070). All fifteen, and PROGRESS_TOPIC below, are created by the platform team's Terraform
-# (D-050).
+# D-070). The platform team's Terraform creates the sources, the decision topics and
+# PROGRESS_TOPIC below in every environment (D-050), and the intermediate topics only in demo/
+# (D-090).
 SOURCE_TOPICS = (
     "service_metrics",
     "service_deployments",
@@ -51,6 +53,19 @@ OUTPUT_TOPICS = (
 # section 4 agents' decisions, lab 5.3's and lab 6.4's. `reset` tombstones them and empties only
 # the other seven; `reset-all` empties all ten, since it deletes every statement downstream too.
 DECISION_TOPICS = ("remediation_decisions", "ticket_decisions", "patch_decisions")
+# The seven output topics between the inputs and the decision tables, in OUTPUT_TOPICS' order:
+# web-gateway's, payments', checkout's three and code-security's two. Only demo/ creates their
+# tables (D-090): a hackathon team designs its own, so the readiness check doesn't expect them,
+# and the plain `reset` and `reset-all` skip one that is missing.
+INTERMEDIATE_TOPICS = (
+    "service_error_rate",
+    "service_health",
+    "ticket_verdicts",
+    "ticket_triage",
+    "ticket_backlog",
+    "cve_findings",
+    "critical_cves",
+)
 # The platform's running score (D-076): one row per use case, written by an INSERT the platform
 # team's Terraform starts and keeps running. It is in none of the lists above, so `reset` never
 # matches that INSERT (its matcher is `INSERT INTO <an output topic>`), tombstones the topic or
@@ -124,12 +139,21 @@ def key_deserializer(card: dict):
     return AvroDeserializer(schema_registry(card))
 
 
-def empty_topics(card: dict, topics: tuple[str, ...] | list[str], heading: str) -> list[str]:
+def topic_names(card: dict) -> set[str]:
+    """Every topic name in the card's cluster: what `reset --prefix` matches against (D-090)."""
+    return set(kafka_admin(card).list_topics(timeout=30).topics)
+
+
+def empty_topics(
+    card: dict, topics: tuple[str, ...] | list[str], heading: str, skip_missing: Collection[str] = ()
+) -> list[str]:
     """Delete every record in each of `topics`, printing one line per topic.
 
     Returns the problems found (empty when all went well). A topic that is missing is a
     problem, not something to skip: the platform team's Terraform creates them all, so a
-    missing one means the apply never finished."""
+    missing one means the apply never finished. The exception is one in `skip_missing`, skipped
+    without a word: the plain `reset` and `reset-all` pass INTERMEDIATE_TOPICS, which only demo/
+    creates (D-090)."""
     from confluent_kafka import OFFSET_END, TopicPartition
 
     problems: list[str] = []
@@ -142,6 +166,8 @@ def empty_topics(card: dict, topics: tuple[str, ...] | list[str], heading: str) 
         return [f"could not list topics ({e})"]
     for topic in topics:
         if topic not in present:
+            if topic in skip_missing:
+                continue
             print(f"  Topic {topic}: MISSING — ask your platform team to re-apply")
             problems.append(f"topic {topic} is missing")
             continue

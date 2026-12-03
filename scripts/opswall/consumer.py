@@ -1,6 +1,7 @@
 """Kafka → OpsWallState consumer threads, one per topic.
 
-The dashboard reads thirteen topics with the keys on the attendee's credential card:
+The demo view (``ops-wall --demo``, D-090) reads thirteen topics with the keys on the attendee's
+credential card:
 ``service_deployments`` and ``progress`` (keyed upserts, from earliest), ``service_health``,
 ``service_error_rate`` (lab 2.2, D-067), ``remediation_decisions`` and ``answer_key``
 (from ~10 min ago by timestamp), ``service_metrics`` (from ~11 min ago by timestamp:
@@ -18,6 +19,11 @@ agent's, so each goes to its own applier and none of them has to tell its record
 ``progress`` is the running score the platform's INSERT keeps per use case (D-076), read whole:
 the latest record per key is the score, and the score table counts everything in the topics,
 not the last 10 minutes.
+
+The hackathon view, the wall's default (D-090), reads nine of them: the five inputs, the three
+decision tables and ``progress``. It doesn't start the threads of the four intermediate topics
+above (``service_health``, ``service_error_rate``, ``ticket_verdicts`` and ``critical_cves``, all
+in ``topics.INTERMEDIATE_TOPICS``), even if they exist: the teams build their own pipelines.
 
 Each topic gets one thread with a dedicated consumer group id (so partitions
 aren't shared across threads and nothing is ever committed; we always tail). The
@@ -51,7 +57,7 @@ from confluent_kafka.schema_registry.avro import AvroDeserializer
 from confluent_kafka.serialization import MessageField, SerializationContext
 
 from scripts.common.topic_reader import decode_key
-from scripts.common.topics import HACKATHON_READY_TOPIC
+from scripts.common.topics import HACKATHON_READY_TOPIC, INTERMEDIATE_TOPICS
 from scripts.opswall.setup_check import SetupCheckState
 from scripts.opswall.state import HISTORY_SECONDS, RETAIN_MARGIN_SECONDS, OpsWallState
 
@@ -261,8 +267,9 @@ def _tail(
 
 
 def start_threads(state: OpsWallState, card: dict[str, str], stop: threading.Event) -> list[threading.Thread]:
-    """Start thirteen daemon consumer threads and return them, each attached from its usual
-    starting point."""
+    """Start a daemon consumer thread per topic of the state's view and return them, each attached
+    from its usual starting point: thirteen in the demo view, nine in the hackathon view, which
+    skips ``INTERMEDIATE_TOPICS`` (D-090)."""
     sr = _schema_registry(card)
 
     # (topic, apply, assign, decode the key?, use the Kafka timestamp?, delete applier). Five
@@ -384,6 +391,8 @@ def start_threads(state: OpsWallState, card: dict[str, str], stop: threading.Eve
             state.delete_progress,
         ),
     ]
+    if not state.demo:
+        topics = [t for t in topics if t[0] not in INTERMEDIATE_TOPICS]
     threads = []
     for topic, apply, assign, uses_key, uses_ts, delete in topics:
         deser = make_deserializer(sr)

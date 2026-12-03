@@ -163,7 +163,9 @@ run "every_participant_is_a_direct_environment_admin" {
 }
 
 # The apply runs no lab statement, not even lab 6.2's connection: participants write them all
-# (D-085). The RTCE topic on patch_decisions is a platform resource, so it is there.
+# (D-085). Nor any of the seven intermediate tables: each team designs its own pipeline, so it
+# gets the inputs, the decision tables and progress, and nothing in between (D-090). The RTCE
+# topic on patch_decisions is a platform resource, so it is there.
 run "no_lab_statement_and_the_rtce_topic" {
   command = plan
 
@@ -174,15 +176,8 @@ run "no_lab_statement_and_the_rtce_topic" {
       "answer_key",
       "support_tickets",
       "cve_scans",
-      "service_error_rate",
-      "service_health",
       "remediation_decisions",
-      "ticket_verdicts",
-      "ticket_triage",
-      "ticket_backlog",
       "ticket_decisions",
-      "cve_findings",
-      "critical_cves",
       "patch_decisions",
       "progress",
       "llm_textgen_model",
@@ -190,7 +185,7 @@ run "no_lab_statement_and_the_rtce_topic" {
       "hackathon_ready",
       "insert_hackathon_ready",
     ])
-    error_message = "the shared environment must run the sixteen tables, the model, the progress INSERT and the setup check's table and INSERT, and no lab statement"
+    error_message = "the shared environment must run the five input tables, the three decision tables, progress, the model, the progress INSERT and the setup check's table and INSERT, and no intermediate table or lab statement"
   }
 
   assert {

@@ -13,6 +13,19 @@ output "compute_pool_name" {
 }
 
 locals {
+  # The intermediate tables that exist: all seven with intermediate_tables, none without (D-090).
+  intermediate_tables = {
+    for key, list in {
+      service_error_rate = confluent_flink_statement.create_service_error_rate_table
+      service_health     = confluent_flink_statement.create_service_health_table
+      ticket_verdicts    = confluent_flink_statement.create_ticket_verdicts_table
+      ticket_triage      = confluent_flink_statement.create_ticket_triage_table
+      ticket_backlog     = confluent_flink_statement.create_ticket_backlog_table
+      cve_findings       = confluent_flink_statement.create_cve_findings_table
+      critical_cves      = confluent_flink_statement.create_critical_cves_table
+    } : key => list[0] if length(list) > 0
+  }
+
   # The labs' statements that exist: all nineteen with deploy_labs, none without (D-069).
   lab_statements = {
     for key, list in {
@@ -42,8 +55,8 @@ locals {
 # A test can't reach resources inside a module, so the roots' tests read the
 # statements' catalog, pool, principal and SQL from here. The name is the one the provider
 # generated (D-087), as listed in the Console. The progress INSERT (D-076) and the setup
-# check's table and INSERT are listed always, the labs' statements only when deploy_labs is on
-# (D-069).
+# check's table and INSERT are listed always, the seven intermediate tables only when
+# intermediate_tables is on (D-090), the labs' statements only when deploy_labs is on (D-069).
 output "flink_statements" {
   value = {
     for key, s in merge({
@@ -52,22 +65,15 @@ output "flink_statements" {
       answer_key             = confluent_flink_statement.create_answer_key_table
       support_tickets        = confluent_flink_statement.create_support_tickets_table
       cve_scans              = confluent_flink_statement.create_cve_scans_table
-      service_error_rate     = confluent_flink_statement.create_service_error_rate_table
-      service_health         = confluent_flink_statement.create_service_health_table
       remediation_decisions  = confluent_flink_statement.create_remediation_decisions_table
-      ticket_verdicts        = confluent_flink_statement.create_ticket_verdicts_table
-      ticket_triage          = confluent_flink_statement.create_ticket_triage_table
-      ticket_backlog         = confluent_flink_statement.create_ticket_backlog_table
       ticket_decisions       = confluent_flink_statement.create_ticket_decisions_table
-      cve_findings           = confluent_flink_statement.create_cve_findings_table
-      critical_cves          = confluent_flink_statement.create_critical_cves_table
       patch_decisions        = confluent_flink_statement.create_patch_decisions_table
       progress               = confluent_flink_statement.create_progress_table
       llm_textgen_model      = confluent_flink_statement.llm_textgen_model
       insert_progress        = confluent_flink_statement.insert_progress
       hackathon_ready        = confluent_flink_statement.create_hackathon_ready_table
       insert_hackathon_ready = confluent_flink_statement.insert_hackathon_ready
-    }, local.lab_statements) :
+    }, local.intermediate_tables, local.lab_statements) :
     key => {
       name         = s.statement_name
       catalog      = s.properties["sql.current-catalog"]

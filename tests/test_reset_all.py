@@ -194,6 +194,17 @@ def test_a_missing_topic_is_reported_and_exits_nonzero(run_reset, capsys):
     assert "Topic service_health: cleared" in out  # the others are still emptied
 
 
+def test_a_missing_intermediate_topic_is_skipped_without_a_word(run_reset, capsys):
+    # D-090: only demo/ creates the seven intermediate tables; every other topic is still emptied.
+    from scripts.common.topics import INTERMEDIATE_TOPICS
+
+    h = run_reset(topics=tuple(t for t in ALL_TOPICS if t not in INTERMEDIATE_TOPICS))
+    assert sorted(h.admin.emptied) == sorted(t for t in ALL_TOPICS if t not in INTERMEDIATE_TOPICS)
+    out = capsys.readouterr().out
+    assert "MISSING" not in out and "problems" not in out
+    assert "Reset complete." in out
+
+
 def _state_file(root):
     path = state_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)

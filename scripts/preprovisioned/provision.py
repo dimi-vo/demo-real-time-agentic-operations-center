@@ -2,11 +2,12 @@
 and check the environment is ready.
 
 The platform team already built the environment (cluster, Flink pool, the five source
-tables, the ten output tables, `progress` and the INSERT that keeps the running score in it,
+tables, the three decision tables, `progress` and the INSERT that keeps the running score in it,
 the model). This deploy runs no Terraform: it mints a
 Global key with the Confluent CLI (as the logged-in developer), uses it to mint a Kafka
-and a Schema Registry key over REST, writes the credential card, and verifies that all
-sixteen tables and `llm_textgen_model` exist. Key IDs are recorded in deployment.env the moment
+and a Schema Registry key over REST, writes the credential card, and verifies that those
+nine tables and `llm_textgen_model` exist. It doesn't look for the seven intermediate tables:
+only the demo environment has them (D-090). Key IDs are recorded in deployment.env the moment
 each exists; a run that stops before the card is written deletes the keys it minted, so
 a premature run never burns a Global-key slot.
 
@@ -28,21 +29,23 @@ from scripts.common import deployment_meta as meta
 from scripts.common.credentials import is_shared_env, set_active_card
 from scripts.common.flink import FlinkSession, list_tables, model_exists
 from scripts.common.login_checks import confluent_logged_in
-from scripts.common.topics import OUTPUT_TOPICS, PROGRESS_TOPIC, SOURCE_TOPICS
+from scripts.common.topics import DECISION_TOPICS, PROGRESS_TOPIC, SOURCE_TOPICS
 from scripts.common.ui import confirm
 from scripts.preprovisioned import keys, lookup
 
 PREFIX = "DEMO"
 KEY_LOCATION = "Console → API keys → My account"
 MODEL_NAME = "llm_textgen_model"
-# Each table is its topic's: the generator writes the sources, the labs fill the outputs with
-# INSERT statements, and the platform's own INSERT keeps the running score in progress (D-076);
-# the platform team's Terraform creates all sixteen (D-050, D-068, D-070, D-073, D-076, D-088, D-089). The
-# lists are `reset`'s (scripts/common/topics.py).
+# Each table is its topic's: the generator writes the sources, every team's architecture ends
+# in a decision table, and the platform's own INSERT keeps the running score in progress
+# (D-076); the platform team's Terraform creates these nine in every environment (D-050, D-068,
+# D-070, D-073, D-076). The seven intermediate tables (INTERMEDIATE_TOPICS) are not checked:
+# Terraform creates them only in demo/, and a hackathon team designs its own (D-090). The lists
+# are `reset`'s (scripts/common/topics.py).
 SOURCE_TABLES = SOURCE_TOPICS
-OUTPUT_TABLES = OUTPUT_TOPICS
+DECISION_TABLES = DECISION_TOPICS
 PROGRESS_TABLE = PROGRESS_TOPIC
-PLATFORM_TABLES = (*SOURCE_TABLES, *OUTPUT_TABLES, PROGRESS_TABLE)
+PLATFORM_TABLES = (*SOURCE_TABLES, *DECISION_TABLES, PROGRESS_TABLE)
 
 CARD_FIELDS = {
     meta.KEY_GLOBAL_KEY_ID: ("AIOPS_FLINK_API_KEY", "AIOPS_FLINK_API_SECRET"),

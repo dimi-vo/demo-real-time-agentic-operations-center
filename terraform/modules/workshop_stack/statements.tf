@@ -6,14 +6,19 @@
 # and ticket_decisions, D-073; section 6's cve_findings, D-088, critical_cves and
 # patch_decisions, D-070), progress, the running score, the model, the INSERT that keeps
 # progress filled (D-076), and the setup check, hackathon_ready and the INSERT that writes its
-# one record: 20 statements. patch_decisions also gets its RTCE topic (D-070). With main.tf's
-# three resources (the cluster, the pool and the settle pause), that is 24 resources in this
-# module; a per-developer stack (modules/developer) adds the environment, its binding and the
-# root's name suffix, 27 resources per developer. A demo environment (demo/, deploy_labs = true,
-# D-069, D-084) also gets the labs' 19 statements, at the end of this file: 39 statements, 43
-# resources here, 45 in the demo root (it has no name suffix). A shared environment (shared-env/,
-# D-079) gets none of them: its participants write them all, lab 6.2's connection included
-# (D-085).
+# one record: 20 statements. patch_decisions also gets its RTCE topic (D-070).
+# Seven of the output tables are intermediate, between the inputs and the three decision
+# tables: service_error_rate, service_health, ticket_verdicts, ticket_triage, ticket_backlog,
+# cve_findings and critical_cves. They come only with intermediate_tables (D-090), which only
+# demo/ sets, since its lab statements write them: a hackathon team designs its own pipeline,
+# so it gets the inputs, the decision tables and progress, and nothing in between. Without
+# them, 13 statements; with main.tf's three resources (the cluster, the pool and the settle
+# pause), 17 resources in this module; a per-developer stack (modules/developer) adds the
+# environment, its binding and the root's name suffix, 20 resources per developer. A demo
+# environment (demo/, intermediate_tables and deploy_labs = true, D-069, D-084) gets the seven
+# and the labs' 19 statements, at the end of this file: 39 statements, 43 resources here, 45 in
+# the demo root (it has no name suffix). A shared environment (shared-env/, D-079) gets
+# neither: its participants write their own, lab 6.2's connection included (D-085).
 # Each statement is signed with the Global key and runs as that key's owner (principal_id).
 #
 # No statement sets statement_name (D-087, reversing D-077): the provider generates a fresh
@@ -36,9 +41,13 @@
 # the model, the progress INSERT, the setup check's table and INSERT, and then the labs'
 # statements in lab order. The RTCE topic
 # hangs off the chain, after patch_decisions' table. tests/test_platform_team_sync.py checks
-# the chain. A lab statement that is off (count 0) still holds its place: Terraform orders the
+# the chain. A statement that is off (count 0) still holds its place: Terraform orders the
 # resource blocks, not their instances, so lab 6.2's connection on its own (D-079) still waits
-# for the setup check's INSERT, through the fifteen empty statements before it.
+# for the setup check's INSERT, through the fifteen empty statements before it. The same holds
+# for the seven intermediate tables (D-090): without intermediate_tables, remediation_decisions
+# still waits for cve_scans through the two empty tables between them, ticket_decisions for
+# remediation_decisions through three, and patch_decisions for ticket_decisions through two, so
+# the 13 left run in the same order, and the chain is one line in every environment.
 
 resource "confluent_flink_statement" "create_service_metrics_table" {
   organization { id = data.confluent_organization.main.id }
@@ -260,6 +269,8 @@ resource "confluent_flink_statement" "create_cve_scans_table" {
 }
 
 resource "confluent_flink_statement" "create_service_error_rate_table" {
+  count = var.intermediate_tables ? 1 : 0
+
   organization { id = data.confluent_organization.main.id }
   environment { id = var.environment_id }
   compute_pool { id = confluent_flink_compute_pool.main.id }
@@ -306,6 +317,8 @@ resource "confluent_flink_statement" "create_service_error_rate_table" {
 }
 
 resource "confluent_flink_statement" "create_service_health_table" {
+  count = var.intermediate_tables ? 1 : 0
+
   organization { id = data.confluent_organization.main.id }
   environment { id = var.environment_id }
   compute_pool { id = confluent_flink_compute_pool.main.id }
@@ -403,6 +416,8 @@ resource "confluent_flink_statement" "create_remediation_decisions_table" {
 }
 
 resource "confluent_flink_statement" "create_ticket_verdicts_table" {
+  count = var.intermediate_tables ? 1 : 0
+
   organization { id = data.confluent_organization.main.id }
   environment { id = var.environment_id }
   compute_pool { id = confluent_flink_compute_pool.main.id }
@@ -449,6 +464,8 @@ resource "confluent_flink_statement" "create_ticket_verdicts_table" {
 }
 
 resource "confluent_flink_statement" "create_ticket_triage_table" {
+  count = var.intermediate_tables ? 1 : 0
+
   organization { id = data.confluent_organization.main.id }
   environment { id = var.environment_id }
   compute_pool { id = confluent_flink_compute_pool.main.id }
@@ -495,6 +512,8 @@ resource "confluent_flink_statement" "create_ticket_triage_table" {
 }
 
 resource "confluent_flink_statement" "create_ticket_backlog_table" {
+  count = var.intermediate_tables ? 1 : 0
+
   organization { id = data.confluent_organization.main.id }
   environment { id = var.environment_id }
   compute_pool { id = confluent_flink_compute_pool.main.id }
@@ -586,6 +605,8 @@ resource "confluent_flink_statement" "create_ticket_decisions_table" {
 }
 
 resource "confluent_flink_statement" "create_cve_findings_table" {
+  count = var.intermediate_tables ? 1 : 0
+
   organization { id = data.confluent_organization.main.id }
   environment { id = var.environment_id }
   compute_pool { id = confluent_flink_compute_pool.main.id }
@@ -631,6 +652,8 @@ resource "confluent_flink_statement" "create_cve_findings_table" {
 }
 
 resource "confluent_flink_statement" "create_critical_cves_table" {
+  count = var.intermediate_tables ? 1 : 0
+
   organization { id = data.confluent_organization.main.id }
   environment { id = var.environment_id }
   compute_pool { id = confluent_flink_compute_pool.main.id }

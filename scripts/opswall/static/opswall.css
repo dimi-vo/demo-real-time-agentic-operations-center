@@ -152,6 +152,8 @@ body {
 .status.anomaly    { color: var(--crit); }
 .status.anomaly .dot { background: var(--crit); animation: pulse 1.8s ease-out infinite; }
 .status.remediated { color: var(--green); }
+/* The hackathon view's metric rows (D-090) with no recent fix: the wall can't tell healthy from not */
+.status.neutral .dot { background: var(--text-3); }
 @keyframes pulse {
   0%   { box-shadow: 0 0 0 0 rgba(255, 107, 107, 0.55); }
   100% { box-shadow: 0 0 0 9px rgba(255, 107, 107, 0); }
@@ -226,6 +228,8 @@ body {
   paint-order: stroke; stroke: var(--surface); stroke-width: 6px; stroke-linejoin: round;
 }
 .rollback .deploy-label { fill: var(--text-2); }
+/* The hackathon view's decisions (D-090): the agent's amber, a whole diamond on the track per decision */
+.decision-mark { fill: var(--amber); }
 
 .chart { display: block; overflow: visible; }
 /* The scale's labels sit on the plot with a halo of the panel's colour, the design's padded label */
@@ -237,17 +241,18 @@ body {
 .chart .cross     { stroke: var(--text-2); stroke-width: 1; }
 .chart .cross-dot { fill: var(--text); stroke: var(--midnight); stroke-width: 2; }
 .chart .hit       { fill: transparent; cursor: crosshair; }
-.chart .mark-hit, .chart .deploy-hit { fill: transparent; }
+.chart .mark-hit, .chart .deploy-hit, .chart .decision-hit { fill: transparent; }
 .chart [data-tip] { cursor: default; outline: none; }
 .chart .box:focus-visible { stroke: var(--text); stroke-width: 2; stroke-dasharray: none; }
 .chart .deploy:focus-visible .deploy-mark { stroke: var(--blue); stroke-width: 2; stroke-linejoin: round; }
 .chart .mark:focus-visible .det,
 .chart .mark:focus-visible .ans { stroke: var(--text); stroke-width: 2; }
+.chart .decision:focus-visible .decision-mark { stroke: var(--text); stroke-width: 2; stroke-linejoin: round; }
 /* Hot marks: while one mark of a row's charts is hot (under the pointer or the crosshair, or
    focused), every other box, deploy diamond and detection mark of them dims, the timelines' way, and
    a hot incident's box deepens. */
 .chart.has-hot .box:not(.hot), .chart.has-hot .deploy:not(.hot), .chart.has-hot .mark:not(.hot),
-.chart.has-hot .cp:not(.hot) { opacity: 0.28; }
+.chart.has-hot .decision:not(.hot), .chart.has-hot .cp:not(.hot) { opacity: 0.28; }
 .chart .box.hot { fill: rgba(255, 107, 107, 0.34); }
 
 /* A ticket row (checkout, D-068): the sources and the list, then the timeline, the security
@@ -405,6 +410,7 @@ body {
 .tl-hatch-line { stroke: var(--accent); stroke-width: 1.6; opacity: 0.55; }
 .tl-chart { min-width: 0; height: calc(260px * var(--fs)); }  /* SECURITY_TIMELINE.bands.H */
 .tk-body .tl-chart { height: calc(304px * var(--fs)); }        /* TICKET_TIMELINE.bands.H: a lane more (D-089) */
+.tk-body.decisions .tl-chart { height: calc(172px * var(--fs)); }  /* DECISIONS_TIMELINE.bands.H: one lane (D-090) */
 .tl-svg { display: block; overflow: visible; user-select: none; }
 .tl-svg text { font-family: "Geist", system-ui, sans-serif; }
 /* The plot's ground and the gutter */
@@ -632,6 +638,10 @@ body {
 }
 .sb-tile.detect { grid-area: 2 / 1; }
 .sb-tile.fix { grid-area: 2 / 2; }
+/* The hackathon view has no time to detect (D-090): no tile, no chip, and the fix tile takes the row.
+   Hidden unless the snapshot says demo, so neither shows before the first one. */
+body:not([data-view="demo"]) :is(.sb-tile.detect, .sb-chip.detect) { display: none; }
+body:not([data-view="demo"]) .sb-tile.fix { grid-column: 1 / -1; }
 .sb-ring { position: relative; flex: none; width: calc(124px * var(--fs)); aspect-ratio: 1; }
 .sb-ring svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .sb-ring-track, .sb-ring-arc { fill: none; stroke-width: 10; }

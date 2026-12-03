@@ -53,7 +53,7 @@ from scripts.common.credentials import is_shared_env, resolve_card
 from scripts.common.flink import TERMINAL_PHASES, FlinkSession, wait_until_gone
 from scripts.common.lab_objects import drop_lab_objects
 from scripts.common.paths import get_project_root
-from scripts.common.topics import OUTPUT_TOPICS, PROGRESS_TOPIC, SOURCE_TOPICS, empty_topics
+from scripts.common.topics import INTERMEDIATE_TOPICS, OUTPUT_TOPICS, PROGRESS_TOPIC, SOURCE_TOPICS, empty_topics
 from scripts.reset import USE_CASES
 
 OPS_SIM_TOKENS = ("ops-sim", "opsgen.cli", "opsgen")
@@ -146,8 +146,12 @@ def main(argv: list[str] | None = None) -> None:
     problems += drop_lab_objects(session, label="aiops-reset")
     if not args.keep_source:
         problems += empty_topics(card, SOURCE_TOPICS, "Emptying the source topics...")
+    # Only demo/ creates the intermediate tables (D-090): one that is missing is skipped.
     problems += empty_topics(
-        card, (*OUTPUT_TOPICS, PROGRESS_TOPIC), "Emptying the output topics and the score (the tables stay)..."
+        card,
+        (*OUTPUT_TOPICS, PROGRESS_TOPIC),
+        "Emptying the output topics and the score (the tables stay)...",
+        skip_missing=INTERMEDIATE_TOPICS,
     )
 
     # Local generator state: its counters number past what the source topics hold, so it goes

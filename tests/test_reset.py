@@ -1,11 +1,13 @@
 """`uv run reset` (D-071): which statements it deletes, that nothing is dropped or emptied until
 they are gone, that the decision topics get a tombstone per live key instead of being emptied
-(D-076), and that the source topics, ops-sim and its state are never touched, nor the
-platform's progress INSERT and its table (D-076). `--use-case` cleans one use case only (D-079):
-its statements, its objects, its append topics and its decisions, which for web-gateway and
-payments are their own keys in remediation_decisions. Driven through `main(argv)`, or
-`tombstone_topics` directly, against a fake Flink session, a fake Kafka and an in-memory Schema
-Registry (the `install_fakes` fixture in tests/conftest.py), so no network is involved."""
+(D-076), that a missing intermediate topic is skipped (D-090), and that the source topics, ops-sim
+and its state are never touched, nor the platform's progress INSERT and its table (D-076).
+`--use-case` only tombstones one use case's decisions, which for web-gateway and payments are
+their own keys in remediation_decisions (D-079, D-090). `--topics` and `--prefix` empty a team's
+own topics and refuse the platform's, the internal ones and the decision tables (D-090). Driven
+through `main(argv)`, or `tombstone_topics` directly, against a fake Flink session, a fake Kafka
+and an in-memory Schema Registry (the `install_fakes` fixture in tests/conftest.py), so no network
+is involved."""
 
 import json
 import re
@@ -20,8 +22,15 @@ from confluent_kafka.serialization import MessageField, SerializationContext
 from opsgen.state import state_path
 from scripts import reset
 from scripts.common import topics
-from scripts.common.topics import DECISION_TOPICS, PROGRESS_TOPIC, SOURCE_TOPICS, tombstone_topics
-from scripts.reset import EMPTIED_TOPICS, OUTPUT_TOPICS, is_target, uses_lab_object, writes_output_table
+from scripts.common.topics import (
+    DECISION_TOPICS,
+    HACKATHON_READY_TOPIC,
+    INTERMEDIATE_TOPICS,
+    PROGRESS_TOPIC,
+    SOURCE_TOPICS,
+    tombstone_topics,
+)
+from scripts.reset import OUTPUT_TOPICS, is_target, uses_lab_object, writes_output_table
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -81,17 +90,21 @@ def test_the_output_topics_are_the_ten_the_labs_write():
 
 def test_the_decision_topics_are_the_three_upsert_tables_and_the_other_seven_are_emptied():
     # D-076: the decision tables are keyed upsert tables, so reset tombstones them; the other seven
-    # output topics are append tables, emptied with delete-records as before.
+    # output topics, the intermediate ones (D-090), are append tables, emptied with delete-records.
     assert DECISION_TOPICS == ("remediation_decisions", "ticket_decisions", "patch_decisions")
     assert set(DECISION_TOPICS) < set(OUTPUT_TOPICS)
-    assert EMPTIED_TOPICS == (
-        "service_error_rate",
-        "service_health",
-        "ticket_verdicts",
-        "ticket_triage",
-        "ticket_backlog",
-        "cve_findings",
-        "critical_cves",
+    assert (
+        INTERMEDIATE_TOPICS
+        == tuple(t for t in OUTPUT_TOPICS if t not in DECISION_TOPICS)
+        == (
+            "service_error_rate",
+            "service_health",
+            "ticket_verdicts",
+            "ticket_triage",
+            "ticket_backlog",
+            "cve_findings",
+            "critical_cves",
+        )
     )
 
 
@@ -225,14 +238,12 @@ def test_the_platform_team_ddl_is_not_a_target(table):
 
 def test_the_router_is_matched_by_its_inserts_though_it_names_no_agent():
     """D-089, spec decision 32: lab 5.2's router starts with EXECUTE STATEMENT SET and names no
-    agent, so only its INSERTs into ticket_triage and ticket_backlog make it a target: of the plain
-    reset and of checkout's, and of no other use case's."""
+    agent, so only its INSERTs into ticket_triage and ticket_backlog make it a target."""
     assert ROUTER.lstrip().startswith("--") and "\nEXECUTE STATEMENT SET\nBEGIN\n" in ROUTER
     assert not uses_lab_object(ROUTER)
     assert reset._insert_targets(ROUTER) == ["ticket_triage", "ticket_backlog"]
     assert writes_output_table(ROUTER, ("ticket_triage",)) and writes_output_table(ROUTER, ("ticket_backlog",))
     assert is_target(ROUTER)
-    assert [use_case for use_case in reset.USE_CASES if is_target(ROUTER, use_case)] == ["checkout"]
 
 
 PROGRESS_INSERT = (ROOT / "sql/insert_progress.sql").read_text()
@@ -254,9 +265,9 @@ def test_the_progress_insert_is_not_a_target(sql):
 
 def test_progress_is_in_none_of_the_topic_sets_reset_touches():
     # reset matches INSERTs into OUTPUT_TOPICS, tombstones DECISION_TOPICS and empties
-    # EMPTIED_TOPICS; the source topics are ops-sim's.
+    # INTERMEDIATE_TOPICS; the source topics are ops-sim's.
     assert PROGRESS_TOPIC == "progress"
-    for topics_ in (OUTPUT_TOPICS, DECISION_TOPICS, EMPTIED_TOPICS, SOURCE_TOPICS):
+    for topics_ in (OUTPUT_TOPICS, DECISION_TOPICS, INTERMEDIATE_TOPICS, SOURCE_TOPICS):
         assert PROGRESS_TOPIC not in topics_
 
 
@@ -421,13 +432,14 @@ def run(install_fakes, monkeypatch):
         use_case=None,
         registry=None,
         shared=False,
+        args=(),
     ):
         h = install_fakes(
             reset, statements=list(statements), stuck=stuck, topics=topics, records=records, registry=registry
         )
         if shared:  # the line a shared environment's deploy ends the card with (D-079)
             Path(h.card).write_text(Path(h.card).read_text() + "AIOPS_SHARED_ENV=1\n")
-        reset.main(["--creds", h.card, *(["--use-case", use_case] if use_case else [])])
+        reset.main(["--creds", h.card, *(["--use-case", use_case] if use_case else []), *args])
         return h
 
     return go
@@ -520,22 +532,25 @@ def test_deletes_then_drops_then_tombstones_the_decisions_then_empties_the_other
     assert [(topic, key, value) for topic, _, key, value in h.kafka.produced] == [
         (topic, f"{topic}-key".encode(), None) for topic in DECISION_TOPICS
     ]
-    assert sorted(h.admin.emptied) == sorted(EMPTIED_TOPICS)
+    assert sorted(h.admin.emptied) == sorted(INTERMEDIATE_TOPICS)
     assert [kind for kind, _ in h.events] == [
         "deleted",
         "deleted",
         *["tombstoned"] * len(DECISION_TOPICS),
-        *["emptied"] * len(EMPTIED_TOPICS),
+        *["emptied"] * len(INTERMEDIATE_TOPICS),
     ]
 
 
 def test_calls_each_helper_with_its_own_topics(install_fakes, monkeypatch):
     calls = []
     monkeypatch.setattr(reset, "tombstone_topics", lambda card, ts, heading: calls.append(("tombstone", ts)) or [])
-    monkeypatch.setattr(reset, "empty_topics", lambda card, ts, heading: calls.append(("empty", ts)) or [])
+    monkeypatch.setattr(
+        reset, "empty_topics", lambda card, ts, heading, skip_missing: calls.append(("empty", ts, skip_missing)) or []
+    )
     h = install_fakes(reset, topics=OUTPUT_TOPICS)
     reset.main(["--creds", h.card])
-    assert calls == [("tombstone", DECISION_TOPICS), ("empty", EMPTIED_TOPICS)]
+    # Only demo/ creates the intermediate topics (D-090): a missing one is skipped.
+    assert calls == [("tombstone", DECISION_TOPICS), ("empty", INTERMEDIATE_TOPICS, INTERMEDIATE_TOPICS)]
 
 
 def test_leaves_the_progress_insert_running_and_its_topic_alone(run):
@@ -565,7 +580,7 @@ def test_a_tombstone_that_is_not_delivered_is_a_problem_and_exits_nonzero(instal
     assert exit_.value.code == 1
     out = capsys.readouterr().out
     assert "reset finished with problems: could not tombstone every key of ticket_decisions" in out
-    assert sorted(h.admin.emptied) == sorted(EMPTIED_TOPICS)  # the rest still happened
+    assert sorted(h.admin.emptied) == sorted(INTERMEDIATE_TOPICS)  # the rest still happened
     assert "Next, run your statements again" not in out
 
 
@@ -580,7 +595,7 @@ def test_leaves_the_generator_state_alone_even_while_ops_sim_runs(install_fakes,
     h = install_fakes(reset, topics=(*SOURCE_TOPICS, *OUTPUT_TOPICS))
     reset.main(["--creds", h.card])
     assert path.read_text() == before
-    assert sorted(h.admin.emptied) == sorted(EMPTIED_TOPICS)
+    assert sorted(h.admin.emptied) == sorted(INTERMEDIATE_TOPICS)
 
 
 def test_a_statement_that_never_goes_away_means_nothing_is_dropped_or_emptied(install_fakes, monkeypatch, capsys):
@@ -604,7 +619,7 @@ def test_a_statement_that_never_goes_away_means_nothing_is_dropped_or_emptied(in
 
 def test_nothing_to_delete_still_drops_and_empties_and_exits_zero(run, capsys):
     h = run(statements=[statement("explore", "SELECT 1")])
-    assert sorted(h.admin.emptied) == sorted(EMPTIED_TOPICS)
+    assert sorted(h.admin.emptied) == sorted(INTERMEDIATE_TOPICS)
     assert h.session.submitted == DROPS
     assert not any(kind == "deleted" for kind, _ in h.events)
     assert "No statement writes" in capsys.readouterr().out
@@ -626,7 +641,7 @@ def test_a_drop_that_fails_is_a_problem_and_the_rest_still_happen(install_fakes,
     assert len(h.session.submitted) == 8
     assert f"  {failing}: FAILED" in out
     assert f"reset finished with problems: drop {failing}" in out
-    assert sorted(h.admin.emptied) == sorted(EMPTIED_TOPICS)
+    assert sorted(h.admin.emptied) == sorted(INTERMEDIATE_TOPICS)
     assert "Next, run your statements again" not in out
 
 
@@ -637,6 +652,21 @@ def test_a_missing_topic_is_reported_and_exits_nonzero(run, capsys):
     out = capsys.readouterr().out
     assert "Topic remediation_decisions: MISSING" in out
     assert "Topic service_health: cleared" in out
+
+
+def test_a_missing_intermediate_topic_is_skipped_without_a_word(run, capsys):
+    # D-090: only demo/ creates the seven intermediate tables. A hackathon environment holds the
+    # sources, the decision tables, progress and hackathon_ready.
+    h = run(
+        statements=[statement("health", HEALTH)],
+        topics=(*SOURCE_TOPICS, *DECISION_TOPICS, PROGRESS_TOPIC, HACKATHON_READY_TOPIC, "service_health"),
+    )
+    assert deleted(h) == {"health"}
+    assert h.admin.emptied == ["service_health"]  # the one that is there is still emptied
+    out = capsys.readouterr().out
+    assert "MISSING" not in out and "problems" not in out
+    assert not any(f"Topic {topic}" in out for topic in INTERMEDIATE_TOPICS if topic != "service_health")
+    assert "Next, run your statements again" in out
 
 
 def test_prints_each_deleted_statement_then_the_drops_then_what_was_tombstoned_and_emptied(run, capsys):
@@ -719,7 +749,7 @@ def test_help_explains_the_command(capsys):
     assert "Run" in out
 
 
-# --- reset --use-case: one use case's statements, objects, topics and decisions (D-079) --------
+# --- every lab statement under sql/: the plain reset deletes them all ---------------------------
 
 USE_CASES = ("web-gateway", "payments", "checkout", "code-security")
 
@@ -755,9 +785,8 @@ EVERY_STATEMENT = [
     ("unrelated-insert", "INSERT INTO other_table SELECT * FROM service_health"),
     ("decisions-of-no-agent", AGENT),  # an INSERT INTO remediation_decisions that names neither agent
 ]
-# Decision 16's table, by sql/ file. The two 4.3 INSERTs both write remediation_decisions: each
-# goes with the agent it names.
-SCOPED_TARGETS = {
+# The lab statements of each use case, by sql/ file.
+LAB_STATEMENTS = {
     "web-gateway": {"2.2_service_error_rate.sql", "4.2_release_agent.sql", "4.3_insert_release_agent.sql"},
     "payments": {"2.5_service_health.sql", "4.2_health_agent.sql", "4.3_insert_health_agent.sql"},
     "checkout": {
@@ -791,49 +820,22 @@ def test_the_statement_list_holds_every_sql_file_and_6_1_and_6_2_as_two():
     assert [re.search(r"^CREATE \w+", sql, re.MULTILINE).group() for sql in two] == ["CREATE CONNECTION", "CREATE TOOL"]
 
 
-def test_every_output_table_and_lab_object_is_one_use_cases_and_only_remediation_decisions_is_shared():
-    from scripts.common.lab_objects import LAB_OBJECT_NAMES
-
-    assert tuple(reset.USE_CASES) == USE_CASES
-    tables = [table for case in reset.USE_CASES.values() for table in case.tables]
-    assert sorted(tables) == sorted(set(OUTPUT_TOPICS) - {"remediation_decisions"})
-    shared = {name: case.shares for name, case in reset.USE_CASES.items() if case.shares}
-    assert shared == {"web-gateway": ("remediation_decisions",), "payments": ("remediation_decisions",)}
-    assert sorted(o for case in reset.USE_CASES.values() for o in case.objects) == sorted(LAB_OBJECT_NAMES)
-
-
-@pytest.mark.parametrize("use_case", USE_CASES)
-def test_a_use_case_targets_its_own_statements_among_every_statement_in_sql(use_case):
-    assert {name for name, sql in EVERY_STATEMENT if is_target(sql, use_case)} == SCOPED_TARGETS[use_case]
-
-
-def test_without_a_use_case_every_use_cases_statements_are_targets_and_one_that_names_no_agent_too():
-    every_use_case = set().union(*SCOPED_TARGETS.values())
+def test_the_plain_reset_targets_every_lab_statement_and_one_that_names_no_agent_too():
+    every_use_case = set().union(*LAB_STATEMENTS.values())
     assert {name for name, sql in EVERY_STATEMENT if is_target(sql)} == every_use_case | {"decisions-of-no-agent"}
 
 
-@pytest.mark.parametrize(
-    ("path", "owner"),
-    [("4.3_insert_release_agent.sql", "web-gateway"), ("4.3_insert_health_agent.sql", "payments")],
-)
-def test_each_4_3_insert_goes_to_the_use_case_of_the_agent_it_names_and_no_other(path, owner):
-    sql = (ROOT / "sql" / owner / path).read_text()
-    assert [use_case for use_case in USE_CASES if is_target(sql, use_case)] == [owner]
+# --- reset --use-case: that use case's decisions, and nothing else (D-079, D-090) ---------------
 
 
-@pytest.mark.parametrize(
-    "sql", [AGENT, "INSERT INTO remediation_decisions SELECT * FROM t, LATERAL TABLE(AI_RUN_AGENT('mine', 'x', 1))"]
-)
-def test_an_insert_into_remediation_decisions_that_names_neither_agent_is_no_use_cases(sql):
-    # Its decisions could be anyone's, so a scoped reset leaves it; the plain reset still deletes it.
-    assert [use_case for use_case in USE_CASES if is_target(sql, use_case)] == []
-    assert is_target(sql)
-
-
-@pytest.mark.parametrize("use_case", USE_CASES)
-def test_the_progress_insert_is_never_a_use_cases_target(use_case):
-    assert not is_target(PROGRESS_INSERT, use_case)
-    assert not is_target(PROGRESS_INSERT[PROGRESS_INSERT.index("INSERT INTO") :], use_case)
+def test_each_use_case_names_its_decision_table_and_only_web_gateway_and_payments_share_one():
+    assert tuple(reset.USE_CASES) == USE_CASES
+    assert {name: (case.decisions, case.shared) for name, case in reset.USE_CASES.items()} == {
+        "web-gateway": ("remediation_decisions", True),
+        "payments": ("remediation_decisions", True),
+        "checkout": ("ticket_decisions", False),
+        "code-security": ("patch_decisions", False),
+    }
 
 
 _TS = {"type": "long", "logicalType": "local-timestamp-millis"}  # a TIMESTAMP(3) (D-027)
@@ -862,52 +864,51 @@ def decision_key(sr, service: str, window_end: datetime) -> bytes:
     return ser(key, SerializationContext("remediation_decisions", MessageField.KEY))
 
 
+def every_decision(sr) -> dict[str, list[tuple[bytes, bytes]]]:
+    """One live decision of every use case: web-gateway's and payments' in remediation_decisions,
+    checkout's and code-security's in their own tables."""
+    return {
+        "remediation_decisions": [
+            (decision_key(sr, "web-gateway", W1), b"decision"),
+            (decision_key(sr, "payments", W1), b"decision"),
+        ],
+        "ticket_decisions": [(b"ticket", b"decision")],
+        "patch_decisions": [(b"finding", b"decision")],
+    }
+
+
 @pytest.mark.parametrize("use_case", USE_CASES)
-def test_a_scoped_reset_deletes_its_statements_and_leaves_every_other_one(run, registry, use_case):
-    h = run(statements=[statement(name, sql) for name, sql in EVERY_STATEMENT], use_case=use_case, registry=registry)
-    assert deleted(h) == SCOPED_TARGETS[use_case]
-    assert set(h.session.statements) == {name for name, _ in EVERY_STATEMENT} - SCOPED_TARGETS[use_case]
+def test_a_use_case_reset_only_tombstones_its_own_decisions(run, registry, capsys, use_case):
+    # D-090: no statement deleted, no agent dropped and no topic emptied. Teams name their own
+    # statements and tables, so reset can't find them by the labs' names.
+    records = every_decision(registry)
+    h = run(
+        statements=[statement(name, sql) for name, sql in EVERY_STATEMENT],
+        records=records,
+        use_case=use_case,
+        registry=registry,
+    )
+    assert deleted(h) == set()
+    assert set(h.session.statements) == {name for name, _ in EVERY_STATEMENT}
+    assert h.session.submitted == [] and h.admin.emptied == []
+    table = reset.USE_CASES[use_case].decisions
+    mine = [key for key, _ in records[table]]
+    if table == "remediation_decisions":  # only its own service_name's keys
+        mine = [decision_key(registry, use_case, W1)]
+    assert h.kafka.produced == [(table, 0, key, None) for key in mine]
+    assert {kind for kind, _ in h.events} == {"tombstoned"}
+    out = capsys.readouterr().out
+    assert "Next, run" not in out and ".sql" not in out  # no lab files to run again
+    flat = " ".join(out.split())
+    assert f"progress takes them back out: the {use_case} row's correct" in flat
+    assert "No statement was deleted" in flat
 
 
-@pytest.mark.parametrize(
-    ("use_case", "drops"),
-    [
-        ("web-gateway", ["DROP AGENT IF EXISTS `release_agent`;"]),
-        ("payments", ["DROP AGENT IF EXISTS `health_agent`;"]),
-        (
-            "checkout",
-            [
-                "DROP AGENT IF EXISTS `p1_ticket_classifier`;",
-                "DROP AGENT IF EXISTS `ticket_responder`;",
-                "DROP AGENT IF EXISTS `non_p1_ticket_classifier`;",
-            ],
-        ),
-        (
-            # D-070's order: the agent uses the tool, and the tool the connection.
-            "code-security",
-            [
-                "DROP AGENT IF EXISTS `security_agent`;",
-                "DROP TOOL IF EXISTS `patch_agent_tool`;",
-                "DROP CONNECTION IF EXISTS `patch_agent_connection`;",
-            ],
-        ),
-    ],
-)
-def test_a_scoped_reset_drops_its_own_objects_in_order(run, registry, use_case, drops):
-    assert run(use_case=use_case, registry=registry).session.submitted == drops
-
-
-@pytest.mark.parametrize(
-    ("use_case", "emptied"),
-    [
-        ("web-gateway", ["service_error_rate"]),
-        ("payments", ["service_health"]),
-        ("checkout", ["ticket_verdicts", "ticket_triage", "ticket_backlog"]),
-        ("code-security", ["cve_findings", "critical_cves"]),
-    ],
-)
-def test_a_scoped_reset_empties_its_own_append_topics_only(run, registry, use_case, emptied):
-    assert run(use_case=use_case, registry=registry).admin.emptied == emptied
+@pytest.mark.parametrize("args", [["--use-case", "checkout"], ["--topics", "team-x"], ["--prefix", "team-"]])
+def test_a_scoped_reset_never_connects_to_flink(install_fakes, monkeypatch, args):
+    h = install_fakes(reset, topics=(*DECISION_TOPICS, "team-x"))
+    monkeypatch.setattr(reset, "FlinkSession", lambda _card: pytest.fail("a scoped reset needs no Flink session"))
+    reset.main(["--creds", h.card, *args])
 
 
 @pytest.mark.parametrize(
@@ -961,21 +962,17 @@ def test_a_key_that_does_not_decode_is_a_problem_and_nothing_in_that_topic_is_to
     assert "  Topic remediation_decisions: failed (" in capsys.readouterr().out
 
 
-def test_a_scoped_reset_deletes_then_drops_then_tombstones_then_empties(run, registry):
-    records = {"remediation_decisions": [(decision_key(registry, "web-gateway", W1), b"decision")]}
-    release = (ROOT / "sql/web-gateway/4.3_insert_release_agent.sql").read_text()
-    h = run(
-        statements=[statement("errors", ERRORS), statement("release", release)],
-        records=records,
-        use_case="web-gateway",
-        registry=registry,
-    )
-    assert [kind for kind, _ in h.events] == ["deleted", "deleted", "tombstoned", "emptied"]
-    assert h.session.submitted == ["DROP AGENT IF EXISTS `release_agent`;"]
+def test_a_use_case_reset_whose_decision_table_is_missing_is_a_problem(run, capsys):
+    with pytest.raises(SystemExit) as exit_:
+        run(use_case="checkout", topics=SOURCE_TOPICS)
+    assert exit_.value.code == 1
+    out = capsys.readouterr().out
+    assert "Topic ticket_decisions: MISSING" in out
+    assert "reset finished with problems: topic ticket_decisions is missing" in out
 
 
 @pytest.mark.parametrize("use_case", USE_CASES)
-def test_a_scoped_reset_leaves_the_sources_the_progress_insert_and_its_table_alone(run, registry, use_case):
+def test_a_use_case_reset_leaves_the_sources_the_progress_insert_and_its_table_alone(run, registry, use_case):
     h = run(
         statements=[statement("insert-progress", PROGRESS_INSERT)],
         topics=(*SOURCE_TOPICS, *OUTPUT_TOPICS, PROGRESS_TOPIC),
@@ -984,103 +981,161 @@ def test_a_scoped_reset_leaves_the_sources_the_progress_insert_and_its_table_alo
         registry=registry,
     )
     assert deleted(h) == set()
-    assert not set(h.admin.emptied) & {*SOURCE_TOPICS, PROGRESS_TOPIC}
+    assert h.admin.emptied == []
     assert h.kafka.produced == []
 
 
-def test_a_scoped_reset_says_whose_statements_it_deletes(run, registry, capsys):
-    run(statements=[statement("responder", RESPONDER)], use_case="checkout", registry=registry)
-    run(use_case="web-gateway", registry=registry)
-    out = " ".join(capsys.readouterr().out.split())
-    assert (
-        "Deleting 1 checkout statement(s) that write ticket_verdicts, ticket_triage, ticket_backlog or "
-        "ticket_decisions, or use p1_ticket_classifier, ticket_responder or non_p1_ticket_classifier:" in out
-    )
-    assert "No web-gateway statement writes service_error_rate, or uses release_agent." in out
+# --- reset --topics and --prefix: a team's own topics, records only (D-090) ---------------------
+
+# A hackathon environment: the platform's topics, a few a team made, and Confluent's internal ones.
+TEAM_TOPICS = ("team-checkout-verdicts", "team-checkout-triage", "team-payments-health", "my-team-checkout-copy")
+HACKATHON_TOPICS = (
+    *SOURCE_TOPICS,
+    *DECISION_TOPICS,
+    PROGRESS_TOPIC,
+    HACKATHON_READY_TOPIC,
+    *TEAM_TOPICS,
+    "_confluent-command",
+)
 
 
-def test_a_stuck_scoped_reset_says_to_run_it_again_with_its_use_case(install_fakes, monkeypatch, capsys):
-    monkeypatch.setattr(reset, "WAIT_TIMEOUT_SECONDS", 0.05)
-    monkeypatch.setattr(reset, "POLL_SECONDS", 0.01)
-    h = install_fakes(reset, statements=[statement("errors", ERRORS)], stuck=("errors",), topics=OUTPUT_TOPICS)
+def scoped(run, *args, **kw):
+    return run(topics=kw.pop("topics", HACKATHON_TOPICS), args=args, **kw)
+
+
+def refused(run, *args, **kw) -> str:
+    """Run a scoped reset that must refuse; return its message, flattened. `sys.exit(message)`
+    exits with status 1 and prints the message on stderr."""
     with pytest.raises(SystemExit) as exit_:
-        reset.main(["--creds", h.card, "--use-case", "web-gateway"])
-    assert exit_.value.code == 1
-    assert h.session.submitted == [] and h.admin.emptied == []
-    assert "then run `uv run reset --use-case web-gateway` again" in capsys.readouterr().out
+        scoped(run, *args, **kw)
+    assert isinstance(exit_.value.code, str), f"exited with {exit_.value.code!r}, not a refusal"
+    return " ".join(exit_.value.code.split())
 
 
-# The files the scoped next steps name, in lab order: CREATE before INSERT.
-SCOPED_FILES = {
-    "web-gateway": ("2.2_service_error_rate.sql", "4.2_release_agent.sql", "4.3_insert_release_agent.sql"),
-    "payments": ("2.5_service_health.sql", "4.2_health_agent.sql", "4.3_insert_health_agent.sql"),
-    "checkout": (
-        "5.1.0_p1_ticket_classifier.sql",
-        "5.1.1_non_p1_ticket_classifier.sql",
-        "5.1.2_insert_p1_ticket_classifier.sql",
-        "5.1.3_insert_non_p1_ticket_classifier.sql",
-        "5.2_ticket_triage_and_backlog.sql",
-        "5.3.0_ticket_responder.sql",
-        "5.3.1_insert_ticket_responder.sql",
-    ),
-    "code-security": (
-        "6.1_cve_findings_and_critical_cves.sql",
-        "6.2_patch_agent_tool.sql",
-        "6.3_security_agent.sql",
-        "6.4_insert_security_agent.sql",
-    ),
-}
-
-
-@pytest.mark.parametrize("use_case", USE_CASES)
-def test_the_scoped_next_steps_name_the_use_case_its_files_in_lab_order_and_its_score(run, registry, capsys, use_case):
-    run(use_case=use_case, registry=registry)
-    out = capsys.readouterr().out
-    tail = out[out.index("Next, run") :]
-    flat = " ".join(tail.split())
-    assert f"Next, run {use_case}'s statements again" in flat and "CREATE before INSERT" in flat
-    steps = [tail.index(f) for f in SCOPED_FILES[use_case]]
-    assert steps == sorted(steps)
-    named = set(re.findall(r"\b\d\.\d(?:\.\d)?_\w+\.sql\b", tail))
-    assert named == set(SCOPED_FILES[use_case])  # and no other use case's
-    assert all(any((ROOT / "sql").rglob(name)) for name in named)
-    # Decision 17: its row in the score drops back, then climbs as the replay comes through.
-    assert f"The {use_case} row in the score drops back" in flat and "climb" in flat
-
-
-def test_the_code_security_next_steps_want_the_patch_agent_up_before_6_2(run, registry, capsys):
-    run(use_case="code-security", registry=registry)
-    out = capsys.readouterr().out
-    tail = out[out.index("Next, run") :]
-    assert tail.index("uv run patch-agent") < tail.index("6.2_patch_agent_tool.sql")
-    assert "6.4 writes FAILED for every replayed finding" in " ".join(tail.split())
-
-
-# --- a shared environment: code-security's reset is the same as anywhere (D-085) -----------------
-# The team creates lab 6.2's connection there too, so the scoped reset deletes the statement that
-# created it and drops it, and the next steps say to run 6.2's connection and tool again.
-
-
-@pytest.mark.parametrize("shared", [False, True])
-def test_code_security_reset_deletes_and_drops_the_connection_in_any_environment(run, registry, capsys, shared):
-    mine = [statement(name, sql) for name, sql in EVERY_STATEMENT if name in SCOPED_TARGETS["code-security"]]
-    h = run(
-        statements=[*mine, statement("responder", RESPONDER)],
-        use_case="code-security",
-        shared=shared,
-        registry=registry,
+def test_topics_empties_the_named_topics_and_nothing_else(run, capsys):
+    h = scoped(
+        run,
+        "--topics",
+        "team-checkout-triage, team-payments-health",
+        statements=[statement(name, sql) for name, sql in EVERY_STATEMENT],
+        records={"ticket_decisions": [(b"k", b"decision")]},
     )
-    assert deleted(h) == SCOPED_TARGETS["code-security"]
-    assert set(h.session.statements) == {"responder"}
-    assert h.session.submitted == [
-        "DROP AGENT IF EXISTS `security_agent`;",
-        "DROP TOOL IF EXISTS `patch_agent_tool`;",
-        "DROP CONNECTION IF EXISTS `patch_agent_connection`;",
-    ]
+    assert h.admin.emptied == ["team-checkout-triage", "team-payments-health"]
+    # No statement deleted, no agent dropped, no decision tombstoned.
+    assert deleted(h) == set() and h.session.submitted == [] and h.kafka.produced == []
+    assert "No statement was deleted" in capsys.readouterr().out
+
+
+def test_prefix_is_a_plain_startswith_against_the_clusters_topics(run):
+    h = scoped(run, "--prefix", "team-checkout")
+    # Sorted, and not my-team-checkout-copy, whose name only contains the prefix.
+    assert h.admin.emptied == ["team-checkout-triage", "team-checkout-verdicts"]
+
+
+def test_topics_and_prefix_together_empty_both_each_once(run):
+    h = scoped(run, "--topics", "team-payments-health,team-checkout-triage", "--prefix", "team-checkout")
+    assert h.admin.emptied == ["team-payments-health", "team-checkout-triage", "team-checkout-verdicts"]
+
+
+def test_a_scoped_reset_warns_first_then_lists_the_topics_then_empties_them(run, capsys):
+    scoped(run, "--prefix", "team-checkout")
     out = capsys.readouterr().out
-    assert "patch_agent_connection: dropped" in out and "patch_agent_connection: kept" not in out
-    flat = " ".join(out[out.index("Next, run") :].split())
-    assert "6.2's connection and tool with its tunnel URL (6.2_patch_agent_tool.sql)" in flat
+    flat = " ".join(out.split())
+    assert (
+        "This reset deletes no statement and drops no agent, so stop your own statements first: a running INSERT "
+        "writes into an emptied topic again" in flat
+    )
+    assert "The topic(s) to empty: team-checkout-triage, team-checkout-verdicts." in out
+    positions = [
+        out.index("Using credential card"),
+        out.index("stop your own statements first"),
+        out.index("The topic(s) to empty"),
+        out.index("Emptying your topics"),
+        out.index("Topic team-checkout-triage: cleared"),
+        out.index("Topic team-checkout-verdicts: cleared"),
+    ]
+    assert positions == sorted(positions)
+
+
+@pytest.mark.parametrize("topic", [*SOURCE_TOPICS, PROGRESS_TOPIC, HACKATHON_READY_TOPIC, "_confluent-command"])
+def test_topics_refuses_the_platforms_topics_and_internal_ones_and_does_nothing(run, registry, topic):
+    message = refused(run, "--topics", f"team-checkout-triage,{topic}", use_case="checkout", registry=registry)
+    assert message.startswith("Error: reset won't empty these topics, so it emptied and tombstoned nothing:")
+    assert f" {topic}: " in message
+
+
+@pytest.mark.parametrize("topic", DECISION_TOPICS)
+def test_topics_refuses_a_decision_table_and_points_to_use_case(run, topic):
+    message = refused(run, "--topics", topic)
+    assert f"{topic}: a decision table." in message
+    assert "`uv run reset --use-case <web-gateway|payments|checkout|code-security>`" in message
+
+
+@pytest.mark.parametrize(
+    ("prefix", "named"),
+    [
+        ("service_", ["service_metrics", "service_deployments"]),  # two input topics
+        ("pro", ["progress"]),
+        ("hack", ["hackathon_ready"]),
+        ("_", ["_confluent-command"]),
+        ("ticket_", ["ticket_decisions"]),
+        ("", ["service_metrics", "progress", "_confluent-command", "patch_decisions"]),  # every topic
+    ],
+)
+def test_prefix_refuses_when_it_matches_a_protected_topic(run, registry, prefix, named):
+    message = refused(run, "--prefix", prefix, use_case="checkout", records=every_decision(registry), registry=registry)
+    assert message.startswith("Error: reset won't empty these topics, so it emptied and tombstoned nothing:")
+    assert all(topic in message for topic in named)
+
+
+def test_a_refusal_comes_before_anything_is_tombstoned_or_emptied(install_fakes, registry):
+    h = install_fakes(reset, topics=HACKATHON_TOPICS, records=every_decision(registry), registry=registry)
+    with pytest.raises(SystemExit) as exit_:
+        reset.main(["--creds", h.card, "--use-case", "checkout", "--topics", "team-checkout-triage,progress"])
+    assert isinstance(exit_.value.code, str)
+    assert h.events == [] and h.kafka.produced == [] and h.admin.emptied == []
+
+
+def test_a_prefix_that_matches_nothing_says_so_and_does_nothing(install_fakes, registry):
+    h = install_fakes(reset, topics=HACKATHON_TOPICS, records=every_decision(registry), registry=registry)
+    for argv in (["--prefix", "nobody-"], ["--prefix", "team-*"], ["--use-case", "checkout", "--prefix", "nobody-"]):
+        with pytest.raises(SystemExit) as exit_:
+            reset.main(["--creds", h.card, *argv])
+        assert exit_.value.code == (
+            f"Error: no topic starts with `{argv[-1]}`, so reset emptied and tombstoned nothing."
+        )
+    assert h.events == []
+
+
+def test_a_named_topic_that_does_not_exist_says_so_and_does_nothing(run):
+    message = refused(run, "--topics", "team-checkout-triage,team-checkout-typo")
+    assert message == "Error: there is no topic team-checkout-typo, so reset emptied and tombstoned nothing."
+
+
+def test_use_case_and_prefix_together_tombstone_its_decisions_then_empty_its_topics(run, registry, capsys):
+    # The spec's example: `reset --use-case checkout --prefix team-checkout`.
+    h = scoped(
+        run, "--prefix", "team-checkout", use_case="checkout", records=every_decision(registry), registry=registry
+    )
+    assert h.kafka.produced == [("ticket_decisions", 0, b"ticket", None)]
+    assert h.admin.emptied == ["team-checkout-triage", "team-checkout-verdicts"]
+    assert [kind for kind, _ in h.events] == ["tombstoned", "emptied", "emptied"]
+    assert deleted(h) == set() and h.session.submitted == []
+    flat = " ".join(capsys.readouterr().out.split())
+    assert "Deleting checkout's decisions with a tombstone" in flat and "the checkout row's correct" in flat
+
+
+@pytest.mark.parametrize("args", [["--topics", "team-checkout-triage"], ["--prefix", "team-checkout"]])
+def test_topics_and_prefix_go_ahead_on_a_shared_card_without_presenter(run, args):
+    h = scoped(run, *args, shared=True, statements=[statement("health", HEALTH)])
+    assert "team-checkout-triage" in h.admin.emptied
+    assert deleted(h) == set()
+
+
+def test_an_empty_topics_list_is_still_a_scoped_reset_not_the_plain_one(run):
+    # `--topics ""` names nothing: it must never fall through to deleting every lab statement.
+    h = scoped(run, "--topics", "", statements=[statement("health", HEALTH)])
+    assert deleted(h) == set() and h.session.submitted == [] and h.events == []
 
 
 def test_help_lists_use_case_and_its_four_values(capsys):
@@ -1089,6 +1144,7 @@ def test_help_lists_use_case_and_its_four_values(capsys):
     assert exit_.value.code == 0
     out = " ".join(capsys.readouterr().out.split())
     assert "--use-case {web-gateway,payments,checkout,code-security}" in out
+    assert "--topics A,B,C" in out and "--prefix P" in out
 
 
 def test_an_unknown_use_case_is_rejected_with_the_four_choices(capsys):

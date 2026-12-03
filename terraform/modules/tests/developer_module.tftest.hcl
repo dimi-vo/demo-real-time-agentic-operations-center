@@ -67,13 +67,13 @@ run "the_workshop_is_built_in_the_developers_environment" {
 
   assert {
     condition = (
-      length(output.flink_statements) == 20 &&
+      length(output.flink_statements) == 13 &&
       alltrue([
         for s in values(output.flink_statements) :
         s.catalog == confluent_environment.main.display_name && s.database == "RIVER-OOPS-DEMO-CLUSTER"
       ])
     )
-    error_message = "the developer's stack must pass through the workshop's 20 statements, each in the developer's own environment and its cluster"
+    error_message = "the developer's stack must pass through the workshop's 13 statements (no intermediate tables by default, D-090), each in the developer's own environment and its cluster"
   }
 
   assert {

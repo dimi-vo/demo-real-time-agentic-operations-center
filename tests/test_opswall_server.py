@@ -1,20 +1,24 @@
 """/healthz reports the state; /ws pushes a snapshot on connect; /static serves no-store;
-/data-flow serves the diagram."""
+/data-flow serves the diagram. Then the view (D-090): `ops-wall` serves the hackathon view,
+`--demo` the demo view, today's wall, which the tests above are about."""
 
 from __future__ import annotations
 
 import json
+import re
+import sys
 
 import pytest
 from fastapi.testclient import TestClient
 
+from scripts.opswall import app as opswall_app
 from scripts.opswall.server import DATA_FLOW, create_app
 from scripts.opswall.state import OpsWallState
 
 
 @pytest.fixture
 def client():
-    state = OpsWallState()
+    state = OpsWallState(demo=True)  # today's wall is the demo view (D-090)
     app = create_app(state)
     with TestClient(app) as c:
         c.app.state.state = state  # stash so tests can poke the backing store
@@ -103,3 +107,46 @@ def test_websocket_sends_a_snapshot_on_connect(client):
                      for name in ("web-gateway", "payments", "checkout", "Code security incidents")],
             "total": {**zeros, **no_medians},
         }
+
+
+# --- the view (D-090) -------------------------------------------------------------------------
+
+
+def test_the_hackathon_views_snapshot_says_so_and_its_metric_rows_carry_decisions_not_blocks():
+    with TestClient(create_app(OpsWallState())) as c, c.websocket_connect("/ws") as ws:
+        snap = json.loads(ws.receive_text())
+    assert snap["view"] == "hackathon"
+    metric = [s for s in snap["services"] if s["row"] not in ("tickets", "security")]
+    assert [(s["name"], s["row"]) for s in metric] == [("web-gateway", "releases"), ("payments", "metrics")]
+    for s in metric:
+        assert (s["decisions"], s["status"], s["statusText"]) == ([], "neutral", "Watching")
+        assert not {"blocks", "groundTruth", "windows"} & set(s)
+
+
+def test_the_demo_views_snapshot_says_so(client):
+    c, _ = client
+    with c.websocket_connect("/ws") as ws:
+        assert json.loads(ws.receive_text())["view"] == "demo"
+
+
+def test_the_data_flow_link_is_hidden_until_a_demo_snapshot_shows_it(client):
+    # docs/data-flow.html draws the reference pipeline: the hackathon view, the default, has no link
+    # to it. The page reveals it once a snapshot says "demo" (opswall.js, render()).
+    c, _ = client
+    [link] = re.findall(r'<a [^>]*id="diagram-link"[^>]*>', c.get("/").text)
+    assert re.search(r"\shidden[\s>]", link)
+
+
+@pytest.mark.parametrize(("argv", "demo", "view"), [([], False, "hackathon"), (["--demo"], True, "demo")])
+def test_the_wall_is_the_hackathon_view_unless_demo_is_given(monkeypatch, argv, demo, view):
+    served, states = [], []
+    monkeypatch.setattr(sys, "argv", ["ops-wall", "--no-browser", *argv])
+    monkeypatch.setattr(opswall_app, "load_card", lambda creds: ("card.env", {}))
+    monkeypatch.setattr(opswall_app, "start_threads", lambda state, card, stop: states.append(state) or [])
+    monkeypatch.setattr(opswall_app.uvicorn, "run", lambda app, **kw: served.append(app))
+    opswall_app.main()
+    [app], [state] = served, states
+    assert app.title == "Ops wall"
+    assert state.demo is demo  # the consumer reads the view off the state: 9 topics or 13
+    with TestClient(app) as c, c.websocket_connect("/ws") as ws:
+        assert json.loads(ws.receive_text())["view"] == view

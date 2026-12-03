@@ -12,8 +12,9 @@ output "cluster_id" {
   value = module.workshop_stack.cluster_id
 }
 
-# The statements' name, catalog, database, pool, principal and SQL, by key: the sixteen
-# tables, the model and the progress INSERT always (D-076), the labs' statements only with
+# The statements' name, catalog, database, pool, principal and SQL, by key: the input and
+# decision tables, progress, the model and the progress INSERT always (D-076), the seven
+# intermediate tables only with intermediate_tables (D-090), the labs' statements only with
 # deploy_labs (D-069).
 output "flink_statements" {
   value = module.workshop_stack.flink_statements

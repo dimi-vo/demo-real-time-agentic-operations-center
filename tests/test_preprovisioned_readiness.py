@@ -1,5 +1,6 @@
 """Readiness check behaviour: table check uses one Flink `SHOW TABLES`, both table and
-model errors surface with `?` instead of being mistaken for "missing" (D-020)."""
+model errors surface with `?` instead of being mistaken for "missing" (D-020), and the seven
+intermediate tables are not expected (D-090)."""
 
 from __future__ import annotations
 
@@ -8,6 +9,7 @@ from pathlib import Path
 import pytest
 import requests
 
+from scripts.common.topics import DECISION_TOPICS, INTERMEDIATE_TOPICS, OUTPUT_TOPICS
 from scripts.preprovisioned import provision
 
 CARD_FIELDS = {
@@ -97,13 +99,11 @@ def test_model_check_error_surfaces(monkeypatch, capsys, card_path):
     assert "500" in out
 
 
-def test_the_two_output_tables_are_checked_and_a_missing_one_names_the_platform_team(
-    monkeypatch, capsys, card_path
-):
+def test_the_decision_tables_are_checked_and_a_missing_one_names_the_platform_team(monkeypatch, capsys, card_path):
     _patch(monkeypatch, tables=provision.SOURCE_TABLES, model=True)
     assert provision._verify_ready(card_path.parent, card_path) is False
     out = capsys.readouterr().out
-    for table in ("service_health", "remediation_decisions"):
+    for table in ("remediation_decisions", "ticket_decisions", "patch_decisions"):
         assert f"✗ table {table} is missing — ask your platform team to re-run their apply." in out
     for table in provision.SOURCE_TABLES:
         assert f"✓ table {table}" in out
@@ -128,45 +128,58 @@ def test_the_ticket_cve_and_answer_key_source_tables_are_checked_too():
     )
 
 
-def test_the_ticket_and_cve_output_tables_are_checked_too():
-    # D-089: lab 5.1's two lanes fill ticket_verdicts and lab 5.2's router ticket_triage and
-    # ticket_backlog; D-073: lab 5.3 fills ticket_decisions; D-070 and D-088: lab 6.1 fills
-    # cve_findings and critical_cves and lab 6.4 patch_decisions. Terraform creates all seven.
-    assert provision.OUTPUT_TABLES == (
-        "service_error_rate",
-        "service_health",
-        "remediation_decisions",
-        "ticket_verdicts",
-        "ticket_triage",
-        "ticket_backlog",
-        "ticket_decisions",
-        "cve_findings",
-        "critical_cves",
-        "patch_decisions",
-    )
+def test_the_three_decision_tables_are_checked_too():
+    # Every team's architecture ends in its decision table (D-090): the section 4 agents'
+    # remediation_decisions, checkout's ticket_decisions (D-073) and code-security's
+    # patch_decisions (D-070). Terraform creates all three in every environment.
+    assert provision.DECISION_TABLES == ("remediation_decisions", "ticket_decisions", "patch_decisions")
 
 
 def test_the_progress_table_is_checked_too():
     # D-076: Terraform creates progress, the running score, with the other tables and starts the
     # INSERT that fills it, so a missing one means the apply never finished.
     assert provision.PROGRESS_TABLE == "progress"
-    assert provision.PLATFORM_TABLES == (*provision.SOURCE_TABLES, *provision.OUTPUT_TABLES, "progress")
-    assert len(provision.PLATFORM_TABLES) == 16
+    assert provision.PLATFORM_TABLES == (*provision.SOURCE_TABLES, *provision.DECISION_TABLES, "progress")
+    assert len(provision.PLATFORM_TABLES) == 9
 
 
-def test_a_missing_ticket_output_table_names_the_platform_team(monkeypatch, capsys, card_path):
-    present = tuple(t for t in provision.PLATFORM_TABLES if t != "ticket_triage")
-    _patch(monkeypatch, tables=present, model=True)
-    assert provision._verify_ready(card_path.parent, card_path) is False
+def test_the_intermediate_topics_are_the_seven_output_topics_that_are_not_decisions():
+    # D-090: the tables between the inputs and the decision tables, in OUTPUT_TOPICS' order.
+    assert INTERMEDIATE_TOPICS == (
+        "service_error_rate",
+        "service_health",
+        "ticket_verdicts",
+        "ticket_triage",
+        "ticket_backlog",
+        "cve_findings",
+        "critical_cves",
+    )
+    assert INTERMEDIATE_TOPICS == tuple(t for t in OUTPUT_TOPICS if t not in DECISION_TOPICS)
+
+
+def test_no_intermediate_table_is_checked():
+    # D-090: Terraform creates the seven only in demo/, so no other environment would ever have them.
+    assert not set(provision.PLATFORM_TABLES) & set(INTERMEDIATE_TOPICS)
+    assert "hackathon_ready" not in provision.PLATFORM_TABLES  # not checked today either
+
+
+def test_an_environment_without_the_intermediate_tables_is_ready(monkeypatch, capsys, card_path):
+    # A participant's environment (D-090): the inputs, the decision tables and progress, nothing
+    # in between.
+    _patch(monkeypatch, tables=(*provision.PLATFORM_TABLES, "hackathon_ready"), model=True)
+    assert provision._verify_ready(card_path.parent, card_path) is True
     out = capsys.readouterr().out
-    assert "✗ table ticket_triage is missing — ask your platform team to re-run their apply." in out
-    assert "✓ table ticket_verdicts" in out
+    assert "✗" not in out and "?" not in out
+    for table in INTERMEDIATE_TOPICS:
+        assert f"table {table}" not in out
 
 
-@pytest.mark.parametrize("missing", ["cve_scans", "answer_key", "critical_cves", "patch_decisions", "progress"])
-def test_a_missing_cve_table_names_the_platform_team(monkeypatch, capsys, card_path, missing):
-    # D-070: the three section 6 tables come from the same apply as the others, and so do the
-    # answer key and the progress table that score them (D-076).
+@pytest.mark.parametrize(
+    "missing", ["cve_scans", "answer_key", "remediation_decisions", "ticket_decisions", "patch_decisions", "progress"]
+)
+def test_a_missing_platform_table_names_the_platform_team(monkeypatch, capsys, card_path, missing):
+    # D-070: the section 6 tables come from the same apply as the others, and so do the answer key
+    # and the progress table that score them (D-076).
     present = tuple(t for t in provision.PLATFORM_TABLES if t != missing)
     _patch(monkeypatch, tables=present, model=True)
     assert provision._verify_ready(card_path.parent, card_path) is False
