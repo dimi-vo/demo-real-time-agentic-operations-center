@@ -516,11 +516,11 @@ body {
   background: var(--blue); opacity: 0;
 }
 .ag-packet[data-flag="yes"] { background: var(--accent); }
-.ag-view {
+.ag-view, .mt-view {
   height: calc(240px * var(--fs));
   -webkit-mask-image: linear-gradient(#000 75%, transparent); mask-image: linear-gradient(#000 75%, transparent);
 }
-.ag-row {
+.ag-row, .mt-row {
   --fresh: #5C626C;
   height: calc(40px * var(--fs)); padding: 0 14px; display: flex; align-items: center; border-bottom: 1px solid var(--raised);
 }
@@ -534,6 +534,20 @@ body {
 .ag-json .flag { color: var(--accent); font-weight: 700; }
 /* A new window's line waits for its packet, then fades in as the lines slide down. */
 .ag-row.fresh { animation: ifresh 3s ease-out .6s backwards; }
+
+/* A metrics row (payments in the hackathon view, D-090): the service, the line on to its raw
+   records, which share the windows' lines above. A new record waits for its packet (a release's,
+   about a second down the line), then fades in as the lines slide down. */
+.mt-source { flex: 0 0 auto; position: relative; }
+.mt-label {
+  position: absolute; top: 48px; left: -25px; width: 90px; text-align: center;
+  font-family: var(--mono); font-size: calc(11px * var(--fs)); color: var(--text-soft); white-space: nowrap;
+}
+.mt-packet {
+  position: absolute; top: -4px; left: 0; width: 8px; height: 8px; border-radius: 2px;
+  background: var(--blue); opacity: 0;
+}
+.mt-row.fresh { animation: ifresh 3s ease-out .95s backwards; }
 
 /* The design's animations: the ambient flow, a new ticket's dot, ring, push and fade. Each
    comes in -a/-b twins so the page can start it again. */
@@ -593,6 +607,9 @@ body {
 @keyframes jpushB { from { transform: translateY(calc(-40px * var(--fs))); } to { transform: translateY(0); } }
 .jpush-a { animation: jpushA .6s cubic-bezier(.2, .8, .2, 1) .6s backwards; }
 .jpush-b { animation: jpushB .6s cubic-bezier(.2, .8, .2, 1) .6s backwards; }
+/* A raw record's push (D-090): a window's line height, after a release's packet */
+.mpush-a { animation: jpushA .7s cubic-bezier(.2, .8, .2, 1) .95s backwards; }
+.mpush-b { animation: jpushB .7s cubic-bezier(.2, .8, .2, 1) .95s backwards; }
 
 /* The scoreboard above the rows (D-076, D-081, D-083): a heading with the connection's pill, then
    the team leaderboard, a card per use case, with the Total beside it on the right: its hero card
@@ -847,6 +864,6 @@ html.diagram-open { overflow: hidden; }
   .flow, .flowc, .pkt-a, .pkt-b, .merge-a, .merge-b, .ring-a, .ring-b, .push-a, .push-b, .tk-row.fresh,
   .travel-a, .travel-b, .rpush-a, .rpush-b, .rl-row.fresh, .rback-a, .rback-b,
   .fill-a, .fill-b, .flush-a, .flush-b, .out-a, .out-b, .jpush-a, .jpush-b, .ag-row.fresh,
-  .sc-row.fresh, .tl-cap, .tl-chip-dot { animation: none; }
+  .sc-row.fresh, .tl-cap, .tl-chip-dot, .mpush-a, .mpush-b, .mt-row.fresh { animation: none; }
   .src-box, .tl-pill, .cp { transition: none; }
 }

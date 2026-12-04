@@ -6049,6 +6049,8 @@ branches that mattered:
 - **The wall's hackathon view:**
   - It reads nine topics and draws nothing from `answer_key` but the remediate medians.
   - Metric rows get a mark per decision instead of detection blocks.
+  - Payments' row shows its raw `service_metrics` records where its windows were, every 5th
+    second's, with a packet and a push per record, as web-gateway's Releases list has.
   - Checkout has one "Decisions" lane, and security no open runs.
   - No time-to-detect, and no data-flow link.
 - **Checkout's medians:** they cover every truly HIGH ticket, any priority, in both views.

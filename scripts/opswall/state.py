@@ -157,8 +157,8 @@ its running version, Releases list and threshold line; it adds a **decision mark
 ``remediation_decisions`` record at its ``window_end`` (a tombstone removes it), with the action,
 target, reason and agent for its tooltip. Its status is the latest fix's, as the demo view words
 it, for 120 s after it was written, and otherwise ``NEUTRAL_STATUS``: never "Healthy" or "Anomaly
-detected", which the wall can't know. Payments is a ``"metrics"`` row there, its charts alone: no
-windows, no "Window 10s". **Checkout's row** keeps its list and marks, and has one "Decisions" lane:
+detected", which the wall can't know. Payments is a ``"metrics"`` row there: no windows, no
+"Window 10s", but its newest raw ``service_metrics`` records in their place, every 5th second's. **Checkout's row** keeps its list and marks, and has one "Decisions" lane:
 a bar per ``ticket_decisions`` record, drawn once it has landed, from the ticket's arrival to the
 decision's Kafka timestamp, read and toned as the responder's. **The security row** keeps its list,
 marks and external lane; our agent's bar runs from the finding's ``event_time`` to the
@@ -184,6 +184,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from itertools import islice
 
 from opsgen.finding_templates import DISMISS, PATCH
 from opsgen.findings import SERVICE as FINDING_SERVICE
@@ -236,6 +237,8 @@ INCIDENT_METRIC = {  # no TRAFFIC_SURGE: surges are retired (D-068)
 ERRORS_CHART_SERVICES = ("web-gateway",)
 RELEASES_LISTED = 5  # the newest deploys a Releases list shows
 WINDOWS_LISTED = 7   # the newest service_health windows a windows row's "Aggregated records" shows
+RECORDS_LISTED = 7   # the newest service_metrics records a metrics row's "Metrics" shows (D-090)
+RECORD_EVERY_SECONDS = 5  # it lists the record of every 5th second only, so a new one comes every 5 s
 # The service_health column each status column judges: a flagged window's line marks both.
 JUDGED = {"latency_status": "avg_latency_ms", "traffic_status": "traffic_count"}
 # Lab 2.2's rule (sql/web-gateway/2.2_service_error_rate.sql), drawn as a line on the errors chart; a test keeps
@@ -880,7 +883,7 @@ def _hackathon_metric_row(s: ServiceState, now: float, left: float, chart_left: 
     marks, and a decision mark per ``remediation_decisions`` record on the chart, at its
     ``window_end``; its status the latest fix's for 120 s, else neutral. No blocks, no incident
     boxes. A "releases" row adds its running version and Releases list; payments is a "metrics"
-    row, its charts alone, with no windows."""
+    row, with no windows: its newest raw records instead, every 5th second's."""
     charts = _charts(s.name)
     status, status_text = _fix_status(s.decisions, now) or NEUTRAL_STATUS
     kind = "releases" if s.name in ERRORS_CHART_SERVICES else "metrics"
@@ -898,7 +901,26 @@ def _hackathon_metric_row(s: ServiceState, now: float, left: float, chart_left: 
     if kind == "releases":
         row["version"] = s.version
         row["releases"] = _releases_json(s.deploys, left, now)
+    else:
+        row["records"] = _records_json(s.name, s.samples, left, now)
     return row
+
+
+def _records_json(name: str, samples: list[MetricSample], left: float, now: float) -> dict:
+    """A metrics row's "Metrics" list (D-090): the newest ``service_metrics`` records up to ``now``
+    whose second is a multiple of ``RECORD_EVERY_SECONDS``, newest first, each keyed by its second
+    and as the topic holds it; and how many records came in the last 10 minutes (since ``left``),
+    every one counted: the topic's rate, not the list's."""
+    at = lambda m: m.event_time
+    rows = samples[:bisect.bisect_right(samples, now, key=at)]
+    listed = islice((m for m in reversed(rows) if int(m.event_time) % RECORD_EVERY_SECONDS == 0), RECORDS_LISTED)
+    return {
+        "count": len(rows) - bisect.bisect_left(rows, left, key=at),
+        "newest": [{"key": f"M@{_ms(m.event_time)}", "eventTime": m.event_time,
+                    "record": {"event_time": m.event_time, "service_name": name, "traffic_count": m.traffic_count,
+                               "latency_ms": m.latency_ms, "error_count": m.error_count}}
+                   for m in listed],
+    }
 
 
 def _decision_json(d: DecisionMark, rel) -> dict:

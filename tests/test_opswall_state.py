@@ -2436,11 +2436,32 @@ def test_a_hackathon_metric_row_keeps_its_charts_samples_deploys_version_and_rel
     assert [(d["kind"], d["t"]) for d in wg["deploys"]] == [("DEPLOY", _pos(T0)), ("ROLLBACK", _pos(T0 + 30))]
     assert wg["version"] == "2.9.4"
     assert [(r["version"], r["rolledBackAfterText"]) for r in wg["releases"]["newest"]] == [("2.9.5", "30s")]
-    # payments is no windows row here: its charts alone
+    # payments is no windows row here: its charts and its raw records
     assert (pay["row"], pay["charts"]) == ("metrics", ["latency", "traffic"])
     assert pay["metrics"] == [{"t": CHART_SECONDS - 2, "traffic": 50, "latency": 35.0}]
+    assert "records" not in wg
     for row in (wg, pay):
         assert not {"blocks", "groundTruth", "windows", "windowSeconds"} & set(row), row["name"]
+
+
+def test_a_hackathon_metrics_row_lists_every_5th_seconds_record_and_counts_them_all():
+    # Payments' "Metrics" list in place of its windows (D-090): the service_metrics records of the
+    # seconds that are multiples of 5, as the topic holds them, newest first, none from after now; the
+    # count covers every record of the last 10 minutes.
+    every, listed = wall.RECORD_EVERY_SECONDS, wall.RECORDS_LISTED
+    st = _hackathon()
+    _sample(st, "payments", NOW - HISTORY_SECONDS - 5)  # older than the last 10 minutes: not counted
+    seconds = [NOW - 60 + k for k in range(60)]  # NOW is a multiple of 10
+    for t in seconds:
+        _sample(st, "payments", t, traffic=int(t - NOW) + 100, latency=30.25)
+    _sample(st, "payments", NOW + 5)  # not yet: after the snapshot's now
+    records = _svc(st, "payments")["records"]
+    assert records["count"] == len(seconds)
+    newest = records["newest"]
+    assert [m["eventTime"] for m in newest] == [NOW - every * k for k in range(1, listed + 1)]
+    assert len({m["key"] for m in newest}) == listed
+    assert newest[0]["record"] == {"event_time": NOW - every, "service_name": "payments",
+                                   "traffic_count": 100 - every, "latency_ms": 30.25, "error_count": 0}
 
 
 def test_a_hackathon_metric_row_draws_nothing_from_the_answer_key_or_a_flagged_window():

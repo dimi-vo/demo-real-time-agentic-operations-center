@@ -58,8 +58,8 @@
  *  hackathon view, the default, draws only what is produced, so its snapshot brings less and the
  *  page draws what it brings: a metric row has no incident boxes, detection marks or pills, only
  *  an amber diamond on the marker strip per decision of the team's agent (svc.decisions, at its
- *  window's end), and its status is neutral but for a recent fix; payments is a "metrics" row, its
- *  charts alone. Checkout's timeline has one "Decisions" lane (DECISIONS_TIMELINE), and neither it
+ *  window's end), and its status is neutral but for a recent fix; payments is a "metrics" row: its
+ *  newest raw records where its windows were (see "Metrics row" below). Checkout's timeline has one "Decisions" lane (DECISIONS_TIMELINE), and neither it
  *  nor the security row has an open run, a lane chip or an open count in its header: every bar comes
  *  with its decision. The scoreboard has no time to detect: its tile and the cards' "detect" chips
  *  are hidden (CSS, body[data-view]). The header's "Data flow" link, which draws the reference
@@ -853,7 +853,7 @@ function ensureCharts(row, kinds) {
 const ROW_KINDS = {
   releases: { cls: "releases-row", charts: true, update: updateReleaseRow },
   windows: { cls: "windows-row", charts: true, update: updateWindowsRow },
-  metrics: { cls: "metrics-row", charts: true, update: () => {} },  // the hackathon view's payments (D-090)
+  metrics: { cls: "metrics-row", charts: true, update: updateMetricsRow },  // the hackathon view's payments (D-090)
   tickets: { cls: "ticket-row", charts: false, update: updateTicketRow },
   security: { cls: "security-row", charts: false, update: updateSecurityRow },
 };
@@ -875,7 +875,7 @@ function updateRow(row, svc) {
 }
 
 // A design row's body: its left column (sources, flow, list), and the row's charts with their
-// axis moved into the right column. Its header's detail: a label and a mono value.
+// axis moved into the right column. Its header's detail, given a label: the label and a mono value.
 function flowBody(row, cls, left, label) {
   const body = document.createElement("div");
   body.className = `flow-body ${cls}`;
@@ -883,7 +883,7 @@ function flowBody(row, cls, left, label) {
   row.querySelector(".row-main").appendChild(body);
   body.querySelector(".chart-col").appendChild(row.querySelector(".row-body"));
   const detail = row.querySelector(".detail");
-  detail.innerHTML = `<span>${label} <span class="detail-value"></span></span>`;
+  if (label) detail.innerHTML = `<span>${label} <span class="detail-value"></span></span>`;
   return { body, value: detail.querySelector(".detail-value"), q: sel => body.querySelector(sel) };
 }
 
@@ -904,6 +904,9 @@ const isoLocal = sec => {
 const axisTime = t => (t == null ? null : UPDATED - (AXIS - t));  // an axis position as epoch seconds
 const tenth = v => (typeof v === "number" && !Number.isInteger(v) ? Math.round(v * 10) / 10 : v);
 const snake = text => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+// A record's columns as a tooltip holds them: its times local ISO 8601, its numbers to 0.1.
+const recordData = rec => Object.fromEntries(Object.entries(rec || {}).map(([k, v]) =>
+  [k, TIME_KEYS.has(k) && typeof v === "number" ? isoLocal(v) : tenth(v)]));
 
 // An agent's run on a timeline as a tooltip holds it: running or done, its label and its answer,
 // when it started and finished (none while running), and how long it has taken.
@@ -949,12 +952,12 @@ const ROW_INFO = {
     };
   },
   window: (w, svc) => {
-    const rec = w.record || {}, data = { service: svc.name };
-    for (const k in rec) data[k] = TIME_KEYS.has(k) && typeof rec[k] === "number" ? isoLocal(rec[k]) : tenth(rec[k]);
+    const data = { service: svc.name, ...recordData(w.record) };
     data.window_seconds = svc.windowSeconds || 10;
     data.flags = w.flags || [];
     return { data, flags: w.flags || [] };
   },
+  record: m => ({ data: recordData(m.record), flags: [] }),  // a raw service_metrics record (D-090)
   ticket: (t, svc, runs) => {
     const mine = runs.get(t.id) || [], lanes = svc.lanes || [];
     return {
@@ -1162,7 +1165,7 @@ function updateReleaseRow(row, svc) {
 const CHIP = '<rect x="4" y="4" width="16" height="16" rx="3"></rect><path d="M9 9h6v6H9z"></path>';
 const WINDOW_FRESH_SECONDS = 30;  // a new window this long after its end or sooner animates
 const LINE_KEYS = ["avg_latency_ms", "traffic_count", "version", "window_end", "latency_status", "traffic_status"];
-const TIME_KEYS = new Set(["window_start", "window_end", "detected_at"]);
+const TIME_KEYS = new Set(["window_start", "window_end", "detected_at", "event_time"]);
 const clockOf = sec => { const d = new Date(sec * 1000); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`; };
 // A record's value as the line prints it: times as the local clock, numbers to 0.1, strings quoted.
 function recordValue(key, v) {
@@ -1171,9 +1174,9 @@ function recordValue(key, v) {
   if (typeof v === "number") return { text: Number.isInteger(v) ? String(v) : v.toFixed(1), cls: "v" };
   return { text: `"${esc(v)}"`, cls: "s" };
 }
-function recordLine(w) {
+function recordLine(w, keys = LINE_KEYS) {
   const flags = new Set(w.flags || []), rec = w.record || {};
-  const parts = LINE_KEYS.filter(k => k in rec).map(k => {
+  const parts = keys.filter(k => k in rec).map(k => {
     const { text, cls } = recordValue(k, rec[k]);
     return `<span class="k">"${k}":</span><span class="${flags.has(k) ? "flag" : cls}">${text}</span>`;
   });
@@ -1239,6 +1242,63 @@ function updateWindowsRow(row, svc) {
     ag.packet.dataset.flag = (fresh[0].flags || []).length ? "yes" : "no";
     replay(ag.packet, "out");
     replay(ag.rows, "jpush");
+  }
+}
+
+// ---------- Metrics row ----------
+// A row whose snapshot says row: "metrics" (payments in the hackathon view, D-090), which reads no
+// service_health: the service, a line with the ambient flow on to "Metrics", its newest raw
+// service_metrics records, every 5th second's (the state picks them, so one comes every 5 s), each
+// one line of the record's JSON, cut at the panel's width, its tooltip the whole record (see "Row
+// tooltips"). A record the page hasn't seen (not on the first snapshot, and at most FRESH_SECONDS
+// old) sends a packet down the line and pushes its line in with the design's fade, as a release
+// does on web-gateway's row. Under prefers-reduced-motion nothing moves (CSS).
+const METRIC_LINE_KEYS = ["latency_ms", "traffic_count", "error_count", "event_time"];
+
+function createMetricsBody(row, svc) {
+  const name = esc(svc.name);
+  const { body, q } = flowBody(row, "mt-body", `
+      <div class="mt-source">
+        <div class="src-box" title="${name}">
+          <svg role="img" aria-label="${name}" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="1.6" stroke-linejoin="round">${CHIP}</svg>
+        </div>
+        <span class="mt-label">${name}</span>
+      </div>
+      <div class="flow-line" aria-hidden="true">
+        ${flowDots("flow", ["0s", ".4s", ".8s", "1.2s"])}
+        <span class="mt-packet"></span>
+        ${ARROW}
+      </div>
+      <div class="list">
+        <div class="list-head"><span class="list-title">Metrics</span><span class="list-count"></span></div>
+        <div class="list-view mt-view"><div class="mt-rows"></div></div>
+      </div>`);
+  row._mt = { body, packet: q(".mt-packet"), rows: q(".mt-rows"), count: q(".list-count"),
+              seen: null };  // the record keys on the previous snapshot; null before the first
+}
+
+function updateMetricsRow(row, svc) {
+  if (!row._mt) createMetricsBody(row, svc);
+  const mt = row._mt, records = svc.records || {}, list = records.newest || [];
+  setText(mt.count, `${records.count || 0} in 10 min`);
+
+  // The keys this snapshot brings that the page hasn't seen: they animate (not on the first).
+  const fresh = freshItems(mt, list, m => m.key, m => m.eventTime);
+
+  sync(mt.rows, list, m => m.key, m => {
+    const n = besideTip(document.createElement("div"));
+    n.innerHTML = '<div class="ag-json"></div>';
+    if (fresh.includes(m)) fadeIn(n);  // as the packet lands
+    return n;
+  }, (n, m) => {
+    setClass(n, `mt-row${n._fresh ? " fresh" : ""}`);
+    setHTML(n.firstChild, recordLine(m, METRIC_LINE_KEYS));
+    setAttr(n, "data-tip", jsonTip(ROW_INFO.record(m)));
+  });
+  if (fresh.length) {
+    replay(mt.packet, "travel");
+    replay(mt.rows, "mpush");
   }
 }
 
