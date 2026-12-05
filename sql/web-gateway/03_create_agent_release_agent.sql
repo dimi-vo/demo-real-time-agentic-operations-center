@@ -1,11 +1,12 @@
 -- 4.2 The release agent: web-gateway's agent. It decides what to do about a release when a
 -- window breaches the error-rate threshold.
 -- Input: one HIGH row of service_error_rate (lab 2.2, D-067), as text built by its one INSERT,
--- 4.3_insert_release_agent.sql.
+-- 05_insert_web_gateway_decisions.sql.
 -- Output: the three labeled lines that INSERT parses.
 --
 -- One agent per use case (D-072): the release agent answers web-gateway alone, and every
--- anomaly the ARIMA detector flags on payments goes to the health agent (4.2_health_agent.sql).
+-- anomaly the ARIMA detector flags on payments goes to the health agent
+-- (payments/03_create_agent_health_agent.sql).
 -- Two answers: a breach right after a deploy with a previous version is rolled back, and any
 -- other breach is observed.
 --

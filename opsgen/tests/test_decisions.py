@@ -1,7 +1,8 @@
-"""Live ops-sim reads `remediation_decisions` and feeds the engine (D-065).
+"""Live ops-sim reads `web_gateway_decisions` and `payments_decisions` and feeds the engine
+(D-065, D-091).
 
 The decoding goes through the real AvroSerializer/AvroDeserializer pair against the schema
-Flink registers for the table (an in-memory Schema Registry), with a real row from the
+Flink registers for each table (an in-memory Schema Registry), with real payments rows from the
 Phase 4 live run. The feed runs its real thread against a fake consumer, so no broker.
 """
 
@@ -23,14 +24,23 @@ from confluent_kafka.schema_registry.avro import AvroSerializer
 from confluent_kafka.serialization import MessageField, SerializationContext
 
 from opsgen import decisions
-from opsgen.decisions import DECISIONS_TOPIC, decode_decision, make_deserializer
+from opsgen.decisions import DECISIONS_TOPICS, decode_decision, make_deserializer
 from opsgen.engine import Decision
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# remediation_decisions as Confluent Cloud registers it from sql/sink_remediation_decisions.sql:
-# TIMESTAMP(3) as local-timestamp-millis (D-027), NOT NULL columns bare, the rest nullable. The
-# value keeps the key columns too ('value.fields-include' = 'all', D-076).
+WEB_GATEWAY, PAYMENTS = DECISIONS_TOPICS
+# Each table's DDL, one per use case (D-091), with one shape.
+DDL = {
+    WEB_GATEWAY: ROOT / "sql" / "web-gateway" / "04_create_table_web_gateway_decisions.sql",
+    PAYMENTS: ROOT / "sql" / "payments" / "04_create_table_payments_decisions.sql",
+}
+# The fixture's rows are payments' decisions.
+FIXTURE = ROOT / "tests" / "fixtures" / "opswall" / "payments_decisions.jsonl"
+
+# Both decision tables as Confluent Cloud registers them from their DDL: TIMESTAMP(3) as
+# local-timestamp-millis (D-027), NOT NULL columns bare, the rest nullable. The value keeps the
+# key columns too ('value.fields-include' = 'all', D-076).
 DECISIONS_SCHEMA = json.dumps({
     "type": "record", "name": "record", "namespace": "org.apache.flink.avro.generated",
     "fields": [
@@ -57,33 +67,35 @@ def _epoch(text: str) -> float:
 def _live_rows() -> list[dict]:
     """The Phase 4 live run's decisions (the payments bad deploy), as the decoder hands them
     over: window_end a naive datetime."""
-    path = ROOT / "tests" / "fixtures" / "opswall" / "remediation_decisions.jsonl"
-    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    rows = [json.loads(line) for line in FIXTURE.read_text().splitlines() if line.strip()]
     return [{**r, "window_end": _naive(r["window_end"])} for r in rows]
 
 
 @pytest.fixture
 def registry() -> SchemaRegistryClient:
     sr = SchemaRegistryClient.new_client({"url": "mock://"})
-    sr.register_schema(f"{DECISIONS_TOPIC}-value", Schema(DECISIONS_SCHEMA, "AVRO"))
+    for topic in DECISIONS_TOPICS:
+        sr.register_schema(f"{topic}-value", Schema(DECISIONS_SCHEMA, "AVRO"))
     return sr
 
 
-def _value(sr, record: dict) -> bytes:
-    """Serialized as Flink writes it: against the registered schema."""
+def _value(sr, record: dict, topic: str = PAYMENTS) -> bytes:
+    """Serialized as Flink writes it: against the topic's registered schema."""
     ser = AvroSerializer(sr, schema_str=None, conf={"auto.register.schemas": False, "use.latest.version": True})
-    return ser(record, SerializationContext(DECISIONS_TOPIC, MessageField.VALUE))
+    return ser(record, SerializationContext(topic, MessageField.VALUE))
 
 
-def test_the_schema_here_has_the_columns_of_the_table():
-    ddl = (ROOT / "sql" / "sink_remediation_decisions.sql").read_text()
+@pytest.mark.parametrize("topic", DECISIONS_TOPICS)
+def test_the_schema_here_has_the_columns_of_the_table(topic):
+    ddl = DDL[topic].read_text()
+    assert f"CREATE TABLE IF NOT EXISTS `{topic}` (" in ddl
     columns = re.findall(r"^\s*`(\w+)`\s+[A-Z]", ddl, flags=re.MULTILINE)
     assert [f["name"] for f in json.loads(DECISIONS_SCHEMA)["fields"]] == columns
 
 
 def test_a_live_decision_decodes_with_window_end_in_epoch_seconds(registry):
     row = _live_rows()[0]
-    decision = decode_decision(_value(registry, row), make_deserializer(registry))
+    decision = decode_decision(_value(registry, row), make_deserializer(registry), PAYMENTS)
     assert decision == Decision(
         service_name="payments",
         window_end=_epoch("2026-11-12T09:46:00Z"),  # a naive window_end is UTC (D-048)
@@ -97,11 +109,14 @@ def test_a_live_decision_decodes_with_window_end_in_epoch_seconds(registry):
 
 
 class _Msg:
-    def __init__(self, value=None, error=None, key=None):
-        self._value, self._error, self._key = value, error, key
+    def __init__(self, value=None, error=None, key=None, topic=PAYMENTS):
+        self._value, self._error, self._key, self._topic = value, error, key, topic
 
     def value(self):
         return self._value
+
+    def topic(self):
+        return self._topic
 
     def key(self):
         return self._key
@@ -111,13 +126,14 @@ class _Msg:
 
 
 class _FakeConsumer:
-    """Just enough of `confluent_kafka.Consumer`. The topic shows up after `missing_for`
-    lookups; `poll` hands out `messages` in order, then nothing."""
+    """Just enough of `confluent_kafka.Consumer`. A topic in `missing_for` shows up after that
+    many lookups of it, any other at once; `poll` hands out `messages` in order, then nothing."""
 
-    def __init__(self, messages=(), missing_for=0):
+    def __init__(self, messages=(), missing_for=None):
         self.messages = list(messages)
-        self.missing_for = missing_for
+        self.missing_for = dict(missing_for or {})
         self.lookups = 0
+        self.looked_up: list[str] = []
         self.assigned = None
         self.closed = False
         self.commits = 0
@@ -125,7 +141,8 @@ class _FakeConsumer:
 
     def list_topics(self, topic=None, timeout=None):
         self.lookups += 1
-        if self.lookups <= self.missing_for:
+        self.looked_up.append(topic)
+        if self.looked_up.count(topic) <= self.missing_for.get(topic, 0):
             return SimpleNamespace(topics={})
         return SimpleNamespace(topics={topic: SimpleNamespace(error=None, partitions={0: None})})
 
@@ -155,8 +172,7 @@ def _feed(consumer, registry, log=None):
 
 def _expected(rows):
     """The decisions the rows stand for, from the fixture's own text."""
-    path = ROOT / "tests" / "fixtures" / "opswall" / "remediation_decisions.jsonl"
-    raw = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    raw = [json.loads(line) for line in FIXTURE.read_text().splitlines() if line.strip()]
     by_text = {_naive(r["window_end"]): _epoch(r["window_end"]) for r in raw}
     return [
         Decision(r["service_name"], by_text[r["window_end"]], r["agent_name"], r["trigger"], r["action"]) for r in rows
@@ -177,10 +193,11 @@ def test_the_feed_queues_each_decision_and_drain_hands_them_over_once(registry):
 
 
 def test_a_missing_topic_warns_once_and_the_feed_keeps_looking(registry):
-    # Before lab 4.3 there is no remediation_decisions: ops-sim says so once, then picks the
-    # topic up when it appears. Meanwhile incidents expire at their cap (D-065).
+    # Without its table there is no payments_decisions: ops-sim says so once, then picks the
+    # topics up when both are there, never one alone. Meanwhile incidents expire at their cap
+    # (D-065).
     rows = _live_rows()[:1]
-    consumer = _FakeConsumer([_Msg(_value(registry, r)) for r in rows], missing_for=3)
+    consumer = _FakeConsumer([_Msg(_value(registry, r)) for r in rows], missing_for={PAYMENTS: 3})
     log = io.StringIO()
     feed = _feed(consumer, registry, log)
     try:
@@ -188,8 +205,36 @@ def test_a_missing_topic_warns_once_and_the_feed_keeps_looking(registry):
         assert feed.drain() == _expected(rows)
     finally:
         feed.stop()
-    assert consumer.lookups == 4
-    assert log.getvalue().count("remediation_decisions not found") == 1, log.getvalue()
+    assert consumer.looked_up == [WEB_GATEWAY, PAYMENTS] * 4  # three misses, then both found
+    assert [(tp.topic, tp.partition, tp.offset) for tp in consumer.assigned] == [
+        (WEB_GATEWAY, 0, OFFSET_END), (PAYMENTS, 0, OFFSET_END),
+    ]  # fmt: skip
+    assert log.getvalue().count("payments_decisions not found") == 1, log.getvalue()
+    assert "web_gateway_decisions" not in log.getvalue()
+
+
+def test_both_topics_are_read_each_record_with_its_own_topics_schema(registry):
+    # D-091: one consumer, two tables of one shape. A web-gateway decision comes in on its own
+    # topic and decodes against that topic's subject, as a payments one does on its own.
+    payments = _live_rows()[0]
+    web_gateway = {**payments, "service_name": "web-gateway", "trigger": "ERROR_RATE_HIGH", "target": "4.1.2"}
+    deserializer, contexts = make_deserializer(registry), []
+
+    def recording(value, ctx):
+        contexts.append(ctx.topic)
+        return deserializer(value, ctx)
+
+    messages = [_Msg(_value(registry, payments)), _Msg(_value(registry, web_gateway, WEB_GATEWAY), topic=WEB_GATEWAY)]
+    consumer = _FakeConsumer(messages)
+    feed = decisions.DecisionFeed({}, consumer=consumer, deserializer=recording, log=io.StringIO(), retry_seconds=0.01)
+    try:
+        assert consumer.idle.wait(5)
+        assert [(d.service_name, d.trigger) for d in feed.drain()] == [
+            ("payments", "LATENCY_HIGH"), ("web-gateway", "ERROR_RATE_HIGH"),
+        ]  # fmt: skip
+    finally:
+        feed.stop()
+    assert contexts == [PAYMENTS, WEB_GATEWAY]
 
 
 def test_a_record_that_does_not_decode_is_skipped_with_one_warning(registry):
@@ -207,7 +252,7 @@ def test_a_record_that_does_not_decode_is_skipped_with_one_warning(registry):
 
 
 def test_a_tombstone_is_skipped_before_decoding_and_without_a_warning(registry):
-    # D-076: remediation_decisions is an upsert table keyed by (window_end, service_name), and
+    # D-076: payments_decisions is an upsert table keyed by (window_end, service_name), and
     # `uv run reset` deletes its decisions with tombstones: a key and no value. ops-sim has
     # nothing to decide on one, so the feed skips it before the deserializer sees it, says
     # nothing, and reads on.
@@ -256,8 +301,8 @@ def test_a_broker_that_cannot_be_reached_warns_once_and_the_feed_keeps_trying(re
         assert feed.drain() == _expected(rows)
     finally:
         feed.stop()
-    assert consumer.lookups == 3
-    assert log.getvalue().count("can't read remediation_decisions") == 1, log.getvalue()
+    assert consumer.lookups == 4  # two that raised, then one lookup per topic
+    assert log.getvalue().count("can't read web_gateway_decisions and payments_decisions") == 1, log.getvalue()
 
 
 def test_a_poll_error_warns_once_per_kind_and_the_end_of_a_partition_is_no_error(registry):
@@ -316,7 +361,9 @@ def test_the_card_builds_an_uncommitted_reader_from_the_end_that_never_commits(m
     assert (conf["security.protocol"], conf["sasl.username"], conf["sasl.password"]) == ("SASL_SSL", "key", "secret")
     assert conf["group.id"].startswith("ops-sim-decisions-")
     assert configs[1]["group.id"] != conf["group.id"]  # a fresh group every launch
-    assert [(tp.topic, tp.partition, tp.offset) for tp in consumers[0].assigned] == [(DECISIONS_TOPIC, 0, OFFSET_END)]
+    assert [(tp.topic, tp.partition, tp.offset) for tp in consumers[0].assigned] == [
+        (topic, 0, OFFSET_END) for topic in DECISIONS_TOPICS
+    ]
 
 
 # --- the driver ----------------------------------------------------------------------
@@ -427,4 +474,7 @@ def test_live_mode_reads_the_decisions_and_says_so(monkeypatch, tmp_path, capsys
     [(sink, kw)] = runs
     assert sink == "the sink" and kw["root"] == tmp_path
     assert isinstance(kw["decisions"], FakeFeed) and kw["decisions"].card == CARD
-    assert "Reading remediation_decisions: a correct agent answer resolves its incident." in capsys.readouterr().out
+    assert (
+        "Reading web_gateway_decisions and payments_decisions: a correct agent answer resolves its incident."
+        in capsys.readouterr().out
+    )

@@ -9,7 +9,7 @@
 -- lanes (D-089). Run the files in the order of their numbers.
 --
 -- This agent decides how severe a P1 ticket really is.
--- Input: one P1 support_tickets row, as text built by 5.1.2_insert_p1_ticket_classifier.sql:
+-- Input: one P1 support_tickets row, as text built by 04_insert_ticket_verdicts_p1.sql:
 -- the ticket id, source, priority, subject and description.
 -- Output: the two labeled lines that INSERT parses, Severity (HIGH or LOW) and Reason.
 --

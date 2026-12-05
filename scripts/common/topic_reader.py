@@ -1,7 +1,7 @@
 """Read a whole Flink-produced topic over Kafka, deserialized with its registered Avro schema.
 
-Used by `uv run evaluate` (and later the dashboard) to read `service_health` and
-`remediation_decisions` without starting a Flink statement: a plain Kafka consumer with
+Used by `uv run evaluate` (and later the dashboard) to read `service_health` and the
+decision tables without starting a Flink statement: a plain Kafka consumer with
 the card's Kafka key, manual partition assignment from the beginning, no committed
 offsets, and `read_committed` isolation (Flink's sink is transactional, so this skips
 anything a failed checkpoint aborted). It stops when every partition reports EOF.
@@ -10,7 +10,7 @@ These topics are small (`service_health` is one row per 10 s for payments, 360 r
 so reading from the beginning is cheap and gives callers the topic's head too, which
 `evaluate` needs for its fresh-start measurement.
 
-The three decision tables are upsert tables (D-076): each record has an Avro key (the table's
+The four decision tables are upsert tables (D-076): each record has an Avro key (the table's
 primary key), a second record for a key replaces the first, and a tombstone (a record with no
 value, what `uv run reset` writes) deletes its key. A tombstone has no value to say which
 decision it deletes, so `read_topic(..., keys=True)` decodes every key and keeps tombstones as
@@ -47,8 +47,7 @@ def _need(card: dict[str, str], key: str) -> str:
 
 
 def schema_registry(card: dict[str, str]):
-    """A Schema Registry client with the card's URL and key: what `read_topic` decodes with, and
-    `reset --use-case` decodes remediation_decisions' keys with (D-079)."""
+    """A Schema Registry client with the card's URL and key: what `read_topic` decodes with."""
     from confluent_kafka.schema_registry import SchemaRegistryClient
 
     return SchemaRegistryClient(
@@ -63,8 +62,8 @@ def decode_key(key: bytes | None, topic: str, key_deserializer) -> dict | None:
     """A message's Avro key as a dict of the table's primary-key columns, or None without one. A
     primitive string key is a ``service_name`` (``service_deployments``, D-048).
 
-    The one key decoder: `read_topic`, the ops wall's consumer threads and `reset --use-case`
-    (D-079) all read an upsert table's keys with it."""
+    The one key decoder: `read_topic` and the ops wall's consumer threads both read an upsert
+    table's keys with it."""
     if key is None:
         return None
     from confluent_kafka.serialization import MessageField, SerializationContext

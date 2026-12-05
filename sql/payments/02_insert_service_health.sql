@@ -1,13 +1,13 @@
 -- 2.5 The service_health INSERT: payments' ARIMA detection, written continuously to the table.
 -- `service_health` already exists: the platform team's Terraform created it with its 19
--- columns (sql/payments/sink_service_health.sql), so this one statement is all you write. One
--- row per service (payments, D-068) per 10-second window, in the table's column order (the
--- INSERT is positional).
+-- columns (sql/payments/01_create_table_service_health.sql), so this one statement is all you
+-- write. One row per service (payments, D-068) per 10-second window, in the table's column order
+-- (the INSERT is positional).
 -- Reads both sources from the earliest offset, so it replays the history ops-sim has built
 -- (up to 24 hours) and trains on it: no reset needed.
 -- Running it twice writes every window twice. To change the query and start clean, run
--- `uv run reset --use-case payments`, then run the new INSERT. It also drops the health
--- agent, so create it again (4.2) before its INSERT (4.3).
+-- `uv run reset`, then run the new INSERT. reset also drops the agents, so create them again
+-- (4.2) before their INSERTs (4.3).
 INSERT INTO `service_health`
 WITH enriched AS (
   SELECT

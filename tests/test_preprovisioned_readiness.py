@@ -103,7 +103,7 @@ def test_the_decision_tables_are_checked_and_a_missing_one_names_the_platform_te
     _patch(monkeypatch, tables=provision.SOURCE_TABLES, model=True)
     assert provision._verify_ready(card_path.parent, card_path) is False
     out = capsys.readouterr().out
-    for table in ("remediation_decisions", "ticket_decisions", "patch_decisions"):
+    for table in ("web_gateway_decisions", "payments_decisions", "checkout_decisions", "code_security_decisions"):
         assert f"✗ table {table} is missing — ask your platform team to re-run their apply." in out
     for table in provision.SOURCE_TABLES:
         assert f"✓ table {table}" in out
@@ -128,11 +128,14 @@ def test_the_ticket_cve_and_answer_key_source_tables_are_checked_too():
     )
 
 
-def test_the_three_decision_tables_are_checked_too():
-    # Every team's architecture ends in its decision table (D-090): the section 4 agents'
-    # remediation_decisions, checkout's ticket_decisions (D-073) and code-security's
-    # patch_decisions (D-070). Terraform creates all three in every environment.
-    assert provision.DECISION_TABLES == ("remediation_decisions", "ticket_decisions", "patch_decisions")
+def test_the_four_decision_tables_are_checked_too():
+    # Every team's architecture ends in its decision table (D-090), one per use case (D-091): the
+    # section 4 agents' web_gateway_decisions and payments_decisions, checkout's checkout_decisions
+    # (D-073) and code-security's code_security_decisions (D-070). Terraform creates all four in
+    # every environment.
+    assert provision.DECISION_TABLES == (
+        "web_gateway_decisions", "payments_decisions", "checkout_decisions", "code_security_decisions",
+    )  # fmt: skip
 
 
 def test_the_progress_table_is_checked_too():
@@ -140,7 +143,7 @@ def test_the_progress_table_is_checked_too():
     # INSERT that fills it, so a missing one means the apply never finished.
     assert provision.PROGRESS_TABLE == "progress"
     assert provision.PLATFORM_TABLES == (*provision.SOURCE_TABLES, *provision.DECISION_TABLES, "progress")
-    assert len(provision.PLATFORM_TABLES) == 9
+    assert len(provision.PLATFORM_TABLES) == 10
 
 
 def test_the_intermediate_topics_are_the_seven_output_topics_that_are_not_decisions():
@@ -175,7 +178,16 @@ def test_an_environment_without_the_intermediate_tables_is_ready(monkeypatch, ca
 
 
 @pytest.mark.parametrize(
-    "missing", ["cve_scans", "answer_key", "remediation_decisions", "ticket_decisions", "patch_decisions", "progress"]
+    "missing",
+    [
+        "cve_scans",
+        "answer_key",
+        "web_gateway_decisions",
+        "payments_decisions",
+        "checkout_decisions",
+        "code_security_decisions",
+        "progress",
+    ],
 )
 def test_a_missing_platform_table_names_the_platform_team(monkeypatch, capsys, card_path, missing):
     # D-070: the section 6 tables come from the same apply as the others, and so do the answer key

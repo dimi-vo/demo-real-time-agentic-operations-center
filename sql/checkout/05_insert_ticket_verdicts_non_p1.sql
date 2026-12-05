@@ -23,15 +23,14 @@
 -- whatever the ticket's priority.
 --
 -- The columns, the parsing and the input are the P1 lane's
--- (5.1.2_insert_p1_ticket_classifier.sql says why): severity is the Severity line when the call
+-- (04_insert_ticket_verdicts_p1.sql says why): severity is the Severity line when the call
 -- succeeded and that line says HIGH or LOW, and INVALID otherwise, so it is never null;
 -- raw_response always keeps the full answer; the subject and the description fall back to N/A,
 -- since CONCAT returns null when any argument is null.
 --
--- Running it twice classifies every P2 and P3 twice. To start clean, run
--- `uv run reset --use-case checkout`: it deletes every checkout statement and drops the three
--- agents, so run 5.1.0 to 5.3.1 again in the order of their numbers, each agent before its
--- INSERT.
+-- Running it twice classifies every P2 and P3 twice. To start clean, run `uv run reset`: it
+-- deletes every lab statement and drops the agents, so run 5.1.0 to 5.3.1 again in the order
+-- of their numbers, each agent before its INSERT.
 INSERT INTO `ticket_verdicts`
 SELECT
   t.`event_time`, t.`ticket_id`, t.`source`, t.`service_name`, t.`priority`, t.`subject`, t.`description`,

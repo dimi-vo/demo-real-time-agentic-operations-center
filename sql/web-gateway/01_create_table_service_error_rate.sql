@@ -15,7 +15,8 @@
 --
 -- detected_at, the last column, is when the rule produced the row's verdict:
 -- CURRENT_TIMESTAMP evaluated per row, a TIMESTAMP_LTZ instant for the reason given in
--- sql/payments/sink_service_health.sql (the workspace's local time zone would shift a TIMESTAMP).
+-- sql/payments/01_create_table_service_health.sql (the workspace's local time zone would shift a
+-- TIMESTAMP).
 --
 -- Types are derived from the SQL (SUM of a nullable INT is a nullable INT, window bounds
 -- are NOT NULL, the CASE always yields a value) and are proven by the first apply: if a
@@ -25,9 +26,15 @@
 --
 -- Append-only and read-uncommitted, like the other tables. Delete cleanup (not
 -- compaction) with 24h matches them and is what lets `uv run reset` and
--- `uv run reset-all` empty the topic with delete-records. One bucket keeps the
--- order. No custom watermark: the default $rowtime is the Kafka record time the
--- INSERT writes.
+-- `uv run reset-all` empty the topic with delete-records. Ten buckets and no key:
+-- Flink picks each record's partition itself, and as seen live it writes a run of
+-- rows to one partition before moving to the next, so the spread evens out over
+-- minutes, not row by row. Nothing needs the rows in order: the release agent's
+-- INSERT calls the agent once per HIGH row, and ops-wall and `uv run evaluate` sort
+-- by window_end. A partition can sit empty for minutes, though, so an event-time
+-- operator on this table (a window, an interval join) would wait on it; none reads
+-- it that way. No custom watermark: the default $rowtime is the Kafka record time
+-- the INSERT writes.
 
 CREATE TABLE IF NOT EXISTS `service_error_rate` (
   `service_name` STRING COMMENT 'River Shop service this window describes (web-gateway)',
@@ -43,14 +50,14 @@ CREATE TABLE IF NOT EXISTS `service_error_rate` (
   `seconds_since_deploy` INT COMMENT 'Seconds from the last deploy to window_end',
   `detected_at` TIMESTAMP_LTZ(3) NOT NULL COMMENT 'When the rule produced this verdict (CURRENT_TIMESTAMP, an instant)'
 )
-DISTRIBUTED INTO 1 BUCKETS
+DISTRIBUTED INTO 10 BUCKETS
 WITH (
   'changelog.mode' = 'append',
-  'connector' = 'confluent',
   'kafka.cleanup-policy' = 'delete',
   'kafka.consumer.isolation-level' = 'read-uncommitted',
   'kafka.retention.time' = '24 h',
   'scan.startup.mode' = 'earliest-offset',
-  'value.format' = 'avro-registry'
+  'value.format' = 'avro-registry',
+  'value.fields-include' = 'all',
 );
 

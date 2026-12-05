@@ -2,7 +2,7 @@
 --
 -- SINGLE SOURCE OF TRUTH for the progress schema. The platform team's Terraform
 -- (platform-team/modules/workshop_stack/statements.tf) creates this table and then starts the
--- INSERT in sql/insert_progress.sql, which keeps it filled from answer_key and the three decision
+-- INSERT in sql/insert_progress.sql, which keeps it filled from answer_key and the four decision
 -- tables. Both run in every environment, not behind deploy_labs: the score belongs to the
 -- platform, like the tables, and no lab writes it. ops-wall reads it for its score table. (D-076)
 --
@@ -63,7 +63,6 @@ CREATE TABLE IF NOT EXISTS `progress` (
 DISTRIBUTED BY (`service_name`) INTO 1 BUCKETS
 WITH (
   'changelog.mode' = 'upsert',
-  'connector' = 'confluent',
   'kafka.cleanup-policy' = 'delete',
   'kafka.consumer.isolation-level' = 'read-uncommitted',
   'kafka.retention.time' = '24 h',

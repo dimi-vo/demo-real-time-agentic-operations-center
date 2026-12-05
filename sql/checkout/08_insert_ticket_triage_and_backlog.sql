@@ -25,15 +25,15 @@
 -- END.
 --
 -- ticket_triage and ticket_backlog already exist: the platform team's Terraform created them
--- with ticket_verdicts' ten columns (sql/checkout/sink_ticket_triage.sql and
--- sink_ticket_backlog.sql), so this statement is all you write. The columns are named rather
--- than `SELECT *`, to show that a verdict moves as it is (an INSERT is positional).
+-- with ticket_verdicts' ten columns (sql/checkout/06_create_table_ticket_triage.sql and
+-- 07_create_table_ticket_backlog.sql), so this statement is all you write. The columns are named
+-- rather than `SELECT *`, to show that a verdict moves as it is (an INSERT is positional).
 --
 -- Both legs read ticket_verdicts from the earliest offset (D-071), so every verdict in the
 -- table is routed, those written before the router started too: a start replays up to 24 hours
 -- of verdicts, with no model call. Running it twice routes every verdict twice. To start clean,
--- run `uv run reset --use-case checkout`, which deletes this statement too, then run 5.1.0 to
--- 5.3.1 again in the order of their numbers.
+-- run `uv run reset`, which deletes this statement too, then run 5.1.0 to 5.3.1 again in the
+-- order of their numbers.
 EXECUTE STATEMENT SET
 BEGIN
   INSERT INTO `ticket_triage`

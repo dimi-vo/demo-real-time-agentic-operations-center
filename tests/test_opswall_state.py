@@ -810,7 +810,7 @@ def test_the_threshold_line_is_lab_2_2s_rule():
     import re
     from pathlib import Path
 
-    sql = (Path(__file__).resolve().parents[1] / "sql/web-gateway/2.2_service_error_rate.sql").read_text()
+    sql = (Path(__file__).resolve().parents[1] / "sql/web-gateway/02_insert_service_error_rate.sql").read_text()
     (share,) = re.findall(r"error_count >= ([\d.]+) \* traffic_count", sql)
     assert ERROR_RATE_THRESHOLD_PCT == pytest.approx(100 * float(share))
     assert OpsWallState().snapshot(now=NOW)["errorThresholdPct"] == ERROR_RATE_THRESHOLD_PCT
@@ -1043,7 +1043,7 @@ def _truth(st, tid, severity="HIGH", action="SCALE_OUT", t=TK):
 
 
 def _respond(st, tid, at, action="SCALE_OUT", reason="Checkout times out under the sale.", t=TK):
-    """Lab 5.3's ticket_decisions record (D-073): the ticket's event_time, id, source and subject
+    """Lab 5.3's checkout_decisions record (D-073): the ticket's event_time, id, source and subject
     copied from ticket_triage, then the decision; `at` is its Kafka timestamp."""
     ticket = _fields(tid, t)
     st.apply_ticket_decision({**{k: ticket[k] for k in ("event_time", "ticket_id", "source", "subject")},
@@ -1600,7 +1600,7 @@ def _critical(st, fid, at, t=FT, score=9.8):
 
 def _decision_record(fid, action="PATCH", status="PATCHED", reason=PATCH_REASON, started=None, finished=None,
                      commit="default", raw=None, t=FT):
-    """Lab 6.4's patch_decisions record. A PATCHED one carries the patch agent's reply in its
+    """Lab 6.4's code_security_decisions record. A PATCHED one carries the patch agent's reply in its
     Patch line, and the commit and times lab 6.4 parsed out of it."""
     if commit == "default":
         commit = COMMIT if status == "PATCHED" else None
@@ -1618,7 +1618,7 @@ def _decision_record(fid, action="PATCH", status="PATCHED", reason=PATCH_REASON,
 
 
 def _patch_decision(st, fid, at, **kw):
-    """Lab 6.4's patch_decisions record; `at` is its Kafka timestamp."""
+    """Lab 6.4's code_security_decisions record; `at` is its Kafka timestamp."""
     st.apply_patch_decision(_decision_record(fid, **kw), kafka_ts=at)
 
 
@@ -2124,7 +2124,7 @@ def test_the_critical_line_is_lab_6_1s_rule():
 
     from scripts.opswall.state import CRITICAL_CVSS
 
-    sql = (Path(__file__).resolve().parents[1] / "sql/code-security/6.1_cve_findings_and_critical_cves.sql").read_text()
+    sql = (Path(__file__).resolve().parents[1] / "sql/code-security/04_insert_critical_cves.sql").read_text()
     (score,) = re.findall(r"`cvss_score` >= ([\d.]+)", sql)
     assert CRITICAL_CVSS == float(score)
 
@@ -2193,11 +2193,11 @@ def test_each_answer_key_record_reaches_its_incident_ticket_or_finding_by_its_se
     assert _medians(st, SECURITY)["medianTimeToDetect"] == pytest.approx(8.0)
 
 
-# --- a reset deletes decisions: the three decision tables are upsert tables (D-076) -----------
+# --- a reset deletes decisions: the four decision tables are upsert tables (D-076) ------------
 
 
 def test_a_deleted_decision_reopens_its_block_and_the_replay_closes_it_like_a_first_one():
-    """`uv run reset` tombstones remediation_decisions' keys, (window_end, service_name). The wall
+    """`uv run reset` tombstones payments_decisions' keys, (window_end, service_name). The wall
     forgets the decision, so its block, the tile and the incident go back to waiting; the replayed
     decision then closes the block at its own write time, not the deleted one's (D-063's first
     write time is kept only between two live records)."""
@@ -2254,7 +2254,7 @@ def test_deleting_one_windows_decision_leaves_the_others_and_the_other_services(
 
 
 def test_a_deleted_ticket_answer_reopens_the_responder_run_and_the_replay_counts_like_a_first_one():
-    """ticket_decisions' key is (event_time, ticket_id): the ticket forgets the responder's answer
+    """checkout_decisions' key is (event_time, ticket_id): the ticket forgets the responder's answer
     and keeps the rest, so the responder's run is open again until the replay's answer, which is
     timed from its own write."""
     st = OpsWallState()
@@ -2281,7 +2281,7 @@ def test_a_deleted_ticket_answer_reopens_the_responder_run_and_the_replay_counts
 
 
 def test_a_deleted_patch_decision_reopens_our_run_drops_the_external_bar_and_the_replay_counts_afresh():
-    """patch_decisions' key is (event_time, finding_id): the finding forgets the decision and all
+    """code_security_decisions' key is (event_time, finding_id): the finding forgets the decision and all
     it brought (the patch's status, commit, times and reply), and keeps its scan, its routing and
     its answer key."""
     st = OpsWallState()
@@ -2408,7 +2408,8 @@ def test_trim_leaves_the_score_alone_and_the_score_leaves_the_rows_alone():
 
 # --- the hackathon view's metric rows (D-090) --------------------------------------------------
 # The wall's default: no intermediate tables, so no blocks, and nothing drawn from answer_key, so no
-# incident boxes; a decision mark per remediation_decisions record instead, and a neutral status.
+# incident boxes; a decision mark per web_gateway_decisions or payments_decisions record instead,
+# and a neutral status.
 
 NEUTRAL = ("neutral", "Watching")
 

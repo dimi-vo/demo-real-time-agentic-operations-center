@@ -1,11 +1,13 @@
-"""Score `remediation_decisions` against the generator's ground truth (the incidents in
-`answer_key`, D-076) and against the `service_health` and `service_error_rate` rows the agents
-were supposed to see.
-The table holds the two lab 4.3 agents' decisions and nothing else: since D-073 each use case
-has its own decisions table, so the ticket responder (lab 5.3) writes `ticket_decisions`, which
-`tickets.py` scores. It is an upsert table keyed by `(window_end, service_name)` (D-076), and
-`evaluate` hands over its rows after upsert semantics: the latest value per key, the keys a
-reset tombstoned left out. So each window of a service has one decision at most.
+"""Score the metric agents' decisions, `web_gateway_decisions` and `payments_decisions`, against
+the generator's ground truth (the incidents in `answer_key`, D-076) and against the
+`service_health` and `service_error_rate` rows the agents were supposed to see.
+The two tables hold the two lab 4.3 agents' decisions, one table per use case (D-091), in one
+shape, and nothing else: since D-073 each use case has its own decisions table, so the ticket
+responder (lab 5.3) writes `checkout_decisions`, which `tickets.py` scores. `evaluate` hands
+over both tables' rows in one list, and each row names its service. Each is an upsert table
+keyed by `(window_end, service_name)` (D-076), and `evaluate` hands over its rows after upsert
+semantics: the latest value per key, the keys a reset tombstoned left out. So each window of a
+service has one decision at most.
 
 Pure functions over plain data, so they're unit-tested offline. The definitions (D-032)
 are:
@@ -117,7 +119,8 @@ def _num(v: float | int | None) -> str:
 
 @dataclass(frozen=True)
 class DecisionRow:
-    """One row of `remediation_decisions`: what happened, who answered, what to do."""
+    """One row of `web_gateway_decisions` or `payments_decisions`: what happened, who answered,
+    what to do."""
 
     window_end: float
     service_name: str
@@ -160,8 +163,8 @@ class DecisionRow:
 def expected_triggers(row: HealthRow) -> tuple[str, ...]:
     """The triggers of the decisions a row should produce, one for each table that flagged it,
     each answered by that table's agent (`AGENT_FOR_TRIGGER`, D-072). A `service_health` row
-    flagged in traffic or latency gets the trigger sql/payments/4.3_insert_health_agent.sql works out for
-    it: traffic comes first, so `TRAFFIC_LOW` or `TRAFFIC_HIGH` whatever latency does, and
+    flagged in traffic or latency gets the trigger sql/payments/05_insert_payments_decisions.sql works out
+    for it: traffic comes first, so `TRAFFIC_LOW` or `TRAFFIC_HIGH` whatever latency does, and
     `LATENCY_HIGH` only when traffic is not flagged. A HIGH `service_error_rate` row gets
     `ERROR_RATE_HIGH`. The two tables hold different services, so a row has one trigger at most,
     unless it is a window found in both (an old `service_health` row for web-gateway, which
@@ -290,8 +293,8 @@ def score_decisions(
     range_from: float,
     range_to: float,
 ) -> DecisionReport:
-    """Score the decisions in `[range_from, range_to)` against the incidents and the health
-    rows that should have triggered them."""
+    """Score the decisions in `[range_from, range_to)` against the incidents that started in the
+    range, as the detection half scores them, and the health rows that should have triggered them."""
     scoped = sorted(
         (d for d in decisions if range_from <= d.window_end < range_to),
         key=lambda d: (d.window_end, d.service_name, d.agent_name),
@@ -309,6 +312,8 @@ def score_decisions(
     per_incident = []
     claimed: set[int] = set()
     for inc in incidents:
+        if not (range_from <= inc.started_at <= range_to):  # the detection half's rule
+            continue
         item = IncidentDecisions(inc)
         for d in scoped:
             if d.service_name == inc.service_name and inc.in_span_at(d.window_end):

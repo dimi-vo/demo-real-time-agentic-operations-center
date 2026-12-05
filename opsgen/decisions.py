@@ -1,20 +1,23 @@
-"""Live ops-sim reads `remediation_decisions`: the agents' answers, for the engine (D-065).
+"""Live ops-sim reads `web_gateway_decisions` and `payments_decisions`: the agents' answers, for
+the engine (D-065).
 
-`DecisionFeed` tails the topic on one daemon thread with the card's Kafka key: a fresh group
-every launch, no offset commits, uncommitted records (D-063), and every partition assigned
-at its end once the topic is found, so decisions already in it are never replayed. Each
-record is decoded through Schema Registry into an `opsgen.engine.Decision` and queued; the
-driver drains the queue before every tick and hands the decisions to `Simulation.tick`,
-where a correct answer resolves its incident.
+`DecisionFeed` tails both topics with one consumer on one daemon thread with the card's Kafka
+key: a fresh group every launch, no offset commits, uncommitted records (D-063), and every
+partition of both assigned at its end once both topics are found, so decisions already in them
+are never replayed. Each record is decoded through Schema Registry, with its own topic's schema,
+into an `opsgen.engine.Decision` and queued; the driver drains the queue before every tick and
+hands the decisions to `Simulation.tick`, where a correct answer resolves its incident.
 
-The table holds the two lab 4.3 agents' decisions: the release agent's on web-gateway and the
-health agent's on payments (D-072). The ticket responder (lab 5.3) writes to its own table,
-`ticket_decisions`, which ops-sim never reads: tickets are fire and forget for it, since
-checkout never has an incident to resolve (D-073).
+The two tables hold the two lab 4.3 agents' decisions, one table per use case (D-091): the
+release agent's on web-gateway and the health agent's on payments (D-072). They have one shape,
+and each decision names its service, so the engine takes them alike, whichever topic they came
+from. The ticket responder (lab 5.3) writes to its own table, `checkout_decisions`, which ops-sim
+never reads: tickets are fire and forget for it, since checkout never has an incident to resolve
+(D-073).
 
-The table is an upsert table keyed by `(window_end, service_name)` (D-076), and its value
-keeps every column (`'value.fields-include' = 'all'`), so a decision decodes from the value
-alone, as before. `uv run reset` deletes decisions with tombstones, records with no value;
+Each is an upsert table keyed by `(window_end, service_name)` (D-076), and its value keeps
+every column (`'value.fields-include' = 'all'`), so a decision decodes from the value alone, as
+before. `uv run reset` deletes decisions with tombstones, records with no value;
 ops-sim skips them before decoding. A deleted decision changes nothing here: whatever it did
 to the simulation, a rollback or an incident resolved, has already happened.
 
@@ -39,7 +42,8 @@ from confluent_kafka.serialization import MessageField, SerializationContext
 from opsgen.engine import Decision
 from scripts.common.topic_reader import epoch_seconds
 
-DECISIONS_TOPIC = "remediation_decisions"
+# The section 4 agents' decisions, one table per use case (D-091): web-gateway's, then payments'.
+DECISIONS_TOPICS = ("web_gateway_decisions", "payments_decisions")
 # What the engine needs; set on every decision.
 _FIELDS = ("service_name", "window_end", "agent_name", "trigger", "action")
 POLL_TIMEOUT_SECONDS = 0.5
@@ -92,11 +96,11 @@ def make_deserializer(sr: SchemaRegistryClient) -> AvroDeserializer:
     return AvroDeserializer(sr, schema_str=None, conf={"use.latest.version": True})
 
 
-def decode_decision(value: bytes, deserializer: AvroDeserializer) -> Decision:
-    """One `remediation_decisions` message value as a `Decision`. `window_end` arrives as a
-    naive datetime, UTC wall-clock (D-048). Raises if the record can't be decoded or lacks
-    one of the fields the engine needs."""
-    record = deserializer(value, SerializationContext(DECISIONS_TOPIC, MessageField.VALUE))
+def decode_decision(value: bytes, deserializer: AvroDeserializer, topic: str) -> Decision:
+    """One message value of `topic`, one of `DECISIONS_TOPICS`, as a `Decision`, decoded with that
+    topic's registered schema. `window_end` arrives as a naive datetime, UTC wall-clock (D-048).
+    Raises if the record can't be decoded or lacks one of the fields the engine needs."""
+    record = deserializer(value, SerializationContext(topic, MessageField.VALUE))
     missing = [f for f in _FIELDS if (record or {}).get(f) is None]
     if missing:
         raise ValueError(f"record lacks {', '.join(missing)}")
@@ -110,8 +114,8 @@ def decode_decision(value: bytes, deserializer: AvroDeserializer) -> Decision:
 
 
 class DecisionFeed:
-    """Tails `remediation_decisions` on one daemon thread and queues each decision for the
-    driver, which `drain`s the queue before every tick."""
+    """Tails `DECISIONS_TOPICS` with one consumer on one daemon thread and queues each decision
+    for the driver, which `drain`s the queue before every tick."""
 
     def __init__(
         self, card: dict[str, str], *, consumer=None, deserializer=None, log=None, retry_seconds=RETRY_SECONDS
@@ -160,17 +164,23 @@ class DecisionFeed:
                 pass
 
     def _assign(self) -> bool:
-        """Assign every partition at its end, so decisions already in the topic are never
-        replayed. False while the topic can't be found or assigned; the caller retries."""
+        """Assign every partition of both topics at its end, so decisions already in them are
+        never replayed. False while a topic can't be found or assigned; the caller retries. The
+        platform team's Terraform creates both tables together, so the feed waits for both."""
+        partitions, missing = [], []
         try:
-            md = self._consumer.list_topics(topic=DECISIONS_TOPIC, timeout=10)
-            topic = md.topics.get(DECISIONS_TOPIC)
-            if topic is None or topic.error is not None:
-                self._warn("missing", f"{DECISIONS_TOPIC} not found. {self._retrying}")
+            for name in DECISIONS_TOPICS:
+                topic = self._consumer.list_topics(topic=name, timeout=10).topics.get(name)
+                if topic is None or topic.error is not None:
+                    missing.append(name)
+                    continue
+                partitions += [TopicPartition(name, p, OFFSET_END) for p in topic.partitions]
+            if missing:
+                self._warn("missing", f"{' and '.join(missing)} not found. {self._retrying}")
                 return False
-            self._consumer.assign([TopicPartition(DECISIONS_TOPIC, p, OFFSET_END) for p in topic.partitions])
+            self._consumer.assign(partitions)
         except Exception as exc:  # KafkaException mostly: the broker can't be reached
-            self._warn("assign", f"can't read {DECISIONS_TOPIC} ({exc}). {self._retrying}")
+            self._warn("assign", f"can't read {self._topics} ({exc}). {self._retrying}")
             return False
         return True
 
@@ -178,7 +188,7 @@ class DecisionFeed:
         try:
             msg = self._consumer.poll(POLL_TIMEOUT_SECONDS)
         except Exception as exc:
-            self._warn("poll", f"reading {DECISIONS_TOPIC} failed ({exc}). {self._retrying}")
+            self._warn("poll", f"reading {self._topics} failed ({exc}). {self._retrying}")
             self._stop.wait(self._retry_seconds)
             return
         if msg is None:
@@ -186,19 +196,24 @@ class DecisionFeed:
         if msg.error():
             err = msg.error()
             if err.code() not in IGNORED_ERROR_CODES:  # librdkafka keeps retrying; say so once
-                self._warn(f"poll {err.name()}", f"reading {DECISIONS_TOPIC}: {err.name()} ({err}). Still trying")
+                self._warn(f"poll {err.name()}", f"reading {self._topics}: {err.name()} ({err}). Still trying")
             return
         if msg.value() is None:  # a tombstone from `uv run reset` (D-076): nothing to decide
             return
+        topic = msg.topic()
         try:
-            decision = decode_decision(msg.value(), self._deserializer)
+            decision = decode_decision(msg.value(), self._deserializer, topic)
         except SchemaRegistryError as exc:
-            self._warn("schema registry", f"skipped a {DECISIONS_TOPIC} record: Schema Registry failed ({exc})")
+            self._warn("schema registry", f"skipped a {topic} record: Schema Registry failed ({exc})")
             return
         except Exception as exc:
-            self._warn("bad record", f"skipped a {DECISIONS_TOPIC} record that doesn't decode ({exc})")
+            self._warn("bad record", f"skipped a {topic} record that doesn't decode ({exc})")
             return
         self._queue.put(decision)
+
+    @property
+    def _topics(self) -> str:
+        return " and ".join(DECISIONS_TOPICS)
 
     @property
     def _retrying(self) -> str:

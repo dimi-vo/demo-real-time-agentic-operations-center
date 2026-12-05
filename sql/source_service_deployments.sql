@@ -39,7 +39,6 @@ CREATE TABLE IF NOT EXISTS `service_deployments` (
 ) DISTRIBUTED BY (`service_name`) INTO 1 BUCKETS
 WITH (
   'changelog.mode' = 'upsert',
-  'connector' = 'confluent',
   'kafka.cleanup-policy' = 'delete',
   'kafka.consumer.isolation-level' = 'read-uncommitted',
   'kafka.retention.time' = '24 h',

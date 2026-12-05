@@ -1,9 +1,9 @@
 """Score the ticket pipeline (D-068, D-089): the two classifier lanes' `ticket_verdicts` (both lab
 5.1), the router's `ticket_triage` and `ticket_backlog` (lab 5.2) and the responder's
-`ticket_decisions` (lab 5.3), against the tickets the generator filed (`support_tickets`) and its
+`checkout_decisions` (lab 5.3), against the tickets the generator filed (`support_tickets`) and its
 answer key, the `checkout` records of `answer_key` (D-076; until then `ticket_answer_key`, which
-held every ticket). D-068 had the responder write into `remediation_decisions` next to the metric
-agents; D-073 gave it its own table, shaped by its input (the ticket, then the decision), so no
+held every ticket). D-068 had the responder write into the metric agents' table next to their
+decisions; D-073 gave it its own table, shaped by its input (the ticket, then the decision), so no
 reader has to tell a ticket row from a window row any more. D-089 gave each SLA its own classifier
 lane, both writing `ticket_verdicts`, and replaced lab 5.1's table of P1 tickets with a router
 after the agents.
@@ -29,7 +29,7 @@ Pure functions over plain data, so they're unit-tested offline. The definitions 
 - **Outages caught.** The non-P1 lane's truly HIGH tickets called HIGH, out of all of them. The
   others, called LOW or INVALID or never classified, are the **missed outages**. With a 10 %
   base rate, a classifier that always says LOW is 90 % accurate, so accuracy alone hides them.
-- **Answers.** A ticket's answer is its `ticket_decisions` row. The table is an upsert table
+- **Answers.** A ticket's answer is its `checkout_decisions` row. The table is an upsert table
   keyed by `(event_time, ticket_id)` (D-076), and `evaluate` hands over its rows after upsert
   semantics, so a ticket has one row: the latest value written for it. A 5.3 INSERT started
   again without `uv run reset` replays `ticket_triage` from the earliest offset (D-071) and
@@ -42,8 +42,8 @@ Pure functions over plain data, so they're unit-tested offline. The definitions 
     and not scored against the responder.
   - An answer to a ticket with no HIGH verdict is a **routing error**: the 5.3 INSERT reads
     HIGH rows only.
-  - Nothing else is checked on a row. `ticket_decisions` has one writer and no agent, trigger
-    or target column (D-073), so unlike a `remediation_decisions` row it cannot name the wrong
+  - Nothing else is checked on a row. `checkout_decisions` has one writer and no agent, trigger
+    or target column (D-073), so unlike a metric agent's decision it cannot name the wrong
     agent or carry a stray target, and the misrouted and bad-target checks D-068 needed went
     with the shared table.
 - **Routing.** Three checks on the verdicts of tickets created in the range, each with a target
@@ -58,7 +58,7 @@ Pure functions over plain data, so they're unit-tested offline. The definitions 
     same later. A verdict read without a Kafka timestamp is dated by its ticket's `event_time`.
 - **Timing.** The medians of ticket `event_time` → its `ticket_verdicts` record's Kafka
   timestamp, per lane, since that is the SLA point; and over both lanes of that → its
-  `ticket_decisions` record's Kafka timestamp, the moment the responder answered, which takes
+  `checkout_decisions` record's Kafka timestamp, the moment the responder answered, which takes
   in the router's hop. The tables keep create-time timestamps, and the ops wall reads them the
   same way.
 - **Acceptance.** Each classifier at least 95 %, the non-P1 lane's outages caught at least
@@ -81,15 +81,15 @@ from scripts.evaluation.decisions import INVALID, INVESTIGATE_UPSTREAM, ROLLBACK
 from scripts.evaluation.detection import NO_DATA, UNLOGGED_TAIL_SECONDS
 
 # The tables labs 5.1 to 5.3 write (D-089): both classifier lanes write ticket_verdicts, the 5.2
-# router splits it into ticket_triage and ticket_backlog, and the responder writes ticket_decisions.
+# router splits it into ticket_triage and ticket_backlog, and the responder writes checkout_decisions.
 TICKET_VERDICTS = "ticket_verdicts"
 TICKET_TRIAGE = "ticket_triage"
 TICKET_BACKLOG = "ticket_backlog"
-TICKET_DECISIONS = "ticket_decisions"  # D-073
-TICKET_RESPONDER = "ticket_responder"  # lab 5.3's agent (D-068); ticket_decisions has no agent_name
+CHECKOUT_DECISIONS = "checkout_decisions"  # D-073
+TICKET_RESPONDER = "ticket_responder"  # lab 5.3's agent (D-068); checkout_decisions has no agent_name
 # The responder's actions (D-068): the section 4 vocabulary's ROLLBACK and INVESTIGATE_UPSTREAM,
 # and SCALE_OUT, which no metric agent offers since the surges were retired. They sit here, with
-# the table they are written to, since D-073 took them out of remediation_decisions.
+# the table they are written to, since D-073 took them out of the metric agents' table.
 SCALE_OUT = "SCALE_OUT"
 RESPONDER_ACTIONS = (ROLLBACK, SCALE_OUT, INVESTIGATE_UPSTREAM)
 HIGH = "HIGH"
@@ -184,7 +184,7 @@ class Verdict:
 
 @dataclass(frozen=True)
 class TicketDecision:
-    """A `ticket_decisions` row (D-073): the ticket as `ticket_triage` had it, then the
+    """A `checkout_decisions` row (D-073): the ticket as `ticket_triage` had it, then the
     responder's answer. Not a `DecisionRow`, whose `from_record` needs the window and the service
     a ticket decision doesn't have. The action is never null in the table; one read as null or
     blank counts as INVALID, as it does on the ops wall."""
@@ -220,7 +220,7 @@ def _text(v: str | None) -> str:
 class TicketTables:
     """The ticket tables, parsed: what the generator filed (`support_tickets`), its answer key
     (the `checkout` records of `answer_key`, D-076), and what labs 5.1 (`ticket_verdicts`, both
-    lanes), 5.2 (`ticket_triage` and `ticket_backlog`) and 5.3 (`ticket_decisions`) wrote."""
+    lanes), 5.2 (`ticket_triage` and `ticket_backlog`) and 5.3 (`checkout_decisions`) wrote."""
 
     tickets: list[Ticket]
     answer_keys: list[AnswerKey]  # the truly HIGH tickets only; every other ticket is LOW
@@ -242,7 +242,7 @@ class TicketResult:
     ticket: Ticket
     answer_key: AnswerKey | None  # None for a really-LOW ticket, which has no record (D-076)
     verdict_record: Verdict | None = None  # the ticket's first ticket_verdicts record, in time
-    decision: TicketDecision | None = None  # the responder's answer: the ticket's ticket_decisions row
+    decision: TicketDecision | None = None  # the responder's answer: the ticket's checkout_decisions row
 
     @property
     def lane(self) -> str:

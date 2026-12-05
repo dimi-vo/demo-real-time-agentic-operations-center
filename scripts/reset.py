@@ -5,26 +5,27 @@ again, and the whole retained history flows through the new version.
 
 A plain `uv run reset` starts the reference labs over, every use case at once. It:
 
-1. deletes every statement, in any phase, that writes one of the ten lab output tables
-   (`INSERT INTO service_error_rate`, `service_health`, `remediation_decisions`, section 5's
-   `ticket_verdicts`, `ticket_triage`, `ticket_backlog` and `ticket_decisions`, section 6's
-   `cve_findings`, `critical_cves` and `patch_decisions`, also from inside a statement set, as
-   lab 5.2's router writes two of them) or names one of the six agents, lab 6.2's
-   `patch_agent_tool` or `patch_agent_connection` outside a comment (an `AI_RUN_AGENT` SELECT,
-   or the CREATE that made the object). It prints each one's SQL first, the way back if the workspace cell is
-   gone, then waits until they are gone. If one stays, it drops nothing, deletes no record and
-   exits nonzero, because a running INSERT would write into an emptied topic again, or write a
+1. deletes every statement, in any phase, that writes one of the eleven lab output tables
+   (`INSERT INTO service_error_rate`, `service_health`, section 4's `web_gateway_decisions` and
+   `payments_decisions`, section 5's `ticket_verdicts`, `ticket_triage`, `ticket_backlog` and
+   `checkout_decisions`, section 6's `cve_findings`, `critical_cves` and
+   `code_security_decisions`, also from inside a statement set, as lab 5.2's router writes two
+   of them) or names one of the six agents, lab 6.2's `patch_agent_tool` or
+   `patch_agent_connection` outside a comment (an `AI_RUN_AGENT` SELECT, or the CREATE that made
+   the object). It prints each one's SQL first, the way back if the workspace cell is gone, then
+   waits until they are gone. If one stays, it drops nothing, deletes no record and exits
+   nonzero, because a running INSERT would write into an emptied topic again, or write a
    decision again after its tombstone;
 2. drops the six agents, then the tool, then the connection, since each uses the next
    (D-070). `CREATE AGENT`, `CREATE TOOL` and `CREATE CONNECTION` have no `IF NOT EXISTS`, so
    labs 4.2, 5.1, 5.3, 6.2 and 6.3 could not run again otherwise, changed or not;
-3. writes a tombstone for every decision in `remediation_decisions`, `ticket_decisions` and
-   `patch_decisions` (D-076). They are upsert tables keyed by their leading columns, and Flink
-   reads a tombstone as a DELETE of its key, so every statement downstream of them, the
-   platform's running score in `progress` among them, takes those decisions back out. Emptying
-   the topics would not: a running statement that has already read a record never hears that
-   it is gone. The topics are read uncommitted, since a statement just deleted can leave a
-   transaction open;
+3. writes a tombstone for every decision in `web_gateway_decisions`, `payments_decisions`,
+   `checkout_decisions` and `code_security_decisions` (D-076). They are upsert tables keyed by
+   their leading columns, and Flink reads a tombstone as a DELETE of its key, so every statement
+   downstream of them, the platform's running score in `progress` among them, takes those
+   decisions back out. Emptying the topics would not: a running statement that has already read
+   a record never hears that it is gone. The topics are read uncommitted, since a statement just
+   deleted can leave a transaction open;
 4. empties the other seven output topics, the intermediate ones, with delete-records. The tables
    are the platform team's (D-050), so they stay. Only demo/ creates them (D-090), so one that is
    missing is skipped without a word.
@@ -50,12 +51,11 @@ deletes a statement or drops an agent, since teams name their own and reset can'
 the labs' names. So a header says to stop your own statements first: a running INSERT writes
 into an emptied topic again, or a decision again after its tombstone.
 
-- `--use-case web-gateway|payments|checkout|code-security` tombstones that use case's decisions,
-  as step 3 does for every one: checkout's in ticket_decisions, code-security's in
-  patch_decisions, and web-gateway's or payments' own keys in the remediation_decisions they
-  share, told apart by the service_name in each key. USE_CASES holds which. `progress` takes
-  them back out, so that use case's score drops back, and climbs again as its decisions are
-  written again.
+- `--use-case web-gateway|payments|checkout|code-security` tombstones every live key of that use
+  case's own decision table (D-091), as step 3 does for all four: web_gateway_decisions,
+  payments_decisions, checkout_decisions or code_security_decisions. USE_CASES holds which.
+  `progress` takes them back out, so that use case's score drops back, and climbs again as its
+  decisions are written again.
 - `--topics a,b,c` empties the named topics, and `--prefix <p>` every topic whose name starts
   with `<p>` (a plain prefix, no glob), with delete-records. The cluster's topics are listed
   first, then the chosen ones emptied. The whole command refuses, exiting nonzero with nothing
@@ -76,7 +76,6 @@ import re
 import sys
 import textwrap
 from collections.abc import Collection
-from dataclasses import dataclass
 
 from dotenv import dotenv_values
 
@@ -100,23 +99,13 @@ WAIT_TIMEOUT_SECONDS = 60
 POLL_SECONDS = 2
 
 
-@dataclass(frozen=True)
-class UseCase:
-    """Whose decisions `reset --use-case` tombstones (D-079, D-090)."""
-
-    # Its decision table.
-    decisions: str
-    # Whether it shares that table with another use case, keyed by a service_name that is the use
-    # case's name: then only those keys are tombstoned.
-    shared: bool = False
-
-
-# The names are the ones in `progress` and on the ops wall.
+# Each use case's decision table, every key of which `reset --use-case` tombstones (D-079, D-090):
+# one table per use case (D-091). The names are the ones in `progress` and on the ops wall.
 USE_CASES = {
-    "web-gateway": UseCase("remediation_decisions", shared=True),
-    "payments": UseCase("remediation_decisions", shared=True),
-    "checkout": UseCase("ticket_decisions"),
-    "code-security": UseCase("patch_decisions"),
+    "web-gateway": "web_gateway_decisions",
+    "payments": "payments_decisions",
+    "checkout": "checkout_decisions",
+    "code-security": "code_security_decisions",
 }
 
 # The topics `--topics` and `--prefix` refuse to empty besides the decision tables and the
@@ -151,7 +140,8 @@ _INSERT_INTO = re.compile(rf"INSERT\s+INTO\s+({_IDENT}(?:\s*\.\s*{_IDENT})*)(?![
 _STATEMENT_SET = re.compile(r"EXECUTE\s+STATEMENT\s+SET\s+BEGIN\b", re.IGNORECASE)
 _LAB_OBJECT = re.compile(rf"(?<!\w)(?:{'|'.join(LAB_OBJECT_NAMES)})(?!\w)", re.IGNORECASE)
 # A column or table COMMENT '...' (quotes doubled inside): the platform team's DDL names the
-# agents in them (sink_remediation_decisions.sql), and its CREATE TABLE is not a use (D-050).
+# agents in them (04_create_table_web_gateway_decisions.sql, 04_create_table_payments_decisions.sql),
+# and its CREATE TABLE is not a use (D-050).
 _COMMENT_CLAUSE = re.compile(r"(?<!\w)COMMENT\s+'(?:[^']|'')*'", re.IGNORECASE)
 
 
@@ -265,27 +255,30 @@ def _clean_up(session: FlinkSession, card: dict) -> list[str]:
 def _print_next_steps() -> None:
     print("\nNext, run your statements again with Run in the Flink workspace. Every INSERT reads from the")
     print("earliest offset, so the only rule is CREATE before INSERT. In lab order:")
-    print("  1. 2.2 and 2.5: your `INSERT INTO service_error_rate` (2.2_service_error_rate.sql) and")
-    print("     `INSERT INTO service_health` (2.5_service_health.sql).")
-    print("  2. 4.2's agents (4.2_release_agent.sql, 4.2_health_agent.sql), then 4.3's INSERTs")
-    print("     (4.3_insert_release_agent.sql, 4.3_insert_health_agent.sql).")
-    print("  3. 5.1's two agents (5.1.0_p1_ticket_classifier.sql, 5.1.1_non_p1_ticket_classifier.sql),")
-    print("     then its two INSERTs (5.1.2_insert_p1_ticket_classifier.sql,")
-    print("     5.1.3_insert_non_p1_ticket_classifier.sql).")
-    print("  4. 5.2's router, one statement set (5.2_ticket_triage_and_backlog.sql).")
-    print("  5. 5.3's agent, then its INSERT (5.3.0_ticket_responder.sql, 5.3.1_insert_ticket_responder.sql).")
-    print("  6. 6.1's two INSERTs in order, one at a time (6.1_cve_findings_and_critical_cves.sql):")
-    print("     `INSERT INTO cve_findings`, then `INSERT INTO critical_cves`.")
+    print("  1. 2.2 and 2.5: your `INSERT INTO service_error_rate` (02_insert_service_error_rate.sql)")
+    print("     and `INSERT INTO service_health` (02_insert_service_health.sql).")
+    print("  2. 4.2's agents (03_create_agent_release_agent.sql, 03_create_agent_health_agent.sql), then")
+    print("     4.3's INSERTs (05_insert_web_gateway_decisions.sql, 05_insert_payments_decisions.sql).")
+    print("  3. 5.1's two agents (02_create_agent_p1_ticket_classifier.sql,")
+    print("     03_create_agent_non_p1_ticket_classifier.sql), then its two INSERTs")
+    print("     (04_insert_ticket_verdicts_p1.sql, 05_insert_ticket_verdicts_non_p1.sql).")
+    print("  4. 5.2's router, one statement set (08_insert_ticket_triage_and_backlog.sql).")
+    print("  5. 5.3's agent, then its INSERT (09_create_agent_ticket_responder.sql,")
+    print("     11_insert_checkout_decisions.sql).")
+    print("  6. 6.1's two INSERTs in order, one at a time (02_insert_cve_findings.sql, then")
+    print("     04_insert_critical_cves.sql): `INSERT INTO cve_findings`, then `INSERT INTO critical_cves`.")
     print("  7. Start `uv run patch-agent` and its tunnel, then 6.2's connection and tool with the new")
-    print("     tunnel URL (6.2_patch_agent_tool.sql), 6.3's agent (6.3_security_agent.sql), and 6.4's")
-    print("     INSERT (6.4_insert_security_agent.sql). Started before the patch agent and its tunnel")
-    print("     are up, 6.4 writes FAILED for every replayed finding.")
+    print("     tunnel URL (05_create_connection_patch_agent_connection.sql, then")
+    print("     06_create_tool_patch_agent_tool.sql), 6.3's agent (07_create_agent_security_agent.sql), and")
+    print("     6.4's INSERT (09_insert_code_security_decisions.sql). Started before the patch agent and")
+    print("     its tunnel are up, 6.4 writes FAILED for every replayed finding.")
     print("\nEach INSERT replays up to 24 hours of history. The agents call the model for every replayed")
     print("anomaly, ticket and critical finding first, so the ops wall shows misses until they have")
     print("caught up.")
-    print("\nThe decisions in remediation_decisions, ticket_decisions and patch_decisions were deleted with a")
-    print("tombstone per key, not emptied: they are upsert tables, and Flink reads a tombstone as a DELETE,")
-    print("so whatever counts them takes them back out. Each replayed decision writes its key again.")
+    print("\nThe decisions in web_gateway_decisions, payments_decisions, checkout_decisions and")
+    print("code_security_decisions were deleted with a tombstone per key, not emptied: they are upsert")
+    print("tables, and Flink reads a tombstone as a DELETE, so whatever counts them takes them back out.")
+    print("Each replayed decision writes its key again.")
     print("\nRestart the ops wall (Ctrl-C, then `uv run ops-wall`) for a clean view.")
 
 
@@ -318,24 +311,6 @@ def _refusal(topics: Collection[str]) -> str | None:
     return "\n".join(lines)
 
 
-def _tombstone_use_case(card: dict, use_case: str) -> list[str]:
-    """Tombstone `use_case`'s decisions, or where it shares the table, its own keys only (D-079).
-    Returns the problems."""
-    case = USE_CASES[use_case]
-    if case.shared:
-        return tombstone_topics(
-            card,
-            (case.decisions,),
-            f"Deleting {use_case}'s decisions with a tombstone (its own keys only, so Flink retracts them)...",
-            service_name=use_case,
-        )
-    return tombstone_topics(
-        card,
-        (case.decisions,),
-        f"Deleting {use_case}'s decisions with a tombstone (an upsert table, so Flink retracts them)...",
-    )
-
-
 def _scoped_reset(card: dict, use_case: str | None, named: list[str] | None, prefix: str | None) -> None:
     """`--use-case`, `--topics` and `--prefix`, any of them together (D-090): list the cluster's
     topics and refuse if a chosen one is protected or missing, then tombstone the use case's
@@ -360,7 +335,11 @@ def _scoped_reset(card: dict, use_case: str | None, named: list[str] | None, pre
 
     problems: list[str] = []
     if use_case is not None:
-        problems += _tombstone_use_case(card, use_case)
+        problems += tombstone_topics(
+            card,
+            (USE_CASES[use_case],),
+            f"Deleting {use_case}'s decisions with a tombstone (an upsert table, so Flink retracts them)...",
+        )
     if chosen:
         problems += empty_topics(card, chosen, "Emptying your topics (records only: the tables stay)...")
     if problems:
@@ -416,12 +395,13 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description=(
             "Without options, start the reference labs over: delete the statements that write service_error_rate, "
-            "service_health, remediation_decisions, ticket_verdicts, ticket_triage, ticket_backlog, ticket_decisions, "
-            "cve_findings, critical_cves or patch_decisions, or use a lab agent, tool or connection; drop the agents, "
-            "the tool and the connection; delete every decision in remediation_decisions, ticket_decisions and "
-            "patch_decisions with a tombstone, and empty the other seven topics. The source topics, ops-sim and its "
-            "state are left alone. With --use-case, --topics or --prefix, start your own work over instead: no "
-            "statement is deleted and no agent dropped, so stop your statements first."
+            "service_health, web_gateway_decisions, payments_decisions, ticket_verdicts, ticket_triage, "
+            "ticket_backlog, checkout_decisions, cve_findings, critical_cves or code_security_decisions, or use a lab "
+            "agent, tool or connection; drop the agents, the tool and the connection; delete every decision in "
+            "web_gateway_decisions, payments_decisions, checkout_decisions and code_security_decisions with a "
+            "tombstone, and empty the other seven topics. The source topics, ops-sim and its state are left alone. "
+            "With --use-case, --topics or --prefix, start your own work over instead: no statement is deleted and no "
+            "agent dropped, so stop your statements first."
         ),
         epilog="Your SQL stays in your workspace: click Run to start a statement again.",
     )
@@ -430,9 +410,8 @@ def main(argv: list[str] | None = None) -> None:
         "--use-case",
         choices=tuple(USE_CASES),
         help=(
-            "Delete this use case's decisions with a tombstone per key (for web-gateway and payments, their own keys "
-            "in remediation_decisions), so progress takes them back out. Every other use case's decisions stay. "
-            "Combines with --topics and --prefix."
+            "Delete every decision in this use case's own decision table with a tombstone per key, so progress "
+            "takes them back out. The other use cases' tables are not touched. Combines with --topics and --prefix."
         ),
     )
     parser.add_argument(

@@ -3,7 +3,7 @@
 -- SINGLE SOURCE OF TRUTH for the service_health schema. The platform team's
 -- Terraform (platform-team/modules/workshop_stack/statements.tf) creates this table
 -- together with the source tables, so it exists before any lab. Attendees only
--- write the INSERT in sql/payments/2.5_service_health.sql; ops-wall and `uv run evaluate`
+-- write the INSERT in sql/payments/02_insert_service_health.sql; ops-wall and `uv run evaluate`
 -- read it, and so does the health agent's INSERT in section 4 (lab 4.3, D-072). (D-050)
 --
 -- The 19 columns are the 19 columns of the 2.5 INSERT's query, in the same order: the
@@ -58,7 +58,6 @@ CREATE TABLE IF NOT EXISTS `service_health` (
 DISTRIBUTED INTO 1 BUCKETS
 WITH (
   'changelog.mode' = 'append',
-  'connector' = 'confluent',
   'kafka.cleanup-policy' = 'delete',
   'kafka.consumer.isolation-level' = 'read-uncommitted',
   'kafka.retention.time' = '24 h',

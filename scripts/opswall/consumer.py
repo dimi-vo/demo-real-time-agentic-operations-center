@@ -1,26 +1,28 @@
 """Kafka → OpsWallState consumer threads, one per topic.
 
-The demo view (``ops-wall --demo``, D-090) reads thirteen topics with the keys on the attendee's
+The demo view (``ops-wall --demo``, D-090) reads fourteen topics with the keys on the attendee's
 credential card:
 ``service_deployments`` and ``progress`` (keyed upserts, from earliest), ``service_health``,
-``service_error_rate`` (lab 2.2, D-067), ``remediation_decisions`` and ``answer_key``
-(from ~10 min ago by timestamp), ``service_metrics`` (from ~11 min ago by timestamp:
+``service_error_rate`` (lab 2.2, D-067), ``web_gateway_decisions``, ``payments_decisions``
+(lab 4.3, D-091) and ``answer_key`` (from ~10 min ago by timestamp), ``service_metrics`` (from ~11 min ago by timestamp:
 the chart's 10 minutes plus the margin the state keeps, D-061), checkout's three ticket
 topics, ``support_tickets``, ``ticket_verdicts`` (lab 5.1, both classifier lanes,
-D-089) and ``ticket_decisions`` (lab 5.3, D-073), from ~10 min ago by timestamp (D-068), and
+D-089) and ``checkout_decisions`` (lab 5.3, D-073), from ~10 min ago by timestamp (D-068), and
 the three topics of the code security incidents, ``cve_scans``, ``critical_cves`` (lab 6.1) and
-``patch_decisions`` (lab 6.4), from ~10 min ago by timestamp (D-070). ``answer_key`` is the
+``code_security_decisions`` (lab 6.4), from ~10 min ago by timestamp (D-070). ``answer_key`` is the
 one answer key for every use case (D-076; it replaced ``service_incidents``,
 ``ticket_answer_key`` and ``cve_answer_key``), so one thread and one applier take the ground
 truth of all three, and the state sends each record on by its ``service_name``. Each use
-case's agent writes its own decisions table (D-073): ``remediation_decisions`` the section 4
-agents', ``ticket_decisions`` the ticket responder's, ``patch_decisions`` the security
-agent's, so each goes to its own applier and none of them has to tell its records apart.
+case's agent writes its own decisions table (D-073, D-091): ``web_gateway_decisions`` the release
+agent's, ``payments_decisions`` the health agent's, ``checkout_decisions`` the ticket responder's,
+``code_security_decisions`` the security agent's. The two section 4 tables have one shape, so
+their two threads share an applier, which goes by each record's ``service_name`` as it did when
+the two agents shared one table; the other two each go to their own applier.
 ``progress`` is the running score the platform's INSERT keeps per use case (D-076), read whole:
 the latest record per key is the score, and the score table counts everything in the topics,
 not the last 10 minutes.
 
-The hackathon view, the wall's default (D-090), reads nine of them: the five inputs, the three
+The hackathon view, the wall's default (D-090), reads ten of them: the five inputs, the four
 decision tables and ``progress``. It doesn't start the threads of the four intermediate topics
 above (``service_health``, ``service_error_rate``, ``ticket_verdicts`` and ``critical_cves``, all
 in ``topics.INTERMEDIATE_TOPICS``), even if they exist: the teams build their own pipelines.
@@ -32,7 +34,7 @@ minute, and the wall shouldn't wait for that (D-063).
 Avro deserialization is per-topic, driven off the Schema Registry's latest
 version for each subject. ``service_deployments`` also decodes its key and merges
 ``service_name`` into the record, because Flink keeps the primary key out of the
-value (D-027, D-048). The three decision tables are upsert tables (D-076), keyed by their
+value (D-027, D-048). The four decision tables are upsert tables (D-076), keyed by their
 leading columns: their values hold every column, but ``uv run reset`` deletes a decision with
 a tombstone, a record with a key and no value. So their threads decode keys too, and hand a
 tombstone's key to the state's delete applier for that table, which forgets the decision; the
@@ -66,17 +68,20 @@ logger = logging.getLogger("ops-wall.consumer")
 DEPLOYMENTS_TOPIC = "service_deployments"
 HEALTH_TOPIC = "service_health"
 ERROR_RATE_TOPIC = "service_error_rate"
-DECISIONS_TOPIC = "remediation_decisions"
+# The section 4 agents' decisions, one table per use case (D-091): the release agent's and the
+# health agent's. One shape, so both threads use apply_decision and delete_decision.
+WEB_GATEWAY_DECISIONS_TOPIC = "web_gateway_decisions"
+PAYMENTS_DECISIONS_TOPIC = "payments_decisions"
 ANSWER_KEY_TOPIC = "answer_key"  # the ground truth of every use case (D-076)
 METRICS_TOPIC = "service_metrics"
 TICKETS_TOPIC = "support_tickets"
 # Every verdict of both classifier lanes (D-089). Lab 5.2's router splits it into ticket_triage and
 # ticket_backlog, which the wall doesn't read: they hold the same verdicts, by severity.
 VERDICTS_TOPIC = "ticket_verdicts"
-TICKET_DECISIONS_TOPIC = "ticket_decisions"
+CHECKOUT_DECISIONS_TOPIC = "checkout_decisions"
 CVE_SCANS_TOPIC = "cve_scans"
 CRITICAL_CVES_TOPIC = "critical_cves"
-PATCH_DECISIONS_TOPIC = "patch_decisions"
+CODE_SECURITY_DECISIONS_TOPIC = "code_security_decisions"
 PROGRESS_TOPIC = "progress"  # the running score, one row per use case (D-076)
 
 STARTUP_BACKREAD_SECONDS = HISTORY_SECONDS  # read ~10 minutes of history on connect
@@ -126,7 +131,7 @@ def _build_consumer(card: dict[str, str], topic: str) -> Consumer:
             "enable.auto.commit": False,
             "auto.offset.reset": "latest",  # overridden by explicit assignment below
             # Flink commits its sink transactions about once a minute; read_committed held
-            # service_health and remediation_decisions back that long. The appliers keep one
+            # service_health and the decisions back that long. The appliers keep one
             # record per natural key, so a row an aborted transaction wrote and the replay
             # rewrote counts once (D-063).
             "isolation.level": "read_uncommitted",
@@ -268,23 +273,23 @@ def _tail(
 
 def start_threads(state: OpsWallState, card: dict[str, str], stop: threading.Event) -> list[threading.Thread]:
     """Start a daemon consumer thread per topic of the state's view and return them, each attached
-    from its usual starting point: thirteen in the demo view, nine in the hackathon view, which
+    from its usual starting point: fourteen in the demo view, ten in the hackathon view, which
     skips ``INTERMEDIATE_TOPICS`` (D-090)."""
     sr = _schema_registry(card)
 
-    # (topic, apply, assign, decode the key?, use the Kafka timestamp?, delete applier). Five
+    # (topic, apply, assign, decode the key?, use the Kafka timestamp?, delete applier). Six
     # topics decode their Avro keys: service_deployments, because its value lacks service_name,
-    # and the three decision tables and progress, because they are upsert tables (D-076): a
+    # and the four decision tables and progress, because they are upsert tables (D-076): a
     # tombstone has only its key to say which decision `uv run reset` deleted, or which use
     # case's score Flink deleted, and their delete appliers take it. progress is read from the
     # earliest offset, as service_deployments is: its latest record per key is the score.
     # The keys of answer_key and the other ticket and finding topics are raw strings or none, not
     # Avro, and nothing deletes their records. A decision's Kafka timestamp is when the agent
     # answered; a support_tickets record's is when its classifier's run starts, in either lane, and
-    # a ticket_verdicts record's when it ends (D-068, D-089), as a ticket_decisions record's is when
+    # a ticket_verdicts record's when it ends (D-068, D-089), as a checkout_decisions record's is when
     # the responder's run ends (D-073: without it the responder's answer falls back to the ticket's
     # creation, and its bar and the time to remediate break); a critical_cves record's is when the
-    # security agent's run starts, and a patch_decisions record's when it ends (D-070).
+    # security agent's run starts, and a code_security_decisions record's when it ends (D-070).
     topics = [
         (
             DEPLOYMENTS_TOPIC,
@@ -311,9 +316,17 @@ def start_threads(state: OpsWallState, card: dict[str, str], stop: threading.Eve
             None,
         ),
         (
-            DECISIONS_TOPIC,
+            WEB_GATEWAY_DECISIONS_TOPIC,
             state.apply_decision,
-            lambda c: _assign_from_timestamp(c, DECISIONS_TOPIC, STARTUP_BACKREAD_SECONDS),
+            lambda c: _assign_from_timestamp(c, WEB_GATEWAY_DECISIONS_TOPIC, STARTUP_BACKREAD_SECONDS),
+            True,
+            True,
+            state.delete_decision,
+        ),
+        (
+            PAYMENTS_DECISIONS_TOPIC,
+            state.apply_decision,
+            lambda c: _assign_from_timestamp(c, PAYMENTS_DECISIONS_TOPIC, STARTUP_BACKREAD_SECONDS),
             True,
             True,
             state.delete_decision,
@@ -351,9 +364,9 @@ def start_threads(state: OpsWallState, card: dict[str, str], stop: threading.Eve
             None,
         ),
         (
-            TICKET_DECISIONS_TOPIC,
+            CHECKOUT_DECISIONS_TOPIC,
             state.apply_ticket_decision,
-            lambda c: _assign_from_timestamp(c, TICKET_DECISIONS_TOPIC, STARTUP_BACKREAD_SECONDS),
+            lambda c: _assign_from_timestamp(c, CHECKOUT_DECISIONS_TOPIC, STARTUP_BACKREAD_SECONDS),
             True,
             True,
             state.delete_ticket_decision,
@@ -375,9 +388,9 @@ def start_threads(state: OpsWallState, card: dict[str, str], stop: threading.Eve
             None,
         ),
         (
-            PATCH_DECISIONS_TOPIC,
+            CODE_SECURITY_DECISIONS_TOPIC,
             state.apply_patch_decision,
-            lambda c: _assign_from_timestamp(c, PATCH_DECISIONS_TOPIC, STARTUP_BACKREAD_SECONDS),
+            lambda c: _assign_from_timestamp(c, CODE_SECURITY_DECISIONS_TOPIC, STARTUP_BACKREAD_SECONDS),
             True,
             True,
             state.delete_patch_decision,

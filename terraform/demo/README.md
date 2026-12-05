@@ -8,10 +8,10 @@ statements themselves (D-084).
 
 The demo environment is a per-developer stack (`../modules/developer`): a new environment, the
 presenter's **EnvironmentAdmin** binding, and the workshop in it (the cluster, the pool, the
-sixteen tables, the model, the progress `INSERT` and the Real-Time Context Engine on
-`patch_decisions`). `main.tf` sets `intermediate_tables = true`, so the sixteen include the
-seven intermediate tables the labs write, which the other roots don't create (D-090). The labs'
-statements come on top:
+seventeen tables, the model, the progress `INSERT` and the Real-Time Context Engine on
+`code_security_decisions`). `main.tf` sets `intermediate_tables = true`, so the seventeen
+include the seven intermediate tables the labs write, which the other roots don't create
+(D-090). The labs' statements come on top:
 - the `INSERT`s of labs 2.2 and 2.5;
 - the six agents of 4.2, 5.1, 5.3 and 6.3;
 - the two agent `INSERT`s of 4.3, one per use case (D-072);
@@ -53,21 +53,22 @@ the [user](../per-developer/README.md#3-check-that-every-developer-is-a-user-in-
     rm terraform.tfplan
     ```
 
-    The plan adds **45**: the 26 resources of a developer's stack (the per-developer list in
+    The plan adds **46**: the 27 resources of a developer's stack (the per-developer list in
     [step 7](../per-developer/README.md#7-create-the-instructors-environments), minus the random name
-    suffix), then one Flink statement for each of the labs' 19 statements. The saved plan holds
+    suffix, plus the seven intermediate tables), then one Flink statement for each of the labs' 19
+    statements. The saved plan holds
     your API secret in plain text, hence the `rm`.
 4. **The presenter** runs `uv run deploy --environment <environment_name>` (the line
    `terraform output -raw demo` prints), then `uv run ops-sim` and `uv run ops-wall --demo`, as in
    the walkthrough. `--environment` matters: an OrganizationAdmin sees every environment.
 
 `confluent flink statement list` then shows twelve statements `RUNNING`, the labs' eleven (5.2's
-router among them) and the progress `INSERT`, and the other 27 statements `COMPLETED`.
+router among them) and the progress `INSERT`, and the other 28 statements `COMPLETED`.
 
 **Only on empty output topics.** Apply the labs' statements only in the apply that creates the
 environment, or right after `uv run reset` or `uv run reset-all`. Over output topics that
 already hold rows, every replayed row of the seven append tables would be written a second time;
-the three decision tables are upsert tables, so a replayed decision overwrites the old one
+the four decision tables are upsert tables, so a replayed decision overwrites the old one
 (D-076), but the agents are still called again for it. Every lab `INSERT` reads from the
 earliest offset (D-071):
 - 2.2, 2.5 and 6.1 replay their sources, up to the 24 hours the topics keep, and so do the two
@@ -83,7 +84,7 @@ it patches, before they reach the live data and the wall catches up.
 
 1. Stop `ops-sim`, then run `uv run reset-all`. It stops every running statement, the
    progress `INSERT` among them, drops the six agents, then lab 6.2's tool and connection,
-   and empties all sixteen topics, `progress` included.
+   and empties all seventeen topics, `progress` included.
 2. Check that the patch agent and its tunnel are still running. If the tunnel's URL has
    changed, put the new one in `terraform.tfvars` as `patch_agent_url`.
 3. Re-apply with the six agents, the connection and the tool replaced. Terraform still holds
@@ -111,7 +112,7 @@ it patches, before they reach the live data and the wall catches up.
 
 To keep the sources' history, and `ops-sim` running, use `uv run reset` in step 1 instead,
 and skip step 4. It drops the same agents, tool and connection, writes a tombstone for every
-decision in the three decision tables and empties the other seven output topics (D-076). It
+decision in the four decision tables and empties the other seven output topics (D-076). It
 leaves the progress `INSERT` running: the score falls to each use case's anomalies, with zeros
 elsewhere, and climbs again as the replay comes in. It deletes the completed `CREATE`
 statements too, so a plain `terraform apply` starts all nineteen again, with no `-replace`. The

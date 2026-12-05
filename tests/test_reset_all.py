@@ -48,21 +48,23 @@ def test_the_source_topics_are_every_topic_the_generator_writes():
     assert written == set(SOURCE_TOPICS)
 
 
-def test_output_topics_are_exactly_the_ten_lab_tables():
-    # D-067's error rate; D-089's verdicts (lab 5.1's two lanes) and the router's two queues (lab
-    # 5.2); D-073's ticket decisions (lab 5.3); D-088's findings, each kept once, and D-070's
-    # critical findings (lab 6.1) and the security agent's decisions (lab 6.4).
+def test_output_topics_are_exactly_the_eleven_lab_tables():
+    # D-067's error rate; D-091's section 4 decisions, one table per use case; D-089's verdicts (lab
+    # 5.1's two lanes) and the router's two queues (lab 5.2); D-073's ticket decisions (lab 5.3);
+    # D-088's findings, each kept once, and D-070's critical findings (lab 6.1) and the security
+    # agent's decisions (lab 6.4).
     assert set(OUTPUT_TOPICS) == {
         "service_error_rate",
         "service_health",
-        "remediation_decisions",
+        "web_gateway_decisions",
+        "payments_decisions",
         "ticket_verdicts",
         "ticket_triage",
         "ticket_backlog",
-        "ticket_decisions",
+        "checkout_decisions",
         "cve_findings",
         "critical_cves",
-        "patch_decisions",
+        "code_security_decisions",
     }
 
 
@@ -76,9 +78,9 @@ def run_reset(install_fakes):
     return run
 
 
-def test_empties_all_sixteen_topics(run_reset):
-    # The five source topics, the ten output topics and progress, the running score (D-076).
-    assert len(ALL_TOPICS) == 16
+def test_empties_all_seventeen_topics(run_reset):
+    # The five source topics, the eleven output topics and progress, the running score (D-076).
+    assert len(ALL_TOPICS) == 17
     h = run_reset()
     assert sorted(h.admin.emptied) == sorted(ALL_TOPICS)
     # The decision topics too, with delete-records: they keep delete cleanup, and reset-all deletes
@@ -187,10 +189,10 @@ def test_a_statement_that_will_not_go_away_is_a_problem(run_reset, monkeypatch, 
 
 def test_a_missing_topic_is_reported_and_exits_nonzero(run_reset, capsys):
     with pytest.raises(SystemExit) as exit_:
-        run_reset(topics=tuple(t for t in ALL_TOPICS if t != "remediation_decisions"))
+        run_reset(topics=tuple(t for t in ALL_TOPICS if t != "payments_decisions"))
     assert exit_.value.code == 1
     out = capsys.readouterr().out
-    assert "Topic remediation_decisions: MISSING — ask your platform team to re-apply" in out
+    assert "Topic payments_decisions: MISSING — ask your platform team to re-apply" in out
     assert "Topic service_health: cleared" in out  # the others are still emptied
 
 

@@ -1,7 +1,7 @@
 # =============================================================================
 # The workshop itself, inside an environment someone else made: a Kafka cluster, the
-# platform's Flink compute pool, and the workshop's tables (five source tables, the three
-# decision tables and progress, the running score), patch_decisions' RTCE topic, the
+# platform's Flink compute pool, and the workshop's tables (five source tables, the four
+# decision tables and progress, the running score), code_security_decisions' RTCE topic, the
 # model and the INSERT that keeps progress filled (statements.tf, D-076), with
 # intermediate_tables the seven tables in between (D-090), and with deploy_labs the labs'
 # statements (D-069). It takes the environment as an input, so there

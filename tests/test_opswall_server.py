@@ -147,6 +147,6 @@ def test_the_wall_is_the_hackathon_view_unless_demo_is_given(monkeypatch, argv, 
     opswall_app.main()
     [app], [state] = served, states
     assert app.title == "Ops wall"
-    assert state.demo is demo  # the consumer reads the view off the state: 9 topics or 13
+    assert state.demo is demo  # the consumer reads the view off the state: 10 topics or 14
     with TestClient(app) as c, c.websocket_connect("/ws") as ws:
         assert json.loads(ws.receive_text())["view"] == view

@@ -28,15 +28,15 @@ LIGHTNING_QUERIES = {
         "SELECT service_name, window_end, latency_status, traffic_status, avg_latency_ms "
         "FROM service_health ORDER BY window_end DESC LIMIT 10"
     ),
-    "remediation_decisions": (
+    # Section 4's example: payments' own decisions table (D-091), so every row is the health agent's.
+    "payments_decisions": (
         "SELECT window_end, service_name, agent_name, action, target, reason "
-        "FROM remediation_decisions WHERE trigger = 'LATENCY_HIGH' "
-        "ORDER BY window_end DESC LIMIT 1"
+        "FROM payments_decisions ORDER BY window_end DESC LIMIT 1"
     ),
     # RTCE-enabled by the platform team's Terraform (D-070): the latest patches and their commits.
-    "patch_decisions": (
+    "code_security_decisions": (
         "SELECT event_time, finding_id, repository, cve_id, commit_sha, reason "
-        "FROM patch_decisions WHERE patch_status = 'PATCHED' "
+        "FROM code_security_decisions WHERE patch_status = 'PATCHED' "
         "ORDER BY event_time DESC LIMIT 5"
     ),
 }

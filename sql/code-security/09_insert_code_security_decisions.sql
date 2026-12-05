@@ -1,4 +1,4 @@
--- 6.4 Every critical finding to the security agent, and its decision into patch_decisions.
+-- 6.4 Every critical finding to the security agent, and its decision into code_security_decisions.
 --
 -- It reads critical_cves, lab 6.1's output, from the earliest offset (D-071). Every row is one
 -- call to the security agent, which calls the model, and for a PATCH the patch agent on your
@@ -16,10 +16,10 @@
 -- Every critical finding is written, DISMISS ones included, so the ops wall sees each
 -- decision. The finding's time, id, repository, CVE and score are copied as they came.
 --
--- The answer is parsed as in the 4.3 INSERTs (see 4.3_insert_release_agent.sql): action is the
--- Action line when the call succeeded and that line says PATCH or DISMISS, and INVALID
--- otherwise, so it is never null. The Reason line is not the last line here, so it is read to
--- the end of its line. The commit and the patch's start and finish are read out of the Patch
+-- The answer is parsed as in the 4.3 INSERTs (see web-gateway/05_insert_web_gateway_decisions.sql):
+-- action is the Action line when the call succeeded and that line says PATCH or DISMISS, and
+-- INVALID otherwise, so it is never null. The Reason line is not the last line here, so it is read
+-- to the end of its line. The commit and the patch's start and finish are read out of the Patch
 -- line, where the agent copies the patch agent's reply ("... in commit 3f9c2ab, started
 -- 2026-12-08T11:42:03.120Z, finished 2026-12-08T11:42:09.870Z"), each with the pattern that
 -- scripts/patchagent/reply.py defines for the reply, and each is null when it does not parse.
@@ -45,12 +45,11 @@
 -- scores of 9.0 and above, never a null one.
 --
 -- Running it twice calls the agent, and the patch agent, twice for every finding, but a second
--- run overwrites each decision instead of writing it twice: patch_decisions is an upsert
+-- run overwrites each decision instead of writing it twice: code_security_decisions is an upsert
 -- table keyed by the finding's event_time and finding_id (D-076). To start clean, run
--- `uv run reset --use-case code-security`, which deletes every decision (a tombstone per
--- key) and drops the agent, the tool and the connection; then run 6.1, 6.2, 6.3 and this INSERT
--- again.
-INSERT INTO `patch_decisions`
+-- `uv run reset`, which deletes every decision (a tombstone per key) and drops the agents, the
+-- tool and the connection; then run 6.1, 6.2, 6.3 and this INSERT again.
+INSERT INTO `code_security_decisions`
 SELECT
   f.`event_time`, f.`finding_id`, f.`repository`, f.`cve_id`, f.`cvss_score`,
   CASE

@@ -2,9 +2,10 @@
 
 Section 4 has one agent per use case (D-072): the release agent answers web-gateway's
 error-rate breaches, the health agent every anomaly the ARIMA detector flags on payments, each
-from one INSERT into `remediation_decisions`. `uv run evaluate` reads that table, so the column
-list, the allowed actions, the output format and the routing rules exist in several places at
-once (two prompts, two INSERTs, one DDL, one scorer). These tests fail when they drift apart.
+from one INSERT into its use case's own table, `web_gateway_decisions` or `payments_decisions`
+(D-091), the two of one shape. `uv run evaluate` reads them, so the column list, the allowed
+actions, the output format and the routing rules exist in several places at once (two prompts,
+two INSERTs, two DDLs, one scorer). These tests fail when they drift apart.
 
 Section 5 (D-068) has two ticket classifiers, one per SLA lane (D-089), both in lab 5.1: the
 P1 classifier (5.1.0) and the non-P1 classifier (5.1.1). Each prompt answers a Severity and a Reason, with the
@@ -16,10 +17,10 @@ below the LATERAL join and writes every verdict to `ticket_verdicts`, parsed the
 INSERTs parse an action; lab 5.2's router (tests/test_sql_pipeline.py) splits them. The ticket
 responder (5.3) answers an Action and a Reason, never a Target, with one example per action: two
 P1s filled in from the templates and a P3 written for the prompt. Its INSERT writes its own
-table, `ticket_decisions` (D-073): one decision per HIGH verdict, the ticket's time, id, source
-and subject, then the action, the reason and the raw answer. Only the two 4.3 INSERTs write
-`remediation_decisions`. The rules each INSERT follows are keyed by its file, and the output
-lines and allowed answers by its agent.
+table, `checkout_decisions` (D-073): one decision per HIGH verdict, the ticket's time, id, source
+and subject, then the action, the reason and the raw answer. Only the 4.3 INSERTs write
+`web_gateway_decisions` and `payments_decisions`, one each. The rules each INSERT follows are
+keyed by its file, and the output lines and allowed answers by its agent.
 
 Section 6 (D-070) adds the security agent (6.3), the only agent with a tool. Its prompt
 answers an Action, `PATCH` or `DISMISS`, a Reason and a Patch line. On `PATCH` it calls lab
@@ -27,7 +28,7 @@ answers an Action, `PATCH` or `DISMISS`, a Reason and a Patch line. On `PATCH` i
 the patch agent's reply into the Patch line, which lab 6.4 parses back. Its examples are one
 `PATCH` and one `DISMISS` per reason, each an approved critical finding template filled in
 with a real advisory. Lab 6.4's INSERT shows the agent each critical finding as those examples
-show one and writes its decision to `patch_decisions`: the action, the reason, and the commit
+show one and writes its decision to `code_security_decisions`: the action, the reason, and the commit
 and the patch's start and finish read out of the Patch line with the patch agent's own reply
 patterns, then a patch status it works out itself. Its tests run the INSERT's expressions on
 answers, with a small evaluator of the SQL it uses.
@@ -70,38 +71,39 @@ NON_P1_CLASSIFIER = "non_p1_ticket_classifier"  # lab 5.1 too, the P2 and P3 lan
 CLASSIFIERS = (P1_CLASSIFIER, NON_P1_CLASSIFIER)
 SECURITY_AGENT = "security_agent"  # lab 6.3 (D-070)
 AGENT_FILES = {
-    RELEASE_AGENT: "4.2_release_agent.sql",
-    HEALTH_AGENT: "4.2_health_agent.sql",
-    P1_CLASSIFIER: "5.1.0_p1_ticket_classifier.sql",
-    NON_P1_CLASSIFIER: "5.1.1_non_p1_ticket_classifier.sql",
-    TICKET_RESPONDER: "5.3.0_ticket_responder.sql",
-    SECURITY_AGENT: "6.3_security_agent.sql",
+    RELEASE_AGENT: "03_create_agent_release_agent.sql",
+    HEALTH_AGENT: "03_create_agent_health_agent.sql",
+    P1_CLASSIFIER: "02_create_agent_p1_ticket_classifier.sql",
+    NON_P1_CLASSIFIER: "03_create_agent_non_p1_ticket_classifier.sql",
+    TICKET_RESPONDER: "09_create_agent_ticket_responder.sql",
+    SECURITY_AGENT: "07_create_agent_security_agent.sql",
 }
-TOOL_FILE = "6.2_patch_agent_tool.sql"  # the connection and the tool the security agent calls
+TOOL_FILE = "06_create_tool_patch_agent_tool.sql"  # the tool the security agent calls
 # Each INSERT: the agent it calls and the table it reads. Lab 4.3 is one INSERT per use case
 # (D-072): web-gateway's error-rate breaches (lab 2.2's table, D-067) to the release agent, and
 # every payments anomaly (lab 2.5's) to the health agent. Both classifiers read support_tickets,
 # each with its own priority filter (D-089), and the responder the verdicts lab 5.2 routes to
 # ticket_triage (D-068). The security agent reads lab 6.1's critical findings (D-070).
 INSERTS = {
-    "4.3_insert_release_agent.sql": (RELEASE_AGENT, "service_error_rate"),
-    "4.3_insert_health_agent.sql": (HEALTH_AGENT, "service_health"),
-    "5.1.2_insert_p1_ticket_classifier.sql": (P1_CLASSIFIER, "support_tickets"),
-    "5.1.3_insert_non_p1_ticket_classifier.sql": (NON_P1_CLASSIFIER, "support_tickets"),
-    "5.3.1_insert_ticket_responder.sql": (TICKET_RESPONDER, "ticket_triage"),
-    "6.4_insert_security_agent.sql": (SECURITY_AGENT, "critical_cves"),
+    "05_insert_web_gateway_decisions.sql": (RELEASE_AGENT, "service_error_rate"),
+    "05_insert_payments_decisions.sql": (HEALTH_AGENT, "service_health"),
+    "04_insert_ticket_verdicts_p1.sql": (P1_CLASSIFIER, "support_tickets"),
+    "05_insert_ticket_verdicts_non_p1.sql": (NON_P1_CLASSIFIER, "support_tickets"),
+    "11_insert_checkout_decisions.sql": (TICKET_RESPONDER, "ticket_triage"),
+    "09_insert_code_security_decisions.sql": (SECURITY_AGENT, "critical_cves"),
 }
 RELEASE_INSERT, HEALTH_INSERT, P1_INSERT, NON_P1_INSERT, RESPONDER_INSERT, SECURITY_INSERT = INSERTS
-# The 4.3 INSERTs: one decision per flagged window, into remediation_decisions.
+# The 4.3 INSERTs: one decision per flagged window, each into its use case's own table (D-091).
 METRIC_INSERTS = (RELEASE_INSERT, HEALTH_INSERT)
+METRIC_TABLES = {RELEASE_INSERT: "web_gateway_decisions", HEALTH_INSERT: "payments_decisions"}
 # Each classifier INSERT and the priority filter that makes its lane (D-089).
 CLASSIFIER_INSERTS = {P1_INSERT: "`priority` = 'P1'", NON_P1_INSERT: "`priority` <> 'P1'"}
 # The INSERTs whose agent sees only some of the rows they read: the 4.3 INSERTs, the two
 # classifiers (one priority lane each) and the responder (HIGH verdicts only). The security
 # agent has no filter: lab 6.1 kept only the critical findings.
 FILTERED_INSERTS = (*METRIC_INSERTS, *CLASSIFIER_INSERTS, RESPONDER_INSERT)
-TABLE_FILE = "sink_remediation_decisions.sql"
-TICKET_TABLE_FILE = "sink_ticket_decisions.sql"  # lab 5.3's own table (D-073)
+TABLE_FILES = {name: f"*_create_table_{table}.sql" for name, table in METRIC_TABLES.items()}
+TICKET_TABLE_FILE = "10_create_table_checkout_decisions.sql"  # lab 5.3's own table (D-073)
 
 # Each agent's answer, line by line: brief section 5.5, cut down in D-034, for the metric
 # agents; a severity and a reason for each classifier, and an action and a reason for the
@@ -141,7 +143,8 @@ TICKET_DECISION_COLUMNS = ("event_time", "ticket_id", "source", "subject", "acti
 
 
 def read(name: str) -> str:
-    """A sql/ file by its name, which is unique across sql/ and its service folders."""
+    """A sql/ file by its name, which is unique across sql/ and its service folders (or by a glob
+    that matches one, as `*_create_table_<table>.sql` does a table's DDL)."""
     (path,) = SQL.rglob(name)
     return path.read_text()
 
@@ -160,7 +163,7 @@ def _agent_prompt(agent: str) -> str:
 def _written_columns(sql: str) -> list[str]:
     """The columns of the table an INSERT writes, from that table's DDL."""
     table = re.search(r"INSERT INTO `(\w+)`", sql).group(1)
-    return re.findall(r"^\s+`(\w+)`", read(f"sink_{table}.sql"), re.MULTILINE)
+    return re.findall(r"^\s+`(\w+)`", read(f"*_create_table_{table}.sql"), re.MULTILINE)
 
 
 def _select_items(sql: str) -> list[str]:
@@ -178,9 +181,10 @@ def _select_items(sql: str) -> list[str]:
     return [*items, item.strip()]
 
 
-@pytest.fixture(scope="module")
-def table_sql() -> str:
-    return read(TABLE_FILE)
+@pytest.fixture(scope="module", params=METRIC_INSERTS)
+def metric_table(request) -> tuple[str, str]:
+    """A 4.3 INSERT and its table's DDL: each test on the table runs on both."""
+    return request.param, read(TABLE_FILES[request.param])
 
 
 @pytest.mark.parametrize("agent", sorted(AGENT_FILES))
@@ -682,20 +686,20 @@ def test_each_responder_example_reason_names_its_cue():
 
 
 def test_the_responder_insert_turns_every_high_verdict_into_a_decision():
-    """One statement, from ticket_triage into ticket_decisions (D-073). The HIGH filter is here,
+    """One statement, from ticket_triage into checkout_decisions (D-073). The HIGH filter is here,
     as the release INSERT's is: lab 5.2's router writes the INVALID verdicts to ticket_triage too
     (D-089 decision 7). The earliest offset and the filter below the join are checked with the
     other INSERTs."""
     sql = read(RESPONDER_INSERT)
     body = sql[sql.index("INSERT INTO") :]
-    assert body.startswith("INSERT INTO `ticket_decisions`\nSELECT\n")
+    assert body.startswith("INSERT INTO `checkout_decisions`\nSELECT\n")
     assert "FROM `ticket_triage` /*+" in body
     assert body.count("WHERE") == 1 and "  WHERE `severity` = 'HIGH'\n) tr,\n" in body
     assert body.count(";") == 1 and body.rstrip().endswith(");")
 
 
 def test_the_responder_insert_writes_a_ticket_decision():
-    """D-073: ticket_decisions' seven columns, positionally: the ticket's time, id, source and
+    """D-073: checkout_decisions' seven columns, positionally: the ticket's time, id, source and
     subject as ticket_triage has them, then the parsed action, the reason and the raw answer."""
     sql = read(RESPONDER_INSERT)
     written = dict(zip(_written_columns(sql), _select_items(sql), strict=True))
@@ -1094,11 +1098,11 @@ def _flink(expression: str, env: dict[str, object]) -> object:
 
 
 def _columns(table: str) -> list[str]:
-    return re.findall(r"^\s+`(\w+)`", read(f"sink_{table}.sql"), re.MULTILINE)
+    return re.findall(r"^\s+`(\w+)`", read(f"*_create_table_{table}.sql"), re.MULTILINE)
 
 
 def _security_items() -> dict[str, str]:
-    """patch_decisions' columns, in its DDL's order, each with the expression lab 6.4 writes to it."""
+    """code_security_decisions' columns, in its DDL's order, each with the expression lab 6.4 writes to it."""
     sql = read(SECURITY_INSERT)
     return dict(zip(_written_columns(sql), _select_items(sql), strict=True))
 
@@ -1139,26 +1143,26 @@ def _naive_utc(moment: datetime) -> datetime:
 
 
 def _decision(answer: str | None, status: str = "SUCCESS", finding: dict | None = None) -> dict[str, object]:
-    """The patch_decisions row lab 6.4 writes for a critical finding and the agent's answer."""
+    """The code_security_decisions row lab 6.4 writes for a critical finding and the agent's answer."""
     env = {f"f.`{column}`": value for column, value in (finding or _FINDING).items()}
     env |= {"a.`agent_status`": status, "a.`agent_response`": answer}
     return {column: _flink(expression, env) for column, expression in _security_items().items()}
 
 
 def test_the_security_insert_writes_a_decision_for_every_critical_finding():
-    """One statement, from critical_cves into patch_decisions, with no filter: lab 6.1 kept only the
+    """One statement, from critical_cves into code_security_decisions, with no filter: lab 6.1 kept only the
     critical findings, and each one is decided and written, DISMISS ones included. The earliest
     offset is checked with the other INSERTs."""
     sql = read(SECURITY_INSERT)
     body = sql[sql.index("INSERT INTO") :]
-    assert body.startswith("INSERT INTO `patch_decisions`\nSELECT\n")
+    assert body.startswith("INSERT INTO `code_security_decisions`\nSELECT\n")
     assert "FROM `critical_cves` /*+" in body and "WHERE" not in body
     assert body.count(";") == 1 and body.rstrip().endswith(");")
 
 
-def test_the_security_insert_writes_the_patch_decisions_columns_in_order():
+def test_the_security_insert_writes_the_code_security_decisions_columns_in_order():
     """Spec decision 11: the finding's five columns as they came, then the decision, the patch and
-    the raw answer, in patch_decisions' DDL order."""
+    the raw answer, in code_security_decisions' DDL order."""
     written = _security_items()
     assert list(written) == [
         "event_time", "finding_id", "repository", "cve_id", "cvss_score",
@@ -1296,7 +1300,7 @@ def test_a_null_column_still_gives_the_security_agent_a_finding(column):
     text = _flink(_agent_input(sql), env)
     assert text is not None and "N/A" in text, column
     assert "CAST(f.`cvss_score` AS STRING)" in sql
-    assert "WHERE `cvss_score` >= 9.0;" in read("6.1_cve_findings_and_critical_cves.sql")
+    assert "WHERE `cvss_score` >= 9.0;" in read("04_insert_critical_cves.sql")
 
 
 def test_the_insert_reads_back_every_answer_the_security_agent_is_shown():
@@ -1321,7 +1325,7 @@ def test_the_insert_reads_back_every_answer_the_security_agent_is_shown():
 def test_the_security_insert_header_says_what_it_costs_and_how_its_times_compare():
     """The header: the earliest offset (every replayed row is a model call, and on PATCH a call to
     the laptop, so the patch agent starts first), patch_status worked out here, a second run
-    overwriting each decision since patch_decisions is an upsert table (D-076), and the time
+    overwriting each decision since code_security_decisions is an upsert table (D-076), and the time
     zones checked: event_time and TO_TIMESTAMP both hold UTC."""
     sql = read(SECURITY_INSERT)
     header = " ".join(line.removeprefix("--").strip() for line in sql[: sql.index("INSERT INTO")].splitlines())
@@ -1355,11 +1359,13 @@ def test_no_input_label_holds_a_label_the_answer_is_parsed_by(name):
 
 
 def test_no_4_3_insert_writes_a_ticket():
-    """D-073: remediation_decisions holds the two 4.3 agents' decisions and nothing else, and the
-    responder writes its own ticket_decisions. So only the 4.3 INSERTs write the table, neither
-    mentions a ticket, and no INSERT writes D-068's ticket trigger any more."""
-    writers = [name for name in INSERTS if read(name).count("\nINSERT INTO `remediation_decisions`\n")]
-    assert writers == list(METRIC_INSERTS)
+    """D-073: the 4.3 agents' tables hold their decisions and nothing else, and the responder
+    writes its own checkout_decisions. D-091: each 4.3 INSERT writes its own use case's table. So
+    only one INSERT writes each table, neither mentions a ticket, and no INSERT writes D-068's
+    ticket trigger any more."""
+    for name, table in METRIC_TABLES.items():
+        writers = [n for n in INSERTS if read(n).count(f"\nINSERT INTO `{table}`\n")]
+        assert writers == [name], table
     for name in METRIC_INSERTS:
         assert "ticket" not in read(name).lower(), name
     for name in INSERTS:
@@ -1400,7 +1406,7 @@ def test_insert_calls_its_own_agent_by_name_as_a_string(name):
     agent, _ = INSERTS[name]
     sql = read(name)
     assert f"AI_RUN_AGENT(\n  '{agent}'," in sql
-    written = "agent_name" in _written_columns(sql)  # ticket_triage and ticket_decisions have none
+    written = "agent_name" in _written_columns(sql)  # ticket_triage and checkout_decisions have none
     assert sql.count(f"'{agent}'") == 1 + written, "once as the call, and as the agent_name if written"
 
 
@@ -1446,9 +1452,11 @@ def test_lab_4_is_one_agent_and_one_insert_per_use_case():
     table: web-gateway's error-rate breaches go to the release agent, every payments anomaly to
     the health agent. service_error_rate holds only web-gateway and service_health only payments
     (D-067, D-068), so no window can reach two agents."""
-    agents = sorted(p.name for p in SQL.rglob("4.2_*.sql"))
+    lab_4 = [SQL / "web-gateway", SQL / "payments"]
+    agents = sorted(p.name for folder in lab_4 for p in folder.glob("*_create_agent_*.sql"))
     assert agents == sorted(AGENT_FILES[agent] for agent in (RELEASE_AGENT, HEALTH_AGENT))
-    reads = {p.name: re.search(r"FROM `(\w+)` /\*\+", p.read_text()).group(1) for p in SQL.rglob("4.3_*.sql")}
+    inserts = [p for folder in lab_4 for p in folder.glob("*_insert_*_decisions.sql")]
+    reads = {p.name: re.search(r"FROM `(\w+)` /\*\+", p.read_text()).group(1) for p in inserts}
     assert reads == {name: INSERTS[name][1] for name in METRIC_INSERTS}
     assert reads == {RELEASE_INSERT: "service_error_rate", HEALTH_INSERT: "service_health"}
 
@@ -1571,24 +1579,28 @@ def test_both_metric_inserts_parse_the_answer_the_same_way():
     assert "NULLIF(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\\*{0,2}Target:" in health
 
 
-def test_table_declares_the_columns_in_order(table_sql):
+def test_table_declares_the_columns_in_order(metric_table):
+    """D-091: the two tables have one shape, column for column."""
+    _, table_sql = metric_table
     found = re.findall(r"^\s+`(\w+)`", table_sql, re.MULTILINE)
     assert tuple(found) == DECISION_COLUMNS
 
 
-def test_table_is_an_upsert_table_keyed_by_window_and_service_and_readable_before_commit(table_sql):
+def test_table_is_an_upsert_table_keyed_by_window_and_service_and_readable_before_commit(metric_table):
     """D-076: one decision per (window_end, service_name), since each service has one agent
     (D-072), so a second run of a 4.3 INSERT overwrites its decisions."""
+    _, table_sql = metric_table
     assert "PRIMARY KEY (`window_end`, `service_name`) NOT ENFORCED" in table_sql
     assert "'changelog.mode' = 'upsert'" in table_sql
     assert "'value.fields-include' = 'all'" in table_sql
     assert "'kafka.consumer.isolation-level' = 'read-uncommitted'" in table_sql
 
 
-def test_table_is_created_by_the_platform_team_and_can_be_emptied(table_sql):
+def test_table_is_created_by_the_platform_team_and_can_be_emptied(metric_table):
     """D-050: Terraform runs this DDL, so it must be re-runnable; `reset-all` empties the topic
     with delete-records, which needs delete cleanup (D-076: `reset` tombstones its keys)."""
-    assert "CREATE TABLE IF NOT EXISTS `remediation_decisions`" in table_sql
+    name, table_sql = metric_table
+    assert f"CREATE TABLE IF NOT EXISTS `{METRIC_TABLES[name]}`" in table_sql
     assert "'kafka.cleanup-policy' = 'delete'" in table_sql
 
 
@@ -1613,7 +1625,7 @@ def test_health_insert_has_no_replica_arithmetic():
 
 def test_escalate_is_gone_from_every_agent_file():
     """D-043: every incident type has exactly one correct answer, and none is ESCALATE."""
-    for name in (*AGENT_FILES.values(), *INSERTS, TABLE_FILE, TICKET_TABLE_FILE):
+    for name in (*AGENT_FILES.values(), *INSERTS, *TABLE_FILES.values(), TICKET_TABLE_FILE):
         assert "ESCALATE" not in read(name), name
 
 
@@ -1641,24 +1653,28 @@ def _named(text: str) -> set[str]:
     return set(re.findall(r"\b[A-Z][A-Z_]{2,}\b", text))
 
 
-def test_the_column_comments_name_the_two_agents_that_write_and_nothing_else(table_sql):
-    """Two agents write the table, one per use case (4.3, D-072). The ticket responder writes
-    ticket_decisions (D-073) and the classifiers ticket_verdicts, never this table, so the
-    comments name the two agents, their four triggers and their actions, and a window_end is
-    only ever a window's."""
-    assert _comment(table_sql, "agent_name") == f"{RELEASE_AGENT} or {HEALTH_AGENT}"
-    triggers = {t for t, agent in AGENT_FOR_TRIGGER.items() if agent in (RELEASE_AGENT, HEALTH_AGENT)}
-    assert _named(_comment(table_sql, "trigger")) == triggers == {
-        "ERROR_RATE_HIGH", "LATENCY_HIGH", "TRAFFIC_HIGH", "TRAFFIC_LOW",
-    }  # fmt: skip
-    actions = {*ALLOWED_ACTIONS[RELEASE_AGENT], *ALLOWED_ACTIONS[HEALTH_AGENT], "INVALID"}
-    assert _named(_comment(table_sql, "action")) == actions
-    assert _comment(table_sql, "window_end") == (
-        "End of the window (service_health or service_error_rate) the decision was made on"
-    )
+def test_the_column_comments_name_the_agent_that_writes_and_nothing_else(metric_table):
+    """One agent writes each table, its use case's (4.3, D-072, D-091). The other agent writes
+    the other table, the ticket responder checkout_decisions (D-073) and the classifiers
+    ticket_verdicts, never this table, so the comments name the one agent, its triggers and its
+    actions, and a window_end is only ever a window of the table its INSERT reads."""
+    name, table_sql = metric_table
+    agent, source = INSERTS[name]
+    assert _comment(table_sql, "agent_name") == agent
+    triggers = {t for t, owner in AGENT_FOR_TRIGGER.items() if owner == agent}
+    assert _named(_comment(table_sql, "trigger")) == triggers
+    assert _named(_comment(table_sql, "action")) == {*ALLOWED_ACTIONS[agent], "INVALID"}
+    assert _comment(table_sql, "window_end") == f"End of the {source} window the decision was made on"
 
 
-# --- ticket_decisions, lab 5.3's own table (D-073) -----------------------------------------
+def test_the_two_metric_tables_hold_every_trigger_between_them():
+    """D-091 split one table in two: between them they name the four triggers, each once."""
+    named = [_named(_comment(read(TABLE_FILES[name]), "trigger")) for name in METRIC_INSERTS]
+    assert named[0] | named[1] == {"ERROR_RATE_HIGH", "LATENCY_HIGH", "TRAFFIC_HIGH", "TRAFFIC_LOW"}
+    assert not named[0] & named[1]
+
+
+# --- checkout_decisions, lab 5.3's own table (D-073) -----------------------------------------
 
 
 @pytest.fixture(scope="module")
@@ -1675,7 +1691,7 @@ def test_the_ticket_table_is_created_by_the_platform_team_and_can_be_emptied(tic
     """D-050: Terraform runs this DDL too, so it must be re-runnable; `reset-all` empties the
     topic with delete-records, which needs delete cleanup. D-076: an upsert table keyed by the
     ticket's event_time and id, which `reset` tombstones."""
-    assert "CREATE TABLE IF NOT EXISTS `ticket_decisions`" in ticket_table_sql
+    assert "CREATE TABLE IF NOT EXISTS `checkout_decisions`" in ticket_table_sql
     assert "PRIMARY KEY (`event_time`, `ticket_id`) NOT ENFORCED" in ticket_table_sql
     assert "'changelog.mode' = 'upsert'" in ticket_table_sql
     assert "'kafka.consumer.isolation-level' = 'read-uncommitted'" in ticket_table_sql

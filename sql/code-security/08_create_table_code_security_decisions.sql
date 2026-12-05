@@ -1,12 +1,13 @@
--- Output table: patch_decisions (the security agent's decision on each critical finding, upsert)
+-- Output table: code_security_decisions (the security agent's decision on each critical finding, upsert)
 --
--- SINGLE SOURCE OF TRUTH for the patch_decisions schema. The platform team's Terraform
--- (platform-team/modules/workshop_stack/statements.tf) creates this table together with the
--- others, so it exists before section 6, and turns the Real-Time Context Engine on for its
--- topic (confluent_rtce_topic), so a coding agent can ask about the decisions. Lab 6.4
--- writes it: the security agent's answer for each critical_cves row, one row per finding,
--- with what the patch agent on the participant's laptop answered when the security agent
--- called it (lab 6.2's tool). ops-wall reads it. (D-050, D-070)
+-- SINGLE SOURCE OF TRUTH for the code_security_decisions schema. The platform team's Terraform
+-- (platform-team/modules/workshop_stack/statements.tf) creates this table together with the others,
+-- so it exists before section 6, and turns the Real-Time Context Engine on for its topic
+-- (confluent_rtce_topic), so a coding agent can ask about the decisions. This step is already done,
+-- then, and running it again is harmless: IF NOT EXISTS leaves the existing table as it is. Lab 6.4
+-- writes it: the security agent's answer for each critical_cves row, one row per finding, with what
+-- the patch agent on the participant's laptop answered when the security agent called it (lab 6.2's
+-- tool). ops-wall reads it. (D-050, D-070, D-091)
 --
 -- The finding comes first, copied from critical_cves: enough to say which finding in which
 -- repository, without a join. Then the decision: action is PATCH or DISMISS when the call
@@ -43,7 +44,7 @@
 -- existing table: a changed DDL needs a DROP TABLE first, and D-076 changed it
 -- (platform-team/per-developer/README.md).
 
-CREATE TABLE IF NOT EXISTS `patch_decisions` (
+CREATE TABLE IF NOT EXISTS `code_security_decisions` (
   `event_time` TIMESTAMP(3) COMMENT 'When the scanner reported the finding, copied from critical_cves',
   `finding_id` STRING COMMENT 'The id of the first report of the finding: SCAN- and six digits, e.g. SCAN-000123',
   `repository` STRING COMMENT 'The repository: web-gateway, checkout, payments, ci-tools or storefront-legacy (archived)',
@@ -62,10 +63,8 @@ CREATE TABLE IF NOT EXISTS `patch_decisions` (
 DISTRIBUTED BY (`event_time`, `finding_id`) INTO 1 BUCKETS
 WITH (
   'changelog.mode' = 'upsert',
-  'connector' = 'confluent',
   'kafka.cleanup-policy' = 'delete',
   'kafka.consumer.isolation-level' = 'read-uncommitted',
-  'kafka.message-timestamp-type' = 'create-time',
   'kafka.retention.time' = '24 h',
   'scan.startup.mode' = 'earliest-offset',
   'value.fields-include' = 'all',

@@ -72,8 +72,8 @@ run "the_environment_is_named_as_given_and_bound_to_the_presenter" {
 # tables they write: the demo sets intermediate_tables (D-090).
 run "the_labs_statements_always_run" {
   assert {
-    condition     = length(module.demo.flink_statements) == 39
-    error_message = "the demo must run the sixteen tables, the model, the progress INSERT, the setup check's table and INSERT, and the labs' 19 statements"
+    condition     = length(module.demo.flink_statements) == 40
+    error_message = "the demo must run the seventeen tables, the model, the progress INSERT, the setup check's table and INSERT, and the labs' 19 statements"
   }
 
   assert {
@@ -101,15 +101,16 @@ run "the_labs_statements_always_run" {
   }
 }
 
-# The demo serves patch_decisions over the Real-Time Context Engine (D-070) on its own cluster.
-run "the_demo_serves_patch_decisions_over_rtce" {
+# The demo serves code_security_decisions over the Real-Time Context Engine (D-070) on its own
+# cluster.
+run "the_demo_serves_code_security_decisions_over_rtce" {
   assert {
     condition = (
       length(module.demo.rtce_topics) == 1 &&
-      module.demo.rtce_topics.patch_decisions.environment == "env-demo01" &&
-      module.demo.rtce_topics.patch_decisions.cluster == "lkc-demo01"
+      module.demo.rtce_topics.code_security_decisions.environment == "env-demo01" &&
+      module.demo.rtce_topics.code_security_decisions.cluster == "lkc-demo01"
     )
-    error_message = "the demo must have one RTCE topic, patch_decisions, on its own cluster"
+    error_message = "the demo must have one RTCE topic, code_security_decisions, on its own cluster"
   }
 }
 

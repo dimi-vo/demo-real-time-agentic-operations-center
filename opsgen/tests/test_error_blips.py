@@ -55,7 +55,7 @@ def _windows(b):
 
 
 def test_the_threshold_is_lab_2_2s_rule():
-    sql = (ROOT / "sql/web-gateway/2.2_service_error_rate.sql").read_text()
+    sql = (ROOT / "sql/web-gateway/02_insert_service_error_rate.sql").read_text()
     (share,) = re.findall(r"error_count >= ([\d.]+) \* traffic_count", sql)
     assert ERROR_RATE_THRESHOLD == float(share)
 

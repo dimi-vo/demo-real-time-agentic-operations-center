@@ -1,12 +1,12 @@
 # =============================================================================
 # A shared workshop environment (D-079): one environment for every team, with the
 # workshop (../modules/workshop_stack) in it, built once by the platform team: the Kafka
-# cluster, the platform's Flink compute pool, the sixteen tables, the model, the INSERT that
-# keeps the running score in progress (D-076), and the Real-Time Context Engine on
-# patch_decisions. Never the labs' statements, which participants write, lab 6.2's connection
-# to a patch agent included (D-085). Beside the platform pool, each
-# team gets its own pool, RIVER-OOPS-DEMO-<team>-pool, for its own statements, and every
-# participant gets EnvironmentAdmin on the environment.
+# cluster, the platform's Flink compute pool, the tables (the five inputs, the four decision
+# tables, progress and the setup check's), the model, the INSERT that keeps the running score
+# in progress (D-076), and the Real-Time Context Engine on code_security_decisions. Never the
+# labs' statements, which participants write, lab 6.2's connection to a patch agent included
+# (D-085). Beside the platform pool, each team gets its own pool, RIVER-OOPS-DEMO-<team>-pool,
+# for its own statements, and every participant gets EnvironmentAdmin on the environment.
 #
 # The per-developer root (../per-developer) gives each person their own environment, named after
 # their email. This root makes one, named as given, and has its own state and tfvars. Each

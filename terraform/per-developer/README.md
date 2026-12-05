@@ -16,8 +16,8 @@ This Terraform module builds **each developer's workshop stack**:
 - **a new, empty environment**, named after their email (see [Environment names](#environment-names)), with the Stream Governance Essentials package, and a role binding that makes the developer **EnvironmentAdmin** on it through their own user account;
 - **a Standard, single-zone Kafka cluster**, `RIVER-OOPS-DEMO-CLUSTER`, on AWS in `region` (default `us-east-1`, the same for everyone). The environment's Schema Registry comes up with it;
 - **a Flink compute pool**, `RIVER-OOPS-DEMO-pool`, that scales on demand up to `flink_max_cfu` CFUs (default 50, D-089), sized for the eleven long-running statements of the workshop (the `INSERT`s of labs 2.2 and 2.5, the two agent `INSERT`s of 4.3, checkout's four: the two classifier `INSERT`s of 5.1, 5.2's router and 5.3's `INSERT`, then 6.1's two and 6.4), the platform's progress `INSERT`, which runs from the apply on (D-076), and ad-hoc queries (50 is not yet checked against your organization's Flink quota);
-- **the workshop's tables and AI model:** five source tables, `service_metrics` (append-only, one metrics sample a second each for web-gateway and payments), `service_deployments` (upsert, keyed by `service_name`), `answer_key` (the simulator's answer key for every use case: the incidents, the truly HIGH tickets and the critical findings), `support_tickets` (checkout's support tickets) and `cve_scans` (CVE scan findings for River Shop's repositories), all empty until the developer runs `uv run ops-sim`; ten output tables, `service_error_rate`, `service_health`, `remediation_decisions`, `ticket_verdicts`, `ticket_triage`, `ticket_backlog`, `ticket_decisions`, `cve_findings`, `critical_cves` and `patch_decisions`, which the developer fills with `INSERT` statements in the labs (so the developer never writes a `CREATE TABLE`, and the ops wall can read all of its topics from the start), the three decision tables among them upsert tables, one decision per window, ticket or finding (D-076); `progress`, the running score, one row per use case, and the `INSERT` that keeps it filled from `answer_key` and the three decision tables, which runs all the time in every environment (D-076); and `llm_textgen_model` on the Confluent-hosted `anthropic.claude-haiku-4-5` (`csp_hosted_model`);
-- **the Real-Time Context Engine on `patch_decisions`**, the security agent's decisions (section 6), so a coding agent can ask about them over MCP. `remediation_decisions` stays a Console step for the developers.
+- **the workshop's tables and AI model:** five source tables, `service_metrics` (append-only, one metrics sample a second each for web-gateway and payments), `service_deployments` (upsert, keyed by `service_name`), `answer_key` (the simulator's answer key for every use case: the incidents, the truly HIGH tickets and the critical findings), `support_tickets` (checkout's support tickets) and `cve_scans` (CVE scan findings for River Shop's repositories), all empty until the developer runs `uv run ops-sim`; four decision tables, one per use case (D-091), `web_gateway_decisions`, `payments_decisions`, `checkout_decisions` and `code_security_decisions`, which the developer's agent `INSERT`s fill in the labs (so the ops wall can read them from the start), upsert tables, one decision per window, ticket or finding (D-076), but not the seven intermediate tables between the sources and the agents, which only [`../demo/`](../demo/README.md) creates (D-090); `progress`, the running score, one row per use case, and the `INSERT` that keeps it filled from `answer_key` and the four decision tables, which runs all the time in every environment (D-076); and `llm_textgen_model` on the Confluent-hosted `anthropic.claude-haiku-4-5` (`csp_hosted_model`);
+- **the Real-Time Context Engine on `code_security_decisions`**, the security agent's decisions (section 6), so a coding agent can ask about them over MCP. `payments_decisions` stays a Console step for the developers.
 
 The environment and its binding are `../modules/developer`'s. Everything from the cluster on is
 `../modules/workshop_stack`'s, which the shared root calls too, so both build the same workshop
@@ -133,7 +133,7 @@ confluent rtce region list
 ```
 
 - **Flink:** the first command must list your region.
-- **Real-Time Context Engine and Lightning Tables** (sections 7–9 of the workshop) are **AWS-only and in a subset of regions.** The second command must list your region too, since the apply turns RTCE on for every developer's `patch_decisions` topic (D-070). As of late 2026 the supported AWS regions are roughly: `us-east-1`, `us-east-2`, `us-west-2`, `ap-northeast-1`, `ap-northeast-2`, `ap-southeast-1`, `ap-southeast-2`, `ap-south-1`, `eu-central-1`, `eu-west-1`, `eu-west-2`.
+- **Real-Time Context Engine and Lightning Tables** (sections 7–9 of the workshop) are **AWS-only and in a subset of regions.** The second command must list your region too, since the apply turns RTCE on for every developer's `code_security_decisions` topic (D-070, D-091). As of late 2026 the supported AWS regions are roughly: `us-east-1`, `us-east-2`, `us-west-2`, `ap-northeast-1`, `ap-northeast-2`, `ap-southeast-1`, `ap-southeast-2`, `ap-south-1`, `eu-central-1`, `eu-west-1`, `eu-west-2`.
 - **The Confluent-hosted model** `anthropic.claude-haiku-4-5` (or the `csp_hosted_model` you set) must be offered there. No CLI command shows it; confirm with your Confluent account team, and the rehearsal ([step 8](#8-rehearse-the-developer-flow)) confirms it in practice.
 
 ## 6. Check networking and access
@@ -169,7 +169,7 @@ rm terraform.tfplan
 ```
 
 **`terraform plan`** ends with `Plan: N to add, 0 to change, 0 to destroy.`, where **N
-is 27 per person**:
+is 21 per person**:
 
 1. A random name suffix
 2. One environment
@@ -182,22 +182,16 @@ is 27 per person**:
 9. Flink statement: create the `answer_key` table
 10. Flink statement: create the `support_tickets` table
 11. Flink statement: create the `cve_scans` table
-12. Flink statement: create the `service_error_rate` table
-13. Flink statement: create the `service_health` table
-14. Flink statement: create the `remediation_decisions` table
-15. Flink statement: create the `ticket_verdicts` table
-16. Flink statement: create the `ticket_triage` table
-17. Flink statement: create the `ticket_backlog` table
-18. Flink statement: create the `ticket_decisions` table
-19. Flink statement: create the `cve_findings` table
-20. Flink statement: create the `critical_cves` table
-21. Flink statement: create the `patch_decisions` table
-22. The Real-Time Context Engine on the `patch_decisions` topic
-23. Flink statement: create the `progress` table
-24. Flink statement: create the `llm_textgen_model` model
-25. Flink statement: the progress `INSERT`, which keeps running
-26. Flink statement: create the `hackathon_ready` table, the setup check
-27. Flink statement: the setup check's `INSERT`, which writes its one record and completes
+12. Flink statement: create the `web_gateway_decisions` table
+13. Flink statement: create the `payments_decisions` table
+14. Flink statement: create the `checkout_decisions` table
+15. Flink statement: create the `code_security_decisions` table
+16. The Real-Time Context Engine on the `code_security_decisions` topic
+17. Flink statement: create the `progress` table
+18. Flink statement: create the `llm_textgen_model` model
+19. Flink statement: the progress `INSERT`, which keeps running
+20. Flink statement: create the `hackathon_ready` table, the setup check
+21. Flink statement: the setup check's `INSERT`, which writes its one record and completes
 
 It fails before creating anything if your key/secret is wrong, an email isn't a user,
 the same person appears twice, or an email's local part has nothing to name an
@@ -213,7 +207,7 @@ terraform output -raw handout        # each person's environment name, ID and Co
 confluent flink statement list --environment <env-id> --cloud aws --region <region>
 ```
 
-Of the twenty statements, nineteen should be `COMPLETED` and the progress `INSERT` `RUNNING`.
+Of the fourteen statements, thirteen should be `COMPLETED` and the progress `INSERT` `RUNNING`.
 Their names are generated `tf-…` ids (D-087): tell them apart by their SQL.
 
 ### If the apply stops
@@ -236,63 +230,6 @@ confluent flink statement delete <name> --environment <env-id> --cloud aws --reg
 Re-running the apply on an existing stack adds the tables it doesn't have yet, but it
 never changes a table that is already there: every statement is `CREATE TABLE IF NOT
 EXISTS`. A table whose columns changed has to be dropped first, in every existing stack.
-Stacks applied before D-070 need nothing dropped: the apply adds section 6's four tables
-and `patch_decisions`' Real-Time Context Engine topic. Stacks applied before D-072 need
-nothing dropped either: only `remediation_decisions`' column comments changed (`agent_name`
-names the health agent in place of the capacity agent), and an existing table keeps its old
-comments, which nothing reads.
-
-The ticket responder's decisions moved out of `remediation_decisions` into their own
-`ticket_decisions` table, and `remediation_decisions` lost the `ticket_id` column D-068 had
-given it (D-073). In each stack applied before that:
-
-1. Stop the statements that write `remediation_decisions`, the developer's lab 4.3 and 5.3
-   `INSERT`s: `uv run reset` deletes them, with the developer's other lab statements, and
-   drops the agents. It ends with `Topic ticket_decisions: MISSING` and a nonzero exit: the
-   stack doesn't have that table yet, and step 3 creates it.
-2. In a Flink SQL workspace of that environment (database `RIVER-OOPS-DEMO-CLUSTER`), run
-   ``DROP TABLE `remediation_decisions`;``.
-3. Re-run the `plan -out` / `apply` / `rm` commands above. Its statement's SQL changed, so
-   the apply runs it again and creates `remediation_decisions` without `ticket_id`, and it
-   creates `ticket_decisions`, next to any other table the stack doesn't have yet.
-
-Without the drop, `IF NOT EXISTS` keeps the old nine-column table, and the lab 4.3
-`INSERT`s, which now write eight values, fail. The developer then starts their lab
-statements again, in the order `uv run reset` prints; 4.3 and 5.3 are the ones whose SQL
-changed.
-
-One topic, `answer_key`, replaced the three answer keys (`service_incidents`,
-`ticket_answer_key` and `cve_answer_key`), the three decision tables became upsert tables, and
-the platform gained `progress` and the `INSERT` that keeps it filled (D-076). In each stack
-applied before that:
-
-1. Stop `ops-sim`, then run `uv run reset`. It deletes the developer's lab statements and drops
-   the agents.
-2. In a Flink SQL workspace of that environment (database `RIVER-OOPS-DEMO-CLUSTER`), drop the
-   three decision tables, which `IF NOT EXISTS` would keep as append tables, and the three old
-   answer keys, which the apply doesn't drop: it only deletes the statements that created them.
-
-    ```sql
-    DROP TABLE `remediation_decisions`;
-    DROP TABLE `ticket_decisions`;
-    DROP TABLE `patch_decisions`;
-    DROP TABLE `service_incidents`;
-    DROP TABLE `ticket_answer_key`;
-    DROP TABLE `cve_answer_key`;
-    ```
-
-3. Re-run the `plan -out` / `apply` / `rm` commands above. It creates `answer_key`, the three
-   decision tables as upsert tables, `progress` and the progress `INSERT`.
-4. Start `ops-sim`, then the developer's lab statements, in the order `uv run reset` printed.
-   Apply first: `ops-sim` fails on its first `answer_key` record until the apply has registered
-   the topic's schema.
-
-Without the drops, `IF NOT EXISTS` keeps the three decision tables as append tables with no
-key: a second run of an agent `INSERT` adds a second copy of every decision instead of
-overwriting it, and `uv run reset` finds no key to tombstone, so the score never comes back
-down. Not checked live: whether `patch_decisions`' Real-Time Context Engine topic survives its
-table being dropped and created again. If it doesn't, add
-`-replace='module.developer["<email>"].module.workshop_stack.confluent_rtce_topic.patch_decisions'` to the plan.
 
 The statements no longer set a name (D-087). `statement_name` is computed, so on a stack
 applied while they did, the plan shows no change: each statement keeps its old name until it is
@@ -304,6 +241,12 @@ applied before that, the plan destroys those 20 resources (36 in a demo stack) a
 them again under `module.developer["<email>"].module.workshop_stack.…`.
 **Destroy and apply again rather than applying over the stack.** The developer then runs `uv
 run destroy` and `uv run deploy` again. Not checked live.
+
+The decision tables are one per use case, named after it, and the Real-Time Context Engine is on
+the code-security one (D-091). On a stack applied before that, an apply creates the four tables
+and the new RTCE topic and deletes the statements that created the old decision tables, but
+deleting a statement drops no table: the old tables stay in the cluster, with nothing writing
+them, and the developer's lab statements still name them. Destroy and apply again here too.
 
 ## 8. Rehearse the developer flow
 
@@ -328,7 +271,7 @@ terraform apply terraform.tfplan
 rm terraform.tfplan
 ```
 
-Check the plan says `0 to change, 0 to destroy`, with **23 to add per new person**.
+Check the plan says `0 to change, 0 to destroy`, with **21 to add per new person**.
 Each stack belongs to its exact email string, so **removing an email destroys that
 person's whole stack**, and **changing an entry (even its case) replaces it** with a
 new, empty one.
@@ -367,7 +310,7 @@ environment name and the Console URL; the deploy finds the environment by itself
 |---|---|
 | `Your platform team hasn't provisioned <name> (<id>) yet` | Their stack is incomplete, most likely a stopped apply. Re-run `plan -out` / `apply` / `rm` (see [If the apply stops](#if-the-apply-stops)). |
 | `Your Global key sees no environment you're directly bound to.` | Their email is missing from `developer_emails`, or they signed in with another account. Check the [handout](#11-developer-access). |
-| `✗ table <name> is missing — ask your platform team to re-run their apply` (or `✗ model llm_textgen_model …`), from the readiness check at the end of `uv run deploy`; `<name>` can be any of the sixteen tables, including the output tables `service_error_rate`, `service_health`, `remediation_decisions`, `ticket_verdicts`, `ticket_triage`, `ticket_backlog`, `ticket_decisions`, `cve_findings`, `critical_cves` and `patch_decisions`, and `progress` | A statement didn't complete; re-run the apply. |
+| `✗ table <name> is missing — ask your platform team to re-run their apply` (or `✗ model llm_textgen_model …`), from the readiness check at the end of `uv run deploy`; `<name>` can be any of the ten tables it checks: the five source tables, the four decision tables `web_gateway_decisions`, `payments_decisions`, `checkout_decisions` and `code_security_decisions`, and `progress` | A statement didn't complete; re-run the apply. |
 | `The platform's progress INSERT, the running score, was stopped too: ask your platform team to re-apply.`, at the end of `uv run reset-all`; or the ops wall's score table shows 0 anomalies while `ops-sim` runs | The progress `INSERT` isn't running: `reset-all` deletes it with every other running statement. Re-run the apply, which starts it again; it counts everything the topics hold again (D-076). If the statement list shows it `FAILED`, the apply won't restart it: add `-replace='module.developer["<email>"].module.workshop_stack.confluent_flink_statement.insert_progress'` to the plan. |
 
 A developer who sees `Confluent Cloud refused a new Global key` already holds the 2
@@ -428,7 +371,7 @@ or use an encrypted backend (add a `backend` block before the first `init`).
 | `terraform.tfvars.example` | The inputs, to copy to `terraform.tfvars` (gitignored) |
 | `tests/` | Offline `terraform test` checks of this root: environment names and the handout (every provider mocked) |
 | `../modules/developer/` | One developer's stack: environment and binding, and `../modules/workshop_stack` in that environment |
-| `../modules/workshop_stack/` | The workshop in a given environment: cluster, pool, the five source tables, the ten output tables, `patch_decisions`' Real-Time Context Engine topic, `progress`, the model and the progress `INSERT` (`statements.tf`), and with `deploy_labs`, which only `../demo/` sets, the labs' 19 statements |
+| `../modules/workshop_stack/` | The workshop in a given environment: cluster, pool, the five source tables, the four decision tables, `code_security_decisions`' Real-Time Context Engine topic, `progress`, the model, the progress `INSERT` and the setup check's table and `INSERT` (`statements.tf`), and, set only by `../demo/`, the seven intermediate tables with `intermediate_tables` and the labs' 19 statements with `deploy_labs` |
 | `../modules/tests/` | The modules' own offline `terraform test` checks, run from `../modules/` |
 
 </details>

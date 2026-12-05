@@ -8,7 +8,7 @@ the workshop; this guide links to its checks rather than repeating them (D-079).
 ## What this is
 
 This Terraform root builds **one environment for every team**: one Kafka cluster, one set of
-the sixteen tables, one model and one progress `INSERT`, the running score. Each team gets its
+the eleven tables, one model and one progress `INSERT`, the running score. Each team gets its
 own Flink compute pool for its own statements, and every participant is **EnvironmentAdmin**
 on the environment. Each team takes one use case and writes that use case's labs.
 
@@ -30,14 +30,12 @@ generator, and for the instructors' rehearsal. The presenter's demo environment 
 root, [`../demo/`](../demo/README.md). **Use this one** for a team workshop, such as the
 hackathon on 2026-12-08 with three teams.
 
-**Why one set of tables is enough.** The use cases already have their own output tables and
-their own row in `progress`, keyed by service. The only table two use cases share is
-`remediation_decisions`, between web-gateway and payments, and each writes its own keys there.
-So teams don't need tables of their own, only a way to clean up a single use case:
-`uv run reset --use-case <service>`. Per-team clusters were rejected: reset lists statements
-across the whole environment, so it would need that filter anyway. Each cluster would also need
-its own `ops-sim`, because the generator reacts to its own cluster's decisions, and the ops wall
-and the deploy would have to handle several clusters.
+**Why one set of tables is enough.** Each use case already has its own decision table (D-091)
+and its own row in `progress`, keyed by service, and each team creates the tables in between
+itself (D-090). So teams don't need tables of their own from the platform, only a way to start a
+single use case over: `uv run reset --use-case <service>`. Per-team clusters were rejected: each
+cluster would need its own `ops-sim`, because the generator reacts to its own cluster's
+decisions, and the ops wall and the deploy would have to handle several clusters.
 
 **Isolation between teams is by convention only.** Every participant can see and change every
 team's work, the platform's statements included. Terraform knows neither who is in a team nor
@@ -51,7 +49,8 @@ which use case it takes: you tell the teams.
 - `uv run reset-all` refuses without `--presenter`, because it stops every running statement in
   the environment, the progress `INSERT` included;
 - a plain `uv run reset` refuses, because it would delete every team's statements, agents and
-  decisions. `uv run reset --use-case <service>` is the way to start over.
+  decisions. `uv run reset --use-case <service>`, with `--topics` or `--prefix` for the team's
+  own topics, is the way to start over.
 
 Nothing else is guarded. `setup-rtce`, `destroy`, `evaluate`, `ops-wall` and `patch-agent` touch
 nothing shared, and `ops-sim --dry-run` needs no card.
@@ -94,7 +93,7 @@ The per-developer guide's checks apply here, with a few differences:
   Support or your account team.
 - **Region:** its [step 5](../per-developer/README.md#5-check-the-region). Participants skip sections 7–9 (the
   Real-Time Context Engine and Lightning), but the apply still turns the Real-Time Context Engine
-  on for `patch_decisions`, so the region must support it.
+  on for `code_security_decisions`, so the region must support it.
 - **Networking:** its [step 6](../per-developer/README.md#6-check-networking-and-access). The generator runs
   on the presenter's laptop only, and the patch agent's tunnel on whoever's laptop runs it, so
   outbound 9092 and the tunnel matter there first. Participants' bindings must still be direct,
@@ -168,17 +167,17 @@ terraform apply terraform.tfplan
 rm terraform.tfplan
 ```
 
-**`terraform plan`** ends with `Plan: N to add, 0 to change, 0 to destroy.`, where **N is 25,
+**`terraform plan`** ends with `Plan: N to add, 0 to change, 0 to destroy.`, where **N is 19,
 plus one per team and one per participant**:
 
 1. One environment, with the Stream Governance Essentials package
-2. The 24 resources of `modules/workshop_stack`: the cluster, the platform pool, the 60-second
-   pause, the twenty platform statements and the Real-Time Context Engine topic (items 4 to 27
+2. The 18 resources of `modules/workshop_stack`: the cluster, the platform pool, the 60-second
+   pause, the fourteen platform statements and the Real-Time Context Engine topic (items 4 to 21
    of the per-developer [list](../per-developer/README.md#7-create-the-instructors-environments))
 3. One Flink compute pool per team, `RIVER-OOPS-DEMO-<team>-pool`
 4. One `EnvironmentAdmin` role binding per participant, on their user directly
 
-With `terraform.tfvars.example`'s three teams and two emails, that is 30. The count is worked out from the code, not from a
+With `terraform.tfvars.example`'s three teams and two emails, that is 24. The count is worked out from the code, not from a
 live plan.
 
 It fails before creating anything if your key or secret is wrong, an email isn't a user, the
@@ -226,8 +225,8 @@ Participants, each EnvironmentAdmin on the environment (2):
 must exist and have a registered schema: the topics stay empty until the presenter starts
 `ops-sim`, so a registered schema, not messages, is what proves the `CREATE TABLE` ran.
 
-Of the twenty statements, nineteen should be `COMPLETED` and `insert-progress` `RUNNING`, all
-on the platform pool.
+Of the fourteen statements, thirteen should be `COMPLETED` and the progress `INSERT`
+`RUNNING`, all on the platform pool.
 
 Then tell everyone the environment's name and Console URL, and tell each team its pool's name
 and the use case it takes ([the use cases](#the-use-cases)).
@@ -288,9 +287,9 @@ and the use case it takes ([the use cases](#the-use-cases)).
 5. **Don't run `ops-sim`.** The presenter runs the only generator; a second one would double
    every team's source topics. The deploy doesn't offer to start it, and `ops-sim` refuses
    anyway. `uv run ops-wall` is fine on your own laptop: it only reads.
-6. **Start over with `uv run reset --use-case <service>`** ([The scoped reset](#the-scoped-reset)).
-   The labs' own notes say the same, with their use case filled in. A plain `uv run reset`
-   refuses here.
+6. **Start over with `uv run reset --use-case <service>`** ([The scoped reset](#the-scoped-reset)),
+   after stopping your team's statements: it deletes none. A plain `uv run reset`, which the
+   labs' own notes name, refuses here.
 7. **Never run `uv run reset-all`.** It would stop every team's statements; it refuses anyway.
 8. **When you're finished,** run `uv run destroy`.
 
@@ -305,10 +304,10 @@ wall, and in `--use-case`.
 
 | Use case | Labs | Input topics | Decision table | Lab objects |
 |---|---|---|---|---|
-| `web-gateway` | 2.2, 4.2's release agent, its 4.3 `INSERT` | `service_metrics`, `service_deployments` | its own keys in `remediation_decisions` | `release_agent` |
-| `payments` (the joker) | 2.3 to 2.5, 4.2's health agent, its 4.3 `INSERT` | `service_metrics`, `service_deployments` | its own keys in `remediation_decisions` | `health_agent` |
-| `checkout` | 5.1 to 5.3 | `support_tickets` | `ticket_decisions` | `p1_ticket_classifier`, `non_p1_ticket_classifier`, `ticket_responder` |
-| `code-security` | 6.1 to 6.4 | `cve_scans` | `patch_decisions` | `patch_agent_connection`, `patch_agent_tool`, `security_agent` |
+| `web-gateway` | 2.2, 4.2's release agent, its 4.3 `INSERT` | `service_metrics`, `service_deployments` | `web_gateway_decisions` | `release_agent` |
+| `payments` (the joker) | 2.3 to 2.5, 4.2's health agent, its 4.3 `INSERT` | `service_metrics`, `service_deployments` | `payments_decisions` | `health_agent` |
+| `checkout` | 5.1 to 5.3 | `support_tickets` | `checkout_decisions` | `p1_ticket_classifier`, `non_p1_ticket_classifier`, `ticket_responder` |
+| `code-security` | 6.1 to 6.4 | `cve_scans` | `code_security_decisions` | `patch_agent_connection`, `patch_agent_tool`, `security_agent` |
 
 **checkout creates its three agents once** (D-089): one person runs each `CREATE AGENT`, 5.1's
 two and 5.3's, for the team, since the environment holds one of each.
@@ -325,28 +324,31 @@ decision fails.
 
 ```bash
 uv run reset --use-case web-gateway      # or payments, checkout, code-security
+uv run reset --topics a,b,c              # your team's own topics, by name
+uv run reset --prefix team-checkout      # your team's own topics, by prefix
 ```
 
-It does what the plain reset does, for one use case only:
+They combine in one run: `uv run reset --use-case checkout --prefix team-checkout`. None of them
+looks at Flink: they delete no statement and drop no agent, tool or connection (D-090), since
+teams name their own and reset can't find them. **Stop your team's statements first.** A running
+`INSERT` would write into an emptied topic again, or a decision again after its tombstone. Every
+run prints that warning first.
 
-| Use case | Statements deleted (any phase) | Objects dropped | Topics |
-|---|---|---|---|
-| `web-gateway` | `INSERT INTO service_error_rate`; the `INSERT INTO remediation_decisions` that names `release_agent`; `CREATE AGENT release_agent` | `release_agent` | empties `service_error_rate`; tombstones web-gateway's keys in `remediation_decisions` |
-| `payments` | `INSERT INTO service_health`; the `INSERT INTO remediation_decisions` that names `health_agent`; `CREATE AGENT health_agent` | `health_agent` | empties `service_health`; tombstones payments' keys in `remediation_decisions` |
-| `checkout` | the `INSERT`s into `ticket_verdicts` and `ticket_decisions`; 5.2's router, whose statement set inserts into `ticket_triage` and `ticket_backlog`; the three `CREATE AGENT`s | `p1_ticket_classifier`, `non_p1_ticket_classifier`, `ticket_responder` | empties `ticket_verdicts`, `ticket_triage` and `ticket_backlog`; tombstones all of `ticket_decisions` |
-| `code-security` | the `INSERT`s into `cve_findings`, `critical_cves` and `patch_decisions`; `CREATE CONNECTION`, `CREATE TOOL` and `CREATE AGENT` | `security_agent`, `patch_agent_tool`, `patch_agent_connection` | empties `cve_findings` and `critical_cves`; tombstones all of `patch_decisions` |
-
-- **It cleans up your team's work on that use case, and your teammates' too,** by design:
-  statements are matched by their SQL, whoever started them. It prints each statement's SQL
-  before it deletes it, then the statements to run again, in lab order.
-- **Everything else stays:** the other use cases' statements, objects and topics, the sources,
-  `answer_key`, `progress`, the progress `INSERT` and the presenter's `ops-sim`.
+- **`--use-case`** writes a tombstone for every live key of that use case's own decision table,
+  the one in [the use cases](#the-use-cases) (D-091). Flink reads a tombstone as a DELETE, so
+  `progress` takes those decisions back out.
+- **`--topics` and `--prefix`** empty your team's own topics with delete-records; the tables
+  stay. The whole run refuses, with nothing emptied or tombstoned, if a named or matched topic
+  is an input topic, `progress`, `hackathon_ready`, an internal topic (a name starting with `_`)
+  or a decision table (use `--use-case` for those), if a named topic doesn't exist, or if the
+  prefix matches nothing.
+- **Everything else stays:** every statement, agent, tool and connection, the other use cases'
+  decision tables, the sources, `answer_key`, `progress`, the progress `INSERT` and the
+  presenter's `ops-sim`.
 - **The score:** that service's row drops back. `correct`, `wrong_action` and `false_alarms` go
-  to 0, and `anomalies` keeps counting. They climb again as your re-run statements replay from
-  the earliest offset, over the up to 24 hours the source topics keep.
-- **An `INSERT INTO remediation_decisions` that names neither agent belongs to no use case,** so
-  a scoped reset leaves it running. Write each 4.3 `INSERT` with its own agent, as the labs do.
-- `--use-case` works in a per-developer environment too.
+  to 0, and `anomalies` keeps counting. They climb again as your statements, started again with
+  Run, replay from the earliest offset, over the up to 24 hours the source topics keep.
+- All three work in a per-developer environment too.
 
 ## The presenter's runbook
 
@@ -398,7 +400,7 @@ team uses yours, the patch agent behind its tunnel. Your email must be in `parti
    on a second device.
 6. **Never run `reset-all` during the workshop.** It stops every running statement in the
    environment, every team's and the progress `INSERT`, drops every agent, the tool and the
-   connection, and empties all sixteen topics. `uv run reset-all --presenter` is for afterwards only. The platform team then re-applies,
+   connection, and empties all seventeen topics. `uv run reset-all --presenter` is for afterwards only. The platform team then re-applies,
    which starts the progress `INSERT` again. If it had gone `FAILED`, add
    `-replace='module.workshop_stack.confluent_flink_statement.insert_progress'` to the plan.
    Your own plain `uv run reset` refuses too: it has no `--presenter`.
@@ -409,11 +411,13 @@ A quick tunnel gets a new URL each time it starts, for example after the laptop 
 CONNECTION` can't change an endpoint, and `CREATE CONNECTION` fails while the connection exists,
 so the code-security team starts its use case over with the new URL:
 
-1. `uv run reset --use-case code-security`. It deletes the team's statements, drops the agent,
-   the tool and the connection, empties `cve_findings` and `critical_cves` and tombstones
-   `patch_decisions`.
-2. Run 6.1 to 6.4 again, 6.2's `CREATE CONNECTION` with the new URL. Each `INSERT` replays from
-   the earliest offset, so findings decided while the tunnel was down are decided again.
+1. Stop the team's 6.4 `INSERT`, then drop the agent, the tool and the connection, in that
+   order, since each uses the next: ``DROP AGENT IF EXISTS `security_agent`;``, then the same
+   with `DROP TOOL` for `patch_agent_tool` and `DROP CONNECTION` for `patch_agent_connection`.
+2. `uv run reset --use-case code-security`. It tombstones every decision in
+   `code_security_decisions`, the findings decided while the tunnel was down among them.
+3. Run 6.2 to 6.4 again, 6.2's `CREATE CONNECTION` with the new URL. 6.4's `INSERT` replays
+   `critical_cves` from the earliest offset, so every finding is decided again.
 
 ## Troubleshooting
 
@@ -422,7 +426,7 @@ The three guards print their reason on the first line and the way out on the sec
 | You see | What it means |
 |---|---|
 | `Error: this card is for a shared environment, where a second live ops-sim would double every team's source topics.` | `ops-sim` was started with a shared card. A participant: don't; the presenter's generator is already running. The presenter: add `--presenter`. |
-| `Error: this card is for a shared environment, where reset-all would stop every team's statements (insert-progress too) and empty all 15 topics.` | Start your use case over with `uv run reset --use-case <service>` instead. The presenter, after the workshop only: add `--presenter`. A separate check stops `reset-all` while a local `ops-sim` runs; only `--force` gets past that one. |
+| `Error: this card is for a shared environment, where reset-all would stop every team's statements (insert-progress too) and empty all 17 topics.` | Start your use case over with `uv run reset --use-case <service>` instead. The presenter, after the workshop only: add `--presenter`. A separate check stops `reset-all` while a local `ops-sim` runs; only `--force` gets past that one. |
 | `Error: this card is for a shared environment, where a plain reset would delete every team's statements, agents and decisions.` | Add `--use-case <web-gateway\|payments\|checkout\|code-security>`. There is no way past this guard: the full wipe is `reset-all --presenter`, after the workshop. |
 | ``Error: your card points at <name> (<id>), not <wanted>; run `uv run destroy` first.`` | `--environment` names another environment than the card you already have, for example the presenter's demo card. A re-run keeps its card's environment, so run `uv run destroy`, then the deploy again. |
 | `No environment you can see has the ID or the name '<name>'.` | A typo, or you aren't bound yet: your email isn't in `participant_emails`, or the apply hasn't run. The message lists the environments your key sees. |

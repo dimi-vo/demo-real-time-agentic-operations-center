@@ -4,8 +4,7 @@ The fake session holds statements (name, SQL, phase); deleting one removes it, l
 Confluent Cloud's DELETE. The fake admin records which topics were emptied. The fake consumer
 and producer share each topic's records, so a tombstone `reset` writes (D-076) is there for the
 next read. All of them append to one `events` list, so a test can assert what happened in which
-order. `reset --use-case` decodes remediation_decisions' keys (D-079) with an in-memory Schema
-Registry the test passes in.
+order.
 
 (Lives in conftest.py because .gitignore only admits `tests/conftest.py` and `tests/test_*.py`.)
 """
@@ -191,16 +190,9 @@ class Harness(SimpleNamespace):
 def install_fakes(monkeypatch, tmp_path):
     """Point `module.main` (reset or reset-all) at the fakes: no network, no ops-sim, tmp repo root."""
 
-    def install(module, *, statements=None, stuck=(), topics=(), records=None, registry=None) -> Harness:
-        """`records` maps a topic to the (key, value) records already in its partition 0.
-        `registry` is the in-memory Schema Registry `reset --use-case` decodes
-        remediation_decisions' keys with (D-079); a test without one fails if anything asks for it."""
+    def install(module, *, statements=None, stuck=(), topics=(), records=None) -> Harness:
+        """`records` maps a topic to the (key, value) records already in its partition 0."""
         from scripts.common import topics as topics_mod
-
-        def schema_registry(_card):
-            if registry is None:
-                pytest.fail("this test has no Schema Registry, and nothing should need one")
-            return registry
 
         events: list = []
         session = FakeSession(events, statements, stuck)
@@ -216,7 +208,6 @@ def install_fakes(monkeypatch, tmp_path):
         monkeypatch.setattr(topics_mod, "kafka_admin", lambda _card: admin)
         monkeypatch.setattr(topics_mod, "kafka_consumer", kafka.consumer)
         monkeypatch.setattr(topics_mod, "kafka_producer", kafka.producer)
-        monkeypatch.setattr(topics_mod, "schema_registry", schema_registry)
         monkeypatch.setattr(module, "_local_ops_sim", lambda: [], raising=False)
         return Harness(events=events, session=session, admin=admin, kafka=kafka, card=str(card))
 

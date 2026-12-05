@@ -1,17 +1,17 @@
-"""terraform/ must work when copied out of the repo, so its workshop_stack module
-carries its own copies of the seventeen CREATE TABLE statements (five source tables, answer_key
-the one answer key since D-076, ten output tables, checkout's four from D-073 and D-089,
-cve_findings from D-088, progress, the running score, D-076, and hackathon_ready, the setup
-check), of the progress INSERT (D-076), of the setup check's INSERT and of the labs' nineteen
-statements (D-069; section 4's four are one agent and one INSERT per use case, D-072, section
-5's seven two classifier lanes and a router, D-089, and section 6's six come from D-070 and
-D-088).
+"""terraform/ must work when copied out of the repo, so its workshop_stack module carries its
+own copies of the eighteen CREATE TABLE statements (five source tables, answer_key the one
+answer key since D-076, eleven output tables, section 4's two one per use case from D-091,
+checkout's four from D-073 and D-089, cve_findings from D-088, progress, the running score,
+D-076, and hackathon_ready, the setup check), of the progress INSERT (D-076), of the setup
+check's INSERT and of the labs' nineteen statements (D-069; section 4's four are one agent and
+one INSERT per use case, D-072, section 5's seven two classifier lanes and a router, D-089, and
+section 6's six come from D-070 and D-088).
 This test keeps those copies in step with the single source of truth in sql/ (the tables
 with whitespace normalized, the INSERTs and agents character for character, apart from lab
 6.2's endpoint, which is patch_agent_url), the seven intermediate tables behind
 intermediate_tables (D-090), the labs' statements behind deploy_labs and the platform's two
 INSERTs not, the statements chained in the order they are created in, and the Real-Time Context
-Engine on patch_decisions once its table exists (D-070)."""
+Engine on code_security_decisions once its table exists (D-070)."""
 
 import re
 import textwrap
@@ -31,16 +31,18 @@ COPIED_TABLES = (
     ("answer_key", "sql/source_answer_key.sql"),  # D-076
     ("support_tickets", "sql/source_support_tickets.sql"),  # D-068
     ("cve_scans", "sql/source_cve_scans.sql"),  # D-070
-    ("service_error_rate", "sql/web-gateway/sink_service_error_rate.sql"),  # D-067
-    ("service_health", "sql/payments/sink_service_health.sql"),
-    ("remediation_decisions", "sql/sink_remediation_decisions.sql"),
-    ("ticket_verdicts", "sql/checkout/sink_ticket_verdicts.sql"),  # D-089: lab 5.1's two lanes, read by 5.2
-    ("ticket_triage", "sql/checkout/sink_ticket_triage.sql"),  # D-089: the router's HIGH and INVALID
-    ("ticket_backlog", "sql/checkout/sink_ticket_backlog.sql"),  # D-089: the router's LOW
-    ("ticket_decisions", "sql/checkout/sink_ticket_decisions.sql"),  # D-073: lab 5.3
-    ("cve_findings", "sql/code-security/sink_cve_findings.sql"),  # D-088: lab 6.1, both statements
-    ("critical_cves", "sql/code-security/sink_critical_cves.sql"),  # D-070: labs 6.1 and 6.4
-    ("patch_decisions", "sql/code-security/sink_patch_decisions.sql"),
+    ("service_error_rate", "sql/web-gateway/01_create_table_service_error_rate.sql"),  # D-067
+    ("service_health", "sql/payments/01_create_table_service_health.sql"),
+    # D-091: lab 4.3, one per use case
+    ("web_gateway_decisions", "sql/web-gateway/04_create_table_web_gateway_decisions.sql"),
+    ("payments_decisions", "sql/payments/04_create_table_payments_decisions.sql"),  # D-091
+    ("ticket_verdicts", "sql/checkout/01_create_table_ticket_verdicts.sql"),  # D-089: lab 5.1's two lanes, read by 5.2
+    ("ticket_triage", "sql/checkout/06_create_table_ticket_triage.sql"),  # D-089: the router's HIGH and INVALID
+    ("ticket_backlog", "sql/checkout/07_create_table_ticket_backlog.sql"),  # D-089: the router's LOW
+    ("checkout_decisions", "sql/checkout/10_create_table_checkout_decisions.sql"),  # D-073: lab 5.3
+    ("cve_findings", "sql/code-security/01_create_table_cve_findings.sql"),  # D-088: lab 6.1, both statements
+    ("critical_cves", "sql/code-security/03_create_table_critical_cves.sql"),  # D-070: labs 6.1 and 6.4
+    ("code_security_decisions", "sql/code-security/08_create_table_code_security_decisions.sql"),
     ("progress", "sql/sink_progress.sql"),  # D-076: the running score
     ("hackathon_ready", "sql/hackathon_ready.sql"),  # the setup check
 )
@@ -66,30 +68,30 @@ COPIED_PLATFORM_STATEMENTS = (
     ("insert_hackathon_ready", "sql/insert_hackathon_ready.sql"),
 )
 
-# (resource, the sql/ file its statement is copied from), in lab order (D-069). Lab 6.1's file
-# holds two statements, the deduplication and then the filter (D-088), and lab 6.2's two, the
-# connection and then the tool (D-070), so each is listed twice, in the file's order. Lab 5.2's
-# router is one statement, a statement set that holds two INSERTs (D-089).
+# (resource, the sql/ file its statement is copied from), in lab order (D-069). Every file holds
+# one statement: lab 6.1 is two files, the deduplication and then the filter (D-088), and lab 6.2
+# two, the connection and then the tool (D-070). Lab 5.2's router is one statement, a statement
+# set that holds two INSERTs (D-089).
 COPIED_LAB_STATEMENTS = (
-    ("insert_service_error_rate", "sql/web-gateway/2.2_service_error_rate.sql"),
-    ("insert_service_health", "sql/payments/2.5_service_health.sql"),
-    ("create_release_agent", "sql/web-gateway/4.2_release_agent.sql"),
-    ("create_health_agent", "sql/payments/4.2_health_agent.sql"),  # D-072: one agent per use case
-    ("insert_release_agent", "sql/web-gateway/4.3_insert_release_agent.sql"),
-    ("insert_health_agent", "sql/payments/4.3_insert_health_agent.sql"),
-    ("create_p1_ticket_classifier", "sql/checkout/5.1.0_p1_ticket_classifier.sql"),  # D-089: the P1 lane
-    ("create_non_p1_ticket_classifier", "sql/checkout/5.1.1_non_p1_ticket_classifier.sql"),  # the second lane
-    ("insert_p1_ticket_classifier", "sql/checkout/5.1.2_insert_p1_ticket_classifier.sql"),
-    ("insert_non_p1_ticket_classifier", "sql/checkout/5.1.3_insert_non_p1_ticket_classifier.sql"),
-    ("insert_ticket_triage_and_backlog", "sql/checkout/5.2_ticket_triage_and_backlog.sql"),  # the router
-    ("create_ticket_responder", "sql/checkout/5.3.0_ticket_responder.sql"),
-    ("insert_ticket_responder", "sql/checkout/5.3.1_insert_ticket_responder.sql"),
-    ("insert_cve_findings", "sql/code-security/6.1_cve_findings_and_critical_cves.sql"),  # D-088
-    ("insert_critical_cves", "sql/code-security/6.1_cve_findings_and_critical_cves.sql"),  # D-070
-    ("create_patch_agent_connection", "sql/code-security/6.2_patch_agent_tool.sql"),
-    ("create_patch_agent_tool", "sql/code-security/6.2_patch_agent_tool.sql"),
-    ("create_security_agent", "sql/code-security/6.3_security_agent.sql"),
-    ("insert_security_agent", "sql/code-security/6.4_insert_security_agent.sql"),
+    ("insert_service_error_rate", "sql/web-gateway/02_insert_service_error_rate.sql"),
+    ("insert_service_health", "sql/payments/02_insert_service_health.sql"),
+    ("create_release_agent", "sql/web-gateway/03_create_agent_release_agent.sql"),
+    ("create_health_agent", "sql/payments/03_create_agent_health_agent.sql"),  # D-072: one agent per use case
+    ("insert_release_agent", "sql/web-gateway/05_insert_web_gateway_decisions.sql"),
+    ("insert_health_agent", "sql/payments/05_insert_payments_decisions.sql"),
+    ("create_p1_ticket_classifier", "sql/checkout/02_create_agent_p1_ticket_classifier.sql"),  # D-089: the P1 lane
+    ("create_non_p1_ticket_classifier", "sql/checkout/03_create_agent_non_p1_ticket_classifier.sql"),  # the second lane
+    ("insert_p1_ticket_classifier", "sql/checkout/04_insert_ticket_verdicts_p1.sql"),
+    ("insert_non_p1_ticket_classifier", "sql/checkout/05_insert_ticket_verdicts_non_p1.sql"),
+    ("insert_ticket_triage_and_backlog", "sql/checkout/08_insert_ticket_triage_and_backlog.sql"),  # the router
+    ("create_ticket_responder", "sql/checkout/09_create_agent_ticket_responder.sql"),
+    ("insert_ticket_responder", "sql/checkout/11_insert_checkout_decisions.sql"),
+    ("insert_cve_findings", "sql/code-security/02_insert_cve_findings.sql"),  # D-088
+    ("insert_critical_cves", "sql/code-security/04_insert_critical_cves.sql"),  # D-070
+    ("create_patch_agent_connection", "sql/code-security/05_create_connection_patch_agent_connection.sql"),
+    ("create_patch_agent_tool", "sql/code-security/06_create_tool_patch_agent_tool.sql"),
+    ("create_security_agent", "sql/code-security/07_create_agent_security_agent.sql"),
+    ("insert_security_agent", "sql/code-security/09_insert_code_security_decisions.sql"),
 )
 
 # The one place a copy differs from its file (D-070): lab 6.2's endpoint placeholder, which
@@ -137,7 +139,7 @@ def test_statements_tf_matches_sql_source(table, sql_path):
     )
 
 
-def test_all_seventeen_tables_are_present():
+def test_all_eighteen_tables_are_present():
     assert set(_heredoc_tables()) == {
         "service_metrics",
         "service_deployments",
@@ -146,14 +148,15 @@ def test_all_seventeen_tables_are_present():
         "cve_scans",
         "service_error_rate",
         "service_health",
-        "remediation_decisions",
+        "web_gateway_decisions",
+        "payments_decisions",
         "ticket_verdicts",
         "ticket_triage",
         "ticket_backlog",
-        "ticket_decisions",
+        "checkout_decisions",
         "cve_findings",
         "critical_cves",
-        "patch_decisions",
+        "code_security_decisions",
         "progress",
         "hackathon_ready",
     }
@@ -185,23 +188,22 @@ _LAB_STATEMENT_START = re.compile(
 )
 
 
-def _lab_statements_from_sql(path: Path) -> list[str]:
-    """The statements in a lab's sql/ file, in order: each from its first line (INSERT INTO,
-    CREATE AGENT, CREATE CONNECTION, CREATE TOOL or EXECUTE STATEMENT SET, after the leading --
-    comments) to the next one's, or to the end of the file, without the blank lines between
-    them."""
+def _lab_statement_from_sql(path: Path) -> str:
+    """The one statement in a lab's sql/ file: from its first line (INSERT INTO, CREATE AGENT,
+    CREATE CONNECTION, CREATE TOOL or EXECUTE STATEMENT SET, after the leading -- comments) to the
+    end of the file."""
     text = path.read_text()
     starts = [m.start() for m in _LAB_STATEMENT_START.finditer(text)]
-    assert starts, f"no INSERT INTO, CREATE AGENT, CREATE CONNECTION, CREATE TOOL or statement set in {path.name}"
-    ends = [*starts[1:], len(text)]
-    return [text[start:end].rstrip("\n") + "\n" for start, end in zip(starts, ends, strict=True)]
+    assert len(starts) == 1, (
+        f"{path.name} must hold one INSERT INTO, CREATE AGENT, CREATE CONNECTION, CREATE TOOL or statement set"
+    )
+    return text[starts[0] :].rstrip("\n") + "\n"
 
 
 def _copied_statement(resource: str, sql_path: str) -> str:
-    """What the heredoc of this resource must hold: its statement in the sql/ file (the
-    first, or for a file listed twice, the one in the same place), with the substitution."""
-    same_file = [r for r, p in COPIED_STATEMENTS if p == sql_path]
-    statement = _lab_statements_from_sql(ROOT / sql_path)[same_file.index(resource)]
+    """What the heredoc of this resource must hold: the one statement in its sql/ file, with the
+    substitution."""
+    statement = _lab_statement_from_sql(ROOT / sql_path)
     if resource in SUBSTITUTIONS:
         old, new = SUBSTITUTIONS[resource]
         statement = statement.replace(old, new)
@@ -227,29 +229,35 @@ def test_each_lab_statement_is_an_exact_copy_of_its_sql_file(resource, sql_path)
     )
 
 
-def test_every_statement_of_a_copied_lab_file_is_copied():
-    """D-088: lab 6.1 holds two statements, so it is two heredocs, the deduplication and then the
-    filter. D-070: so does lab 6.2, the connection and then the tool. Every other file holds one,
-    lab 5.2's router too: one statement set, both its INSERTs in one heredoc (D-089)."""
-    for sql_path in dict.fromkeys(p for _, p in COPIED_STATEMENTS):
-        copies = [r for r, p in COPIED_STATEMENTS if p == sql_path]
-        assert len(_lab_statements_from_sql(ROOT / sql_path)) == len(copies), sql_path
-    statements = _lab_statements_from_sql(ROOT / "sql/code-security/6.1_cve_findings_and_critical_cves.sql")
-    assert [s.split("\n", 1)[0] for s in statements] == ["INSERT INTO `cve_findings`", "INSERT INTO `critical_cves`"]
-    statements = _lab_statements_from_sql(ROOT / "sql/code-security/6.2_patch_agent_tool.sql")
-    assert [s.split("\n", 1)[0] for s in statements] == [
+def test_every_copied_file_holds_one_statement_and_is_copied_once():
+    """Each sql/ file holds one statement, so each is one heredoc: lab 6.1's two files are the
+    deduplication and then the filter (D-088), lab 6.2's the connection and then the tool (D-070),
+    and lab 5.2's router is one statement set, both its INSERTs in one heredoc (D-089)."""
+    paths = [p for _, p in COPIED_STATEMENTS]
+    assert len(paths) == len(set(paths))
+    first_lines = {r: _lab_statement_from_sql(ROOT / p).split("\n", 1)[0] for r, p in COPIED_STATEMENTS}
+    section_6 = (
+        "insert_cve_findings",
+        "insert_critical_cves",
+        "create_patch_agent_connection",
+        "create_patch_agent_tool",
+    )
+    assert [first_lines[r] for r in section_6] == [
+        "INSERT INTO `cve_findings`",
+        "INSERT INTO `critical_cves`",
         "CREATE CONNECTION `patch_agent_connection`",
         "CREATE TOOL `patch_agent_tool`",
     ]
-    [router] = _lab_statements_from_sql(ROOT / "sql/checkout/5.2_ticket_triage_and_backlog.sql")
+    router = _lab_statement_from_sql(ROOT / "sql/checkout/08_insert_ticket_triage_and_backlog.sql")
     assert router.startswith("EXECUTE STATEMENT SET\nBEGIN\n  INSERT INTO `ticket_triage`\n")
     assert "\n  INSERT INTO `ticket_backlog`\n" in router and router.endswith("\nEND;\n")
 
 
 def test_the_patch_agent_url_is_lab_6_2s_endpoint():
     """D-070, spec decision 30: the connection's endpoint is the root variable patch_agent_url
-    in place of 6.2's placeholder, which appears once in the file and nowhere in Terraform."""
-    sql = (ROOT / "sql/code-security/6.2_patch_agent_tool.sql").read_text()
+    in place of 6.2's placeholder, which appears once in the connection's file and nowhere in
+    Terraform."""
+    sql = (ROOT / dict(COPIED_LAB_STATEMENTS)["create_patch_agent_connection"]).read_text()
     assert sql.count(PLACEHOLDER) == 1
     assert f"'endpoint' = '{PLACEHOLDER}'" in sql
     assert f"'endpoint' = '{PATCH_AGENT_URL}'" in _lab_heredoc("create_patch_agent_connection")
@@ -283,14 +291,14 @@ def test_each_intermediate_table_is_created_only_with_intermediate_tables(resour
 
 
 def test_only_the_intermediate_tables_are_behind_intermediate_tables():
-    """D-090: the five input tables, the three decision tables, progress and its INSERT, the
-    model and the setup check stay in every environment: 13 statements, none behind a switch."""
+    """D-090: the five input tables, the four decision tables, progress and its INSERT, the
+    model and the setup check stay in every environment: 14 statements, none behind a switch."""
     bodies = _resource_bodies()
     behind = {name for name, body in bodies.items() if "var.intermediate_tables" in body}
     assert behind == set(INTERMEDIATE_TABLES)
     lab_statements = {r for r, _ in COPIED_LAB_STATEMENTS}
     always = [name for name, body in bodies.items() if name not in behind | lab_statements]
-    assert len(always) == 13
+    assert len(always) == 14
     for name in always:
         assert _COUNT.findall(bodies[name]) == [], name
 
@@ -333,9 +341,9 @@ def test_the_statements_run_one_after_another_sources_then_outputs_then_the_mode
     """D-037: one chain, each statement waiting for the one before. D-068: the sources first
     (D-076's answer_key where service_incidents was, D-070's cve_scans after the tickets),
     then the output tables in the order the labs fill them (D-089's ticket_verdicts, then the
-    router's ticket_triage and ticket_backlog, D-073's ticket_decisions, then D-088's
+    router's ticket_triage and ticket_backlog, D-073's checkout_decisions, then D-088's
     cve_findings and D-070's two), D-076's progress, the model, the progress INSERT, which reads
-    answer_key and the three decision tables, and the setup check's table and INSERT. D-069: then
+    answer_key and the four decision tables, and the setup check's table and INSERT. D-069: then
     the labs' statements, in lab order, section 5's seven in the order of their file numbers and
     section 6's six after 5.3's INSERT (D-070, D-089), 6.1's deduplication first (D-088).
 
@@ -343,9 +351,10 @@ def test_the_statements_run_one_after_another_sources_then_outputs_then_the_mode
     orders on the resource blocks, and a block with count 0 is still a node in its graph, so the
     connection waits for insert_hackathon_ready through the fifteen empty lab statements before it.
     D-090: the same holds without the seven intermediate tables. Each stays on the chain with
-    count 0, so remediation_decisions still waits for cve_scans, ticket_decisions for
-    remediation_decisions and patch_decisions for ticket_decisions, through the empty tables
-    between them, and the 13 left run in the same order."""
+    count 0, so web_gateway_decisions still waits for cve_scans, checkout_decisions for
+    payments_decisions and code_security_decisions for checkout_decisions, through the empty tables
+    between them, and the 14 left run in the same order. D-091: section 4's two tables, one per use
+    case, sit where its one table was, web-gateway's first."""
     bodies = _resource_bodies()
     after = {}
     for name, body in bodies.items():
@@ -363,14 +372,15 @@ def test_the_statements_run_one_after_another_sources_then_outputs_then_the_mode
         "create_cve_scans_table",
         "create_service_error_rate_table",
         "create_service_health_table",
-        "create_remediation_decisions_table",
+        "create_web_gateway_decisions_table",
+        "create_payments_decisions_table",
         "create_ticket_verdicts_table",
         "create_ticket_triage_table",
         "create_ticket_backlog_table",
-        "create_ticket_decisions_table",
+        "create_checkout_decisions_table",
         "create_cve_findings_table",
         "create_critical_cves_table",
-        "create_patch_decisions_table",
+        "create_code_security_decisions_table",
         "create_progress_table",
         "llm_textgen_model",
         "insert_progress",
@@ -387,9 +397,10 @@ def test_the_statements_run_one_after_another_sources_then_outputs_then_the_mode
         "create_answer_key_table",
         "create_support_tickets_table",
         "create_cve_scans_table",
-        "create_remediation_decisions_table",
-        "create_ticket_decisions_table",
-        "create_patch_decisions_table",
+        "create_web_gateway_decisions_table",
+        "create_payments_decisions_table",
+        "create_checkout_decisions_table",
+        "create_code_security_decisions_table",
         "create_progress_table",
         "llm_textgen_model",
         "insert_progress",
@@ -398,16 +409,16 @@ def test_the_statements_run_one_after_another_sources_then_outputs_then_the_mode
     ]
 
 
-def test_rtce_is_on_for_patch_decisions_once_its_table_exists():
+def test_rtce_is_on_for_code_security_decisions_once_its_table_exists():
     """D-070, spec decision 12: Terraform turns the Real-Time Context Engine on for
-    patch_decisions' topic, and only after the CREATE TABLE that makes the topic. It hangs off
+    code_security_decisions' topic, and only after the CREATE TABLE that makes the topic. It hangs off
     the chain rather than joining it: nothing waits for it (the chain test above would break).
-    ticket_decisions gets none: nothing queries the ticket decisions over RTCE (D-073)."""
+    checkout_decisions gets none: nothing queries the ticket decisions over RTCE (D-073)."""
     rtce = _bodies("confluent_rtce_topic")
-    assert list(rtce) == ["patch_decisions"]
-    body = rtce["patch_decisions"]
-    assert _DEPENDS_ON.findall(body) == ["create_patch_decisions_table"]
-    assert re.search(r'^  topic_name += "patch_decisions"$', body, re.MULTILINE)
+    assert list(rtce) == ["code_security_decisions"]
+    body = rtce["code_security_decisions"]
+    assert _DEPENDS_ON.findall(body) == ["create_code_security_decisions_table"]
+    assert re.search(r'^  topic_name += "code_security_decisions"$', body, re.MULTILINE)
 
 
 def test_model_statement_present():
@@ -422,6 +433,6 @@ def test_no_statement_sets_a_name():
     time. A fixed name stays taken by a statement an earlier attempt left outside the state,
     and the re-run fails with 409 "already exists"."""
     bodies = _resource_bodies()
-    assert len(bodies) == 39
+    assert len(bodies) == 40
     for resource, body in bodies.items():
         assert "statement_name" not in body, resource

@@ -10,12 +10,12 @@
 --
 -- One table for both lanes, written once per ticket, and routed afterwards: an INSERT has one
 -- target, so routing inside the classifiers' INSERTs would take a second model call per
--- ticket (5.2_ticket_triage_and_backlog.sql says why).
+-- ticket (08_insert_ticket_triage_and_backlog.sql says why).
 --
 -- The seven ticket columns come first, copied from support_tickets, so the router and the
 -- responder read one table without a join; priority tells which classifier wrote the row.
 -- Then the verdict: severity is HIGH or LOW when the call succeeded and the answer parsed to
--- one of them, and INVALID otherwise (never null, like ticket_decisions.action, so the router
+-- one of them, and INVALID otherwise (never null, like checkout_decisions.action, so the router
 -- puts every verdict in exactly one queue); reason is the classifier's explanation, which lab
 -- 5.3 passes on to the responder; raw_response keeps the full answer. Nothing here says what
 -- the ticket really is: a truly HIGH one is in answer_key (D-076), which no agent reads. A
@@ -46,10 +46,8 @@ CREATE TABLE IF NOT EXISTS `ticket_verdicts` (
 DISTRIBUTED INTO 1 BUCKETS
 WITH (
   'changelog.mode' = 'append',
-  'connector' = 'confluent',
   'kafka.cleanup-policy' = 'delete',
   'kafka.consumer.isolation-level' = 'read-uncommitted',
-  'kafka.message-timestamp-type' = 'create-time',
   'kafka.retention.time' = '24 h',
   'scan.startup.mode' = 'earliest-offset',
   'value.format' = 'avro-registry'

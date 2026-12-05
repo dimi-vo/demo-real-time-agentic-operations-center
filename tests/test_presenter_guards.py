@@ -164,7 +164,7 @@ def test_ops_sim_help_shows_presenter_as_a_shared_environment_flag(capsys):
 
 @pytest.fixture
 def fakes(install_fakes, monkeypatch):
-    """`install_fakes(module)` over all sixteen topics, with every client the command builds
+    """`install_fakes(module)` over all seventeen topics, with every client the command builds
     logged in `h.clients`: a FlinkSession, a Kafka admin, consumer or producer. A refusal leaves
     it empty."""
     from scripts.common import topics as topics_mod
@@ -200,7 +200,7 @@ def test_reset_all_refuses_with_a_shared_card_and_touches_nothing(fakes, tmp_pat
     assert "insert-progress" in h.session.statements
     assert state.read_text() == '{"incident_counter": 7}'  # the generator's state stays too
     # Why: every team's statements and topics. Instead: the scoped reset, or the presenter.
-    assert "every team's statements" in message and "16 topics" in message
+    assert "every team's statements" in message and "17 topics" in message
     assert "uv run reset --use-case <web-gateway|payments|checkout|code-security>" in message
     assert "--presenter" in message
 
@@ -315,11 +315,11 @@ SCOPED_STATEMENTS = [
 
 def test_reset_with_a_use_case_goes_ahead_on_a_shared_card(fakes, tmp_path):
     # D-090: it only tombstones checkout's decisions; every statement and topic stays.
-    h = fakes(reset, statements=SCOPED_STATEMENTS, records={"ticket_decisions": [(b"k", b"decision")]})
+    h = fakes(reset, statements=SCOPED_STATEMENTS, records={"checkout_decisions": [(b"k", b"decision")]})
     reset.main(["--creds", write_card(tmp_path, "SHARED.env", SHARED), "--use-case", "checkout"])
     assert set(h.session.statements) == {"p1-lane", "router", "insert-health"}
     assert h.admin.emptied == [] and "flink" not in h.clients
-    assert h.kafka.produced == [("ticket_decisions", 0, b"k", None)]
+    assert h.kafka.produced == [("checkout_decisions", 0, b"k", None)]
 
 
 @pytest.mark.parametrize("args", [["--topics", "ticket_triage"], ["--prefix", "ticket_t"]])

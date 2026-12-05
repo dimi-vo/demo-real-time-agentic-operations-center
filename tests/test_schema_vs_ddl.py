@@ -14,14 +14,16 @@ support_tickets' options, checked here too.
 
 The two ticket output tables (D-068) have no .avsc (Flink writes them), but they copy
 support_tickets' columns and options, so their DDL is checked against it here too, and so is
-lab 5.3's ticket_decisions (D-073), which carries the ticket's identifiers and the
+lab 5.3's checkout_decisions (D-073), which carries the ticket's identifiers and the
 responder's decision. So do section 6's three (D-070): cve_findings (D-088) and critical_cves
-copy cve_scans, and patch_decisions carries the finding, the security agent's decision and the
+copy cve_scans, and code_security_decisions carries the finding, the security agent's decision and the
 patch agent's answer.
 
-The three decisions tables are upsert tables keyed by their leading columns (D-076). Their
+The four decisions tables are upsert tables keyed by their leading columns (D-076). Their
 DDL is the append table's with exactly the key added: the primary key, the bucket distributed
-by it, the upsert changelog and every column kept in the value. Nothing else changes.
+by it, the upsert changelog and every column kept in the value. Nothing else changes. The two
+section 4 tables, one per use case (D-091), are one table's DDL twice: only the name and the
+column comments differ.
 """
 
 import json
@@ -34,7 +36,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _sql(name: str) -> str:
-    """A sql/ file by its name, which is unique across sql/ and its service folders."""
+    """A sql/ file by its name, which is unique across sql/ and its service folders (or by a glob
+    that matches one, as `*_create_table_<table>.sql` does a table's DDL)."""
     (path,) = (ROOT / "sql").rglob(name)
     return path.read_text()
 
@@ -212,9 +215,10 @@ def test_every_cve_column_has_a_comment():
 # D-076, the scoring spec's decision 5: each decisions table is keyed by its leading columns.
 # Confluent Cloud wants the key columns first, so no column moved and no lab changed.
 DECISION_KEYS = {
-    "remediation_decisions": ["window_end", "service_name"],  # one agent per service (D-072)
-    "ticket_decisions": ["event_time", "ticket_id"],
-    "patch_decisions": ["event_time", "finding_id"],
+    "web_gateway_decisions": ["window_end", "service_name"],  # one agent per service (D-072)
+    "payments_decisions": ["window_end", "service_name"],
+    "checkout_decisions": ["event_time", "ticket_id"],
+    "code_security_decisions": ["event_time", "finding_id"],
 }
 
 
@@ -239,7 +243,7 @@ def _without_the_key(ddl: str, table: str) -> str:
 
 @pytest.mark.parametrize("table", sorted(DECISION_KEYS))
 def test_each_decisions_table_is_keyed_by_its_leading_columns(table):
-    sql = _sql(f"sink_{table}.sql")
+    sql = _sql(f"*_create_table_{table}.sql")
     assert _primary_key(sql) == DECISION_KEYS[table]
     assert list(_ddl_columns(sql))[: len(DECISION_KEYS[table])] == DECISION_KEYS[table]
     # Delete cleanup stays, as on service_deployments: reset-all empties every topic with
@@ -247,15 +251,30 @@ def test_each_decisions_table_is_keyed_by_its_leading_columns(table):
     assert "'kafka.cleanup-policy' = 'delete'" in sql and "compact'" not in sql
 
 
-def test_remediation_decisions_takes_service_healths_options_with_its_key():
+SECTION_4_TABLES = ("web_gateway_decisions", "payments_decisions")
+
+
+@pytest.mark.parametrize("table", SECTION_4_TABLES)
+def test_a_section_4_decisions_table_takes_service_healths_options_with_its_key(table):
     # No watermark and no create-time, as before D-076: the options of service_health, the
     # table the health agent reads, plus the key.
     def options(sql):
         return sql[re.search(r"^DISTRIBUTED ", sql, re.MULTILINE).start() :]
 
-    sql = _without_the_key((ROOT / "sql/sink_remediation_decisions.sql").read_text(), "remediation_decisions")
+    sql = _without_the_key(_sql(f"*_create_table_{table}.sql"), table)
     assert "WATERMARK" not in sql
-    assert options(sql) == options((ROOT / "sql/payments/sink_service_health.sql").read_text())
+    assert options(sql) == options((ROOT / "sql/payments/01_create_table_service_health.sql").read_text())
+
+
+def test_the_two_section_4_decisions_tables_are_one_ddl_but_their_names_and_comments():
+    # D-091 split one table in two, schema, key and options unchanged, so the readers that take
+    # both, the progress INSERT among them, read one shape.
+    def shape(table):
+        sql = _sql(f"*_create_table_{table}.sql")
+        sql = sql[re.search(r"^CREATE TABLE ", sql, re.MULTILINE).start() :]
+        return re.sub(r" COMMENT '(?:[^']|'')*'", "", sql.replace(f"`{table}`", "`table`"))
+
+    assert shape("web_gateway_decisions") == shape("payments_decisions")
 
 
 TICKET_COLUMNS = [
@@ -279,7 +298,7 @@ def test_the_verdict_tables_carry_the_ticket_then_the_verdict(table):
     # D-068 and D-089 decisions 10 to 12: the ticket as it came in, then the classifier's
     # verdict, so the router and the responder read one table without a join, and a reader can
     # union the three.
-    columns = _ddl_columns((ROOT / f"sql/checkout/sink_{table}.sql").read_text())
+    columns = _ddl_columns(_sql(f"*_create_table_{table}.sql"))
     assert list(columns.items()) == [
         *TICKET_COLUMNS,
         ("severity", "string"),
@@ -289,21 +308,21 @@ def test_the_verdict_tables_carry_the_ticket_then_the_verdict(table):
 
 
 def test_p1_tickets_is_gone():
-    # D-089 decision 3: each classifier reads support_tickets itself.
-    assert not list((ROOT / "sql").rglob("sink_p1_tickets.sql"))
+    # D-089 decision 3: each classifier reads support_tickets itself. No DDL for it, by any name.
+    assert not list((ROOT / "sql").rglob("*p1_tickets.sql"))
 
 
-@pytest.mark.parametrize("table", [*VERDICT_TABLES, "ticket_decisions"])
+@pytest.mark.parametrize("table", [*VERDICT_TABLES, "checkout_decisions"])
 def test_the_ticket_output_tables_take_support_tickets_options(table):
     # The same WITH options, bucket and 5 s watermark as support_tickets: append-only and
     # read-uncommitted, so neither the router nor the responder waits about a minute for a commit
-    # (D-063), and neither does the wall for a verdict or a ticket decision (D-073). ticket_decisions
+    # (D-063), and neither does the wall for a verdict or a ticket decision (D-073). checkout_decisions
     # adds its key (D-076), and nothing else.
     def tail(name):
         sql = _sql(name)
         return sql[sql.index("  WATERMARK") :]
 
-    assert _without_the_key(tail(f"sink_{table}.sql"), table) == tail("source_support_tickets.sql")
+    assert _without_the_key(tail(f"*_create_table_{table}.sql"), table) == tail("source_support_tickets.sql")
 
 
 @pytest.mark.parametrize(
@@ -315,7 +334,7 @@ def test_the_ticket_output_tables_take_support_tickets_options(table):
     ],
 )
 def test_the_verdict_is_never_null_and_names_the_values_its_table_holds(table, values):
-    sql = (ROOT / f"sql/checkout/sink_{table}.sql").read_text()
+    sql = _sql(f"*_create_table_{table}.sql")
     line = re.search(r"^\s+`severity` (.+)$", sql, re.MULTILINE).group(1)
     assert line.startswith("STRING NOT NULL COMMENT ")
     for value in values:
@@ -341,11 +360,11 @@ def _not_null_columns(sql: str) -> list[str]:
     return [m.group(1) for ln in sql.splitlines() if (m := _COLUMN.match(ln)) and " NOT NULL" in ln]
 
 
-def test_ticket_decisions_carries_the_ticket_then_the_decision():
+def test_checkout_decisions_carries_the_ticket_then_the_decision():
     # D-073: lab 5.3's own table. The ticket's time, id, source and subject, typed as
     # ticket_triage has them, then the responder's decision, which is never null. A ticket has
     # no window, agent, trigger or target, and service_name and priority never change.
-    sql = (ROOT / "sql/checkout/sink_ticket_decisions.sql").read_text()
+    sql = (ROOT / "sql/checkout/10_create_table_checkout_decisions.sql").read_text()
     columns = _ddl_columns(sql)
     assert list(columns.items()) == [
         ("event_time", "local-timestamp-millis"),
@@ -356,7 +375,7 @@ def test_ticket_decisions_carries_the_ticket_then_the_decision():
         ("reason", "string"),
         ("raw_response", "string"),
     ]
-    triage = _ddl_columns((ROOT / "sql/checkout/sink_ticket_triage.sql").read_text())
+    triage = _ddl_columns((ROOT / "sql/checkout/06_create_table_ticket_triage.sql").read_text())
     for column in ("event_time", "ticket_id", "source", "subject"):
         assert columns[column] == triage[column], column
     assert _not_null_columns(sql) == ["action"]
@@ -368,14 +387,14 @@ def test_ticket_decisions_carries_the_ticket_then_the_decision():
 def test_cve_findings_is_the_finding_as_it_came_in():
     # Lab 6.1's deduplication copies each finding's first report out of cve_scans, column for
     # column (D-088); every score, critical or not.
-    sql = (ROOT / "sql/code-security/sink_cve_findings.sql").read_text()
+    sql = (ROOT / "sql/code-security/01_create_table_cve_findings.sql").read_text()
     assert list(_ddl_columns(sql).items()) == FINDING_COLUMNS
     assert list(_ddl_columns(sql).items()) == list(_ddl_columns(_sql("source_cve_scans.sql")).items())
     assert _not_null_columns(sql) == []
 
 
 def test_critical_cves_is_the_finding_as_it_came_in():
-    sql = (ROOT / "sql/code-security/sink_critical_cves.sql").read_text()
+    sql = (ROOT / "sql/code-security/03_create_table_critical_cves.sql").read_text()
     assert list(_ddl_columns(sql).items()) == FINDING_COLUMNS
     assert _not_null_columns(sql) == []
     # The column comments say only lab 6.1's critical findings belong here.
@@ -383,8 +402,8 @@ def test_critical_cves_is_the_finding_as_it_came_in():
     assert "9.0" in score and "6.1" in score
 
 
-def test_patch_decisions_carries_the_finding_then_the_decision_then_the_patch():
-    sql = (ROOT / "sql/code-security/sink_patch_decisions.sql").read_text()
+def test_code_security_decisions_carries_the_finding_then_the_decision_then_the_patch():
+    sql = (ROOT / "sql/code-security/08_create_table_code_security_decisions.sql").read_text()
     assert list(_ddl_columns(sql).items()) == [
         ("event_time", "local-timestamp-millis"),
         ("finding_id", "string"),
@@ -410,29 +429,29 @@ def test_patch_decisions_carries_the_finding_then_the_decision_then_the_patch():
     [("action", ("PATCH", "DISMISS", "INVALID")), ("patch_status", ("PATCHED", "FAILED", "N/A"))],
 )
 def test_the_decision_and_the_patch_status_name_their_three_values(column, values):
-    sql = (ROOT / "sql/code-security/sink_patch_decisions.sql").read_text()
+    sql = (ROOT / "sql/code-security/08_create_table_code_security_decisions.sql").read_text()
     line = re.search(rf"^\s+`{column}` (.+)$", sql, re.MULTILINE).group(1)
     assert line.startswith("STRING NOT NULL COMMENT ")
     for value in values:
         assert value in line, value
 
 
-@pytest.mark.parametrize("table", ["cve_findings", "critical_cves", "patch_decisions"])
+@pytest.mark.parametrize("table", ["cve_findings", "critical_cves", "code_security_decisions"])
 def test_the_cve_output_tables_take_support_tickets_options(table):
     # The WITH block of the ticket tables, which is support_tickets': append-only, read-uncommitted
     # so the security agent never waits about a minute for a commit (D-063), delete cleanup,
-    # 24 h, one bucket, and a 5 s watermark on event_time. patch_decisions adds its key
+    # 24 h, one bucket, and a 5 s watermark on event_time. code_security_decisions adds its key
     # (D-076), and nothing else.
     def tail(name):
         sql = _sql(name)
         return sql[sql.index("  WATERMARK") :]
 
-    assert _without_the_key(tail(f"sink_{table}.sql"), table) == tail("sink_ticket_verdicts.sql")
+    assert _without_the_key(tail(f"*_create_table_{table}.sql"), table) == tail("01_create_table_ticket_verdicts.sql")
 
 
-@pytest.mark.parametrize("table", ["cve_findings", "critical_cves", "patch_decisions"])
+@pytest.mark.parametrize("table", ["cve_findings", "critical_cves", "code_security_decisions"])
 def test_every_cve_output_column_has_a_comment_without_an_apostrophe(table):
-    sql = _sql(f"sink_{table}.sql")
+    sql = _sql(f"*_create_table_{table}.sql")
     body = sql[sql.index("CREATE TABLE") :]
     columns = [ln for ln in body.splitlines() if _COLUMN.match(ln)]
     assert columns and all(" COMMENT '" in ln for ln in columns)

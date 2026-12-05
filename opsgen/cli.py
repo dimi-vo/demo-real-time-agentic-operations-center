@@ -26,9 +26,9 @@ re-reports each one 1 to 3 times, 2 to 10 minutes later, so about 12 records a m
 records, and the HIGH tickets and critical findings, with the action each should get. It holds
 the anomalies only, so a ticket or a finding with no record there is a negative.
 
-Live, ops-sim also tails `remediation_decisions`: an agent's correct answer resolves its
-incident on the next tick, and an incident nobody resolves expires at its 35 s cap (D-065).
-Before lab 4.3 there are no decisions, so every incident expires. `--dry-run` and
+Live, ops-sim also tails `web_gateway_decisions` and `payments_decisions`: an agent's correct
+answer resolves its incident on the next tick, and an incident nobody resolves expires at its
+35 s cap (D-065). Before lab 4.3 there are no decisions, so every incident expires. `--dry-run` and
 `--simulate` never connect to Kafka, so there every incident expires too.
 
 There are no timing flags: the schedule (quiet period, incident cap, gap and rests, and
@@ -134,7 +134,7 @@ def main(argv: list[str] | None = None) -> None:
         "Producing to service_metrics, service_deployments, support_tickets, cve_scans and answer_key. Ctrl-C to stop."
     )
     sink = KafkaSink(card)
-    print("Reading remediation_decisions: a correct agent answer resolves its incident.")
+    print("Reading web_gateway_decisions and payments_decisions: a correct agent answer resolves its incident.")
     _announce(args.show_records)
     run_realtime(sim, sink, root=root, decisions=DecisionFeed(card), show_records=args.show_records)
 

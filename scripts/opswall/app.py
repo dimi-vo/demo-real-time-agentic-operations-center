@@ -8,9 +8,9 @@ single-page app at http://localhost:8000, and pushes updates over a websocket at
 the Kafka egress. Missing topics are not fatal — the wall renders with empty
 charts, and ``/healthz`` carries the reason. Stop with Ctrl-C.
 
-The hackathon view is the default: nine topics, the inputs, the teams' decisions and the score.
+The hackathon view is the default: ten topics, the inputs, the teams' decisions and the score.
 ``--demo`` gives the demo view, today's wall over the reference pipeline's intermediate tables
-too: thirteen topics (D-090).
+too: fourteen topics (D-090).
 
 ``--validate-setup`` serves the setup check in place of the wall: one consumer reads
 ``hackathon_ready`` from the beginning (``scripts/opswall/setup_check.py``), and the page shows a

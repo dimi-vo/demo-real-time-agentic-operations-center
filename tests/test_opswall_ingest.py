@@ -8,8 +8,9 @@ the live decoder. Two differences matter (D-048):
 - `service_deployments` keeps its primary key out of the value: `service_name` is only
   in the message key (D-027).
 
-The service_health and remediation_decisions fixtures are real rows read from Confluent
-Cloud in the Phase 4 live run (the payments bad deploy, 2026-11-12 09:45-09:47), minus
+The service_health and payments_decisions fixtures are real rows read from Confluent
+Cloud in the Phase 4 live run (the payments bad deploy, 2026-11-12 09:45-09:47; the decisions
+then sat in the table both section 4 agents shared, which D-091 split per use case), minus
 the columns dropped since (D-043, D-044, D-058), with the two count columns renamed
 traffic_count and expected_traffic_count (D-058). The dump stored the decoder's datetimes
 as ISO text; `_as_decoded` turns them back. The real rows predate `detected_at` (D-054), so
@@ -17,7 +18,7 @@ as ISO text; `_as_decoded` turns them back. The real rows predate `detected_at` 
 AvroSerializer/AvroDeserializer pair against the repo's schemas, or the ones Flink registers
 for the lab tables, in an in-memory Schema Registry, keys included. ``answer_key``, the one
 answer key for every use case (D-076), goes through ``schemas/answer_key.avsc`` with what
-ops-sim writes for an incident, a ticket and a finding. The three decision tables are upsert
+ops-sim writes for an incident, a ticket and a finding. The four decision tables are upsert
 tables (D-076): their records carry an Avro key, and a tombstone (a key and no value) deletes a
 decision; those go through a consumer thread over a fake consumer, and so does ``progress``, the
 running score, an upsert table keyed by ``service_name``. The last section checks which topics
@@ -45,12 +46,13 @@ from scripts.opswall import consumer
 from scripts.opswall import state as wall
 from scripts.opswall.consumer import (
     ANSWER_KEY_TOPIC,
-    DECISIONS_TOPIC,
+    CHECKOUT_DECISIONS_TOPIC,
+    CODE_SECURITY_DECISIONS_TOPIC,
     DEPLOYMENTS_TOPIC,
     METRICS_TOPIC,
-    PATCH_DECISIONS_TOPIC,
+    PAYMENTS_DECISIONS_TOPIC,
     PROGRESS_TOPIC,
-    TICKET_DECISIONS_TOPIC,
+    WEB_GATEWAY_DECISIONS_TOPIC,
     decode_record,
     make_deserializer,
 )
@@ -114,10 +116,10 @@ def test_a_naive_datetime_is_read_as_utc_wall_clock():
     assert _to_seconds(datetime(2026, 11, 12, 9, 46, 0, tzinfo=timezone.utc)) == _epoch("2026-11-12T09:46:00Z")
 
 
-# --- real service_health + remediation_decisions rows ------------------------------
+# --- real service_health + payments_decisions rows ---------------------------------
 
 HEALTH = _fixture("service_health.jsonl")
-DECISIONS = _fixture("remediation_decisions.jsonl")
+DECISIONS = _fixture("payments_decisions.jsonl")
 NOW = _epoch("2026-11-12T09:47:30Z")
 # The dump has no Kafka timestamps; a decision is written a few seconds after the detection.
 ANSWER_LAG = 8.0
@@ -275,10 +277,10 @@ def test_live_metrics_records_reach_the_charts_and_the_rail(registry):
 # --- checkout's tickets through the real Avro path (D-068) ---------------------------
 
 # The tables the labs write have no repo .avsc: their value schemas as Confluent Cloud
-# registers them from sql/checkout/sink_ticket_verdicts.sql and
-# sink_ticket_decisions.sql (TIMESTAMP(3) as local-timestamp-millis, D-027; NOT NULL
+# registers them from sql/checkout/01_create_table_ticket_verdicts.sql and
+# 10_create_table_checkout_decisions.sql (TIMESTAMP(3) as local-timestamp-millis, D-027; NOT NULL
 # columns bare, the rest nullable). A primary-key column is NOT NULL even where the DDL doesn't
-# say so (D-076, issue 04), so ticket_decisions' event_time and ticket_id are bare; not seen live
+# say so (D-076, issue 04), so checkout_decisions' event_time and ticket_id are bare; not seen live
 # yet, and the decoder reads with the writer's schema either way.
 _TS = {"type": "long", "logicalType": "local-timestamp-millis"}
 _TICKET_FIELDS = [
@@ -300,9 +302,9 @@ VERDICTS_SCHEMA = _flink_schema([
     {"name": "reason", "type": ["null", "string"], "default": None},
     {"name": "raw_response", "type": ["null", "string"], "default": None},
 ])
-# The responder's own table since D-073 (it wrote remediation_decisions under D-068): the ticket
+# The responder's own table since D-073 (it wrote the section 4 agents' table under D-068): the ticket
 # first, copied from ticket_triage, then the decision.
-TICKET_DECISIONS_SCHEMA = _flink_schema([
+CHECKOUT_DECISIONS_SCHEMA = _flink_schema([
     {"name": "event_time", "type": _TS},
     {"name": "ticket_id", "type": "string"},
     *({"name": n, "type": ["null", "string"], "default": None} for n in ("source", "subject")),
@@ -321,7 +323,7 @@ def test_a_record_from_each_ticket_topic_reaches_checkouts_row(registry, lane, p
     tickets_avsc = (ROOT / "schemas/support_tickets.avsc").read_text()
     registry.register_schema("support_tickets-value", Schema(tickets_avsc, "AVRO"))
     registry.register_schema("ticket_verdicts-value", VERDICTS_SCHEMA)
-    registry.register_schema("ticket_decisions-value", TICKET_DECISIONS_SCHEMA)
+    registry.register_schema("checkout_decisions-value", CHECKOUT_DECISIONS_SCHEMA)
 
     # The first ticket of those priorities the real ticket clock produces that is really HIGH (seed 1).
     start = 1_800_000_000.0
@@ -343,7 +345,7 @@ def test_a_record_from_each_ticket_topic_reaches_checkouts_row(registry, lane, p
     # record's Kafka timestamp
     st.apply_verdict(through("ticket_verdicts", {**ticket, "severity": "HIGH", "reason": "Everyone is affected.",
                                                  "raw_response": "Severity: HIGH"}), kafka_ts=created + 4)
-    st.apply_ticket_decision(through("ticket_decisions", {
+    st.apply_ticket_decision(through("checkout_decisions", {
         **{k: ticket[k] for k in ("event_time", "ticket_id", "source", "subject")},
         "action": new.expected_action, "reason": "It matches the cue.", "raw_response": "Action: ..."}),
         kafka_ts=created + 9)
@@ -366,8 +368,9 @@ def test_a_record_from_each_ticket_topic_reaches_checkouts_row(registry, lane, p
 
 # --- the code security incidents through the real Avro path (D-070) ------------------
 
-# As Confluent Cloud registers them from sql/code-security/sink_critical_cves.sql and sink_patch_decisions.sql,
-# patch_decisions' primary-key columns, event_time and finding_id, NOT NULL (D-076).
+# As Confluent Cloud registers them from sql/code-security/03_create_table_critical_cves.sql and
+# 08_create_table_code_security_decisions.sql, code_security_decisions' primary-key columns,
+# event_time and finding_id, NOT NULL (D-076).
 _FINDING_FIELDS = [
     {"name": "event_time", "type": ["null", _TS], "default": None},
     *({"name": n, "type": ["null", "string"], "default": None}
@@ -376,7 +379,7 @@ _FINDING_FIELDS = [
     {"name": "finding", "type": ["null", "string"], "default": None},
 ]
 CRITICAL_CVES_SCHEMA = _flink_schema(_FINDING_FIELDS)
-PATCH_DECISIONS_SCHEMA = _flink_schema([
+CODE_SECURITY_DECISIONS_SCHEMA = _flink_schema([
     {"name": "event_time", "type": _TS},
     {"name": "finding_id", "type": "string"},
     *({"name": n, "type": ["null", "string"], "default": None} for n in ("repository", "cve_id")),
@@ -397,7 +400,7 @@ def test_a_record_from_each_finding_topic_reaches_the_security_row(registry):
 
     registry.register_schema("cve_scans-value", Schema((ROOT / "schemas/cve_scans.avsc").read_text(), "AVRO"))
     registry.register_schema("critical_cves-value", CRITICAL_CVES_SCHEMA)
-    registry.register_schema("patch_decisions-value", PATCH_DECISIONS_SCHEMA)
+    registry.register_schema("code_security_decisions-value", CODE_SECURITY_DECISIONS_SCHEMA)
 
     # The first critical PATCH finding the real scan clock produces (seed 1).
     start = 1_800_000_000.0
@@ -423,7 +426,7 @@ def test_a_record_from_each_finding_topic_reaches_the_security_row(registry):
     began, ended = reported + 4, reported + 10
     reply = format_reply(request, datetime.fromtimestamp(began, tz=timezone.utc),
                          datetime.fromtimestamp(ended, tz=timezone.utc))
-    st.apply_patch_decision(through("patch_decisions", {
+    st.apply_patch_decision(through("code_security_decisions", {
         **{k: scan[k] for k in ("event_time", "finding_id", "repository", "cve_id", "cvss_score")},
         "action": "PATCH", "reason": "It ships and the code is called.", "patch_status": "PATCHED",
         "commit_sha": commit_for(request), "patch_started_at": _naive(began), "patch_finished_at": _naive(ended),
@@ -461,17 +464,18 @@ def test_the_consumer_tails_its_topics_from_where_the_chart_starts(monkeypatch):
 
     by_topic = {kw["topic"]: kw for kw in tails}
     assert set(by_topic) == {"service_deployments", "service_health", "service_error_rate",
-                             "remediation_decisions", "service_metrics",
+                             # the section 4 agents' decisions, one table per use case (D-091)
+                             "web_gateway_decisions", "payments_decisions", "service_metrics",
                              # the one answer key for every use case (D-076)
                              "answer_key",
                              # checkout's tickets (D-068), the responder's decisions their own (D-073),
                              # both classifier lanes' verdicts in one topic (D-089)
-                             "support_tickets", "ticket_verdicts", "ticket_decisions",
+                             "support_tickets", "ticket_verdicts", "checkout_decisions",
                              # the code security incidents (D-070)
-                             "cve_scans", "critical_cves", "patch_decisions",
+                             "cve_scans", "critical_cves", "code_security_decisions",
                              # the running score, under the rows (D-076)
                              "progress"}
-    assert len(tails) == 13
+    assert len(tails) == 14
     metrics = by_topic[METRICS_TOPIC]
     assert metrics["apply"] == st.apply_metric
     assert metrics["key_deserializer"] is None and metrics["use_kafka_ts"] is False
@@ -495,25 +499,33 @@ def test_the_consumer_tails_its_topics_from_where_the_chart_starts(monkeypatch):
     # not read: they hold the same verdicts, split by severity.
     for topic, apply, uses_ts in (("support_tickets", st.apply_ticket, True),
                                   ("ticket_verdicts", st.apply_verdict, True),
-                                  ("ticket_decisions", st.apply_ticket_decision, True)):
+                                  ("checkout_decisions", st.apply_ticket_decision, True)):
         tail = by_topic[topic]
         assert (tail["apply"], tail["use_kafka_ts"]) == (apply, uses_ts), topic
+        assert tail["assign"](object()) is True
+        assert seeks[-1] == (topic, 600)
+    # The section 4 agents' two tables (D-091), from the same 10 minutes back, with their Kafka
+    # timestamps, when each agent answered: one shape, so one applier for both.
+    for topic in (WEB_GATEWAY_DECISIONS_TOPIC, PAYMENTS_DECISIONS_TOPIC):
+        tail = by_topic[topic]
+        assert (tail["apply"], tail["use_kafka_ts"]) == (st.apply_decision, True), topic
         assert tail["assign"](object()) is True
         assert seeks[-1] == (topic, 600)
     # The finding topics, from the same 10 minutes back. The two the labs write are read with
     # their Kafka timestamps: when the security agent's run starts, and when it answered (D-070).
     for topic, apply, uses_ts in (("cve_scans", st.apply_finding, False),
                                   ("critical_cves", st.apply_critical_cve, True),
-                                  ("patch_decisions", st.apply_patch_decision, True)):
+                                  ("code_security_decisions", st.apply_patch_decision, True)):
         tail = by_topic[topic]
         assert (tail["apply"], tail["use_kafka_ts"]) == (apply, uses_ts), topic
         assert tail["assign"](object()) is True
         assert seeks[-1] == (topic, 600)
-    # The three decision tables are upsert tables (D-076): they decode their Avro keys, and a
+    # The four decision tables are upsert tables (D-076): they decode their Avro keys, and a
     # tombstone's key goes to their delete applier. service_deployments decodes its key for its
     # service_name, and nothing is deleted from it or any other topic.
-    deletes = {DECISIONS_TOPIC: st.delete_decision, TICKET_DECISIONS_TOPIC: st.delete_ticket_decision,
-               PATCH_DECISIONS_TOPIC: st.delete_patch_decision, PROGRESS_TOPIC: st.delete_progress}
+    deletes = {WEB_GATEWAY_DECISIONS_TOPIC: st.delete_decision, PAYMENTS_DECISIONS_TOPIC: st.delete_decision,
+               CHECKOUT_DECISIONS_TOPIC: st.delete_ticket_decision,
+               CODE_SECURITY_DECISIONS_TOPIC: st.delete_patch_decision, PROGRESS_TOPIC: st.delete_progress}
     # progress, the running score (D-076), is an upsert table too, and read whole: from the
     # earliest offset, as service_deployments is, its latest record per key the score, with no
     # Kafka timestamp. Its name is the one reset and provision use.
@@ -529,8 +541,8 @@ def test_the_consumer_tails_its_topics_from_where_the_chart_starts(monkeypatch):
         assert tail["delete"] == deletes.get(topic), topic
 
 
-def test_the_hackathon_view_tails_nine_topics_and_no_intermediate_one(monkeypatch):
-    """The wall's default (D-090): the five inputs, the three decision tables and progress. The
+def test_the_hackathon_view_tails_ten_topics_and_no_intermediate_one(monkeypatch):
+    """The wall's default (D-090): the five inputs, the four decision tables and progress. The
     teams build their own pipelines, so the reference pipeline's intermediate topics are not read,
     even if they exist."""
     tails = []
@@ -543,25 +555,25 @@ def test_the_hackathon_view_tails_nine_topics_and_no_intermediate_one(monkeypatc
 
     by_topic = {kw["topic"]: kw for kw in tails}
     assert set(by_topic) == {"service_metrics", "service_deployments", "support_tickets", "cve_scans", "answer_key",
-                             "remediation_decisions", "ticket_decisions", "patch_decisions",
-                             "progress"}
+                             "web_gateway_decisions", "payments_decisions", "checkout_decisions",
+                             "code_security_decisions", "progress"}
     assert set(by_topic) == {*topics.SOURCE_TOPICS, *topics.DECISION_TOPICS, topics.PROGRESS_TOPIC}
-    assert len(tails) == 9
+    assert len(tails) == 10
     assert not set(by_topic) & set(topics.INTERMEDIATE_TOPICS)
     # each read as the demo view reads it
-    assert (by_topic[DECISIONS_TOPIC]["apply"], by_topic[DECISIONS_TOPIC]["delete"]) == (
-        st.apply_decision, st.delete_decision)
+    for topic in (WEB_GATEWAY_DECISIONS_TOPIC, PAYMENTS_DECISIONS_TOPIC):
+        assert (by_topic[topic]["apply"], by_topic[topic]["delete"]) == (st.apply_decision, st.delete_decision)
     assert by_topic[ANSWER_KEY_TOPIC]["apply"] == st.apply_answer_key
 
 
 def test_the_consumer_reads_uncommitted_records(monkeypatch):
     """Flink commits its sink transactions about once a minute, so a read_committed wall
-    showed service_health and remediation_decisions up to a minute late (D-063)."""
+    showed service_health and the decisions up to a minute late (D-063)."""
     configs = []
     monkeypatch.setattr(consumer, "Consumer", lambda conf: configs.append(conf))
     card = {k: "x" for k in ("AIOPS_KAFKA_BOOTSTRAP", "AIOPS_KAFKA_API_KEY",
                              "AIOPS_KAFKA_API_SECRET")}
-    consumer._build_consumer(card, DECISIONS_TOPIC)
+    consumer._build_consumer(card, PAYMENTS_DECISIONS_TOPIC)
     assert configs[0]["isolation.level"] == "read_uncommitted"
 
 
@@ -610,25 +622,27 @@ def test_detected_at_is_read_as_an_instant_through_the_avro_path():
 
 # --- the decision tables are upsert tables: keys and tombstones (D-076) ----------------------
 
-# remediation_decisions' value as Confluent Cloud registers it from sql/sink_remediation_decisions.sql
-# (every column, 'value.fields-include' = 'all'), and the three key schemas: the primary key's
-# columns, in order, NOT NULL.
+# The section 4 tables' value, one shape for both (D-091), as Confluent Cloud registers it from
+# their DDL (every column, 'value.fields-include' = 'all'), and the four key schemas: the primary
+# key's columns, in order, NOT NULL.
 DECISIONS_SCHEMA = _flink_schema([
     {"name": "window_end", "type": _TS},
     *({"name": n, "type": "string"} for n in ("service_name", "agent_name", "trigger", "action")),
     *({"name": n, "type": ["null", "string"], "default": None} for n in ("target", "reason", "raw_response")),
 ])
 DECISION_KEYS = {
-    DECISIONS_TOPIC: ("window_end", "service_name"),
-    TICKET_DECISIONS_TOPIC: ("event_time", "ticket_id"),
-    PATCH_DECISIONS_TOPIC: ("event_time", "finding_id"),
+    WEB_GATEWAY_DECISIONS_TOPIC: ("window_end", "service_name"),
+    PAYMENTS_DECISIONS_TOPIC: ("window_end", "service_name"),
+    CHECKOUT_DECISIONS_TOPIC: ("event_time", "ticket_id"),
+    CODE_SECURITY_DECISIONS_TOPIC: ("event_time", "finding_id"),
 }
 
 
 @pytest.fixture
 def keyed_registry(registry) -> SchemaRegistryClient:
-    for topic, value in ((DECISIONS_TOPIC, DECISIONS_SCHEMA), (TICKET_DECISIONS_TOPIC, TICKET_DECISIONS_SCHEMA),
-                         (PATCH_DECISIONS_TOPIC, PATCH_DECISIONS_SCHEMA)):  # fmt: skip
+    for topic, value in ((WEB_GATEWAY_DECISIONS_TOPIC, DECISIONS_SCHEMA), (PAYMENTS_DECISIONS_TOPIC, DECISIONS_SCHEMA),
+                         (CHECKOUT_DECISIONS_TOPIC, CHECKOUT_DECISIONS_SCHEMA),
+                         (CODE_SECURITY_DECISIONS_TOPIC, CODE_SECURITY_DECISIONS_SCHEMA)):  # fmt: skip
         time_column, id_column = DECISION_KEYS[topic]
         key = _flink_schema([{"name": time_column, "type": _TS}, {"name": id_column, "type": "string"}])
         registry.register_schema(f"{topic}-key", key)
@@ -688,15 +702,18 @@ def _decision_messages(sr, topic: str, value: dict, replay: dict, at: float) -> 
 
 AT = 1_800_000_000.0  # when the decision is written
 DECISION_VALUES = {
-    DECISIONS_TOPIC: {"window_end": _naive(AT - 8), "service_name": "payments", "agent_name": "health_agent",
-                      "trigger": "LATENCY_HIGH", "action": "ROLLBACK", "target": "2.9.4", "reason": "r",
-                      "raw_response": "Action: ROLLBACK"},
-    TICKET_DECISIONS_TOPIC: {"event_time": _naive(AT - 10), "ticket_id": "ZD-48215", "source": "ZENDESK",
-                             "subject": "s", "action": "SCALE_OUT", "reason": "r", "raw_response": ""},
-    PATCH_DECISIONS_TOPIC: {"event_time": _naive(AT - 12), "finding_id": "SCAN-000180", "repository": "checkout",
-                            "cve_id": "CVE-2026-41234", "cvss_score": 9.8, "action": "DISMISS", "reason": "r",
-                            "patch_status": "N/A", "commit_sha": None, "patch_started_at": None,
-                            "patch_finished_at": None, "raw_response": ""},
+    WEB_GATEWAY_DECISIONS_TOPIC: {"window_end": _naive(AT - 6), "service_name": "web-gateway",
+                                  "agent_name": "release_agent", "trigger": "ERROR_RATE_HIGH", "action": "OBSERVE",
+                                  "target": None, "reason": "r", "raw_response": "Action: OBSERVE"},
+    PAYMENTS_DECISIONS_TOPIC: {"window_end": _naive(AT - 8), "service_name": "payments", "agent_name": "health_agent",
+                               "trigger": "LATENCY_HIGH", "action": "ROLLBACK", "target": "2.9.4", "reason": "r",
+                               "raw_response": "Action: ROLLBACK"},
+    CHECKOUT_DECISIONS_TOPIC: {"event_time": _naive(AT - 10), "ticket_id": "ZD-48215", "source": "ZENDESK",
+                               "subject": "s", "action": "SCALE_OUT", "reason": "r", "raw_response": ""},
+    CODE_SECURITY_DECISIONS_TOPIC: {"event_time": _naive(AT - 12), "finding_id": "SCAN-000180",
+                                    "repository": "checkout", "cve_id": "CVE-2026-41234", "cvss_score": 9.8,
+                                    "action": "DISMISS", "reason": "r", "patch_status": "N/A", "commit_sha": None,
+                                    "patch_started_at": None, "patch_finished_at": None, "raw_response": ""},
 }  # fmt: skip
 
 
@@ -719,7 +736,7 @@ def test_a_keyed_decision_decodes_and_its_tombstone_reaches_the_delete_applier(m
 
 
 def test_a_reset_tombstone_reopens_the_block_and_the_replay_closes_it_afresh(monkeypatch, keyed_registry):
-    """remediation_decisions through the thread into the state: the health agent's ROLLBACK closes
+    """payments_decisions through the thread into the state: the health agent's ROLLBACK closes
     payments' latency block; the reset's tombstone opens it again; the replay closes it at its own
     write time, not the deleted decision's."""
     window_end = 1_800_000_000.0
@@ -729,7 +746,7 @@ def test_a_reset_tombstone_reopens_the_block_and_the_replay_closes_it_afresh(mon
                      "traffic_status": "NORMAL", "detected_at": detected})
     value = {"window_end": _naive(window_end), "service_name": "payments", "agent_name": "health_agent",
              "trigger": "LATENCY_HIGH", "action": "ROLLBACK", "target": "2.9.4", "reason": "r", "raw_response": ""}
-    messages = _decision_messages(keyed_registry, DECISIONS_TOPIC, value, value, window_end + 9)
+    messages = _decision_messages(keyed_registry, PAYMENTS_DECISIONS_TOPIC, value, value, window_end + 9)
     deser = make_deserializer(keyed_registry)
 
     def block(now):
@@ -737,7 +754,7 @@ def test_a_reset_tombstone_reopens_the_block_and_the_replay_closes_it_afresh(mon
         return b["open"], b["end"] - (CHART_SECONDS - (now - window_end))  # its end, from window_end
 
     def tail(n):
-        _run_tail(monkeypatch, DECISIONS_TOPIC, messages[:n], st, deser, key_deserializer=deser,
+        _run_tail(monkeypatch, PAYMENTS_DECISIONS_TOPIC, messages[:n], st, deser, key_deserializer=deser,
                   use_kafka_ts=True, apply=st.apply_decision, delete=st.delete_decision)  # fmt: skip
         del messages[:n]
 

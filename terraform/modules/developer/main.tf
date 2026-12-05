@@ -1,7 +1,7 @@
 # =============================================================================
 # One developer's stack: their own environment and their EnvironmentAdmin binding on it,
 # and in it the workshop (modules/workshop_stack): the Kafka cluster, the platform's Flink
-# compute pool, the tables, patch_decisions' RTCE topic, the model, the progress INSERT
+# compute pool, the tables, code_security_decisions' RTCE topic, the model, the progress INSERT
 # (D-076), with intermediate_tables the seven intermediate tables (D-090), and with
 # deploy_labs the labs' statements (D-069).
 #

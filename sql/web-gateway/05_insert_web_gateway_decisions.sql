@@ -1,25 +1,25 @@
 -- 4.3 Web-gateway's error-rate breaches to the release agent (D-067). Lab 4.3 is two INSERTs,
--- one per use case (D-072): this one for web-gateway, and 4.3_insert_health_agent.sql for
--- payments. Run this one first, in the order of the detection labs: lab 2.2's threshold before
+-- one per use case (D-072): this one for web-gateway, and payments/05_insert_payments_decisions.sql
+-- for payments. Run this one first, in the order of the detection labs: lab 2.2's threshold before
 -- the ARIMA labs.
 --
 -- It reads service_error_rate, lab 2.2's table, where only web-gateway has rows, and no other
 -- INSERT reads it, so no window reaches two agents. The release agent rolls back a breach that
--- comes right after a DEPLOY with a previous version, and observes any other.
+-- comes right after a DEPLOY with a previous version, and observes any other. It writes
+-- web_gateway_decisions, web-gateway's own decisions table (D-091).
 --
 -- The filter sits in a derived table *below* the LATERAL join on purpose: the agent is
 -- called once per HIGH row, not once per window. service_error_rate is read from the
 -- earliest offset, so a start replays the table's history, up to 24 hours, through the
 -- model: one call per HIGH row it holds, then the new ones as they come (D-071). After
--- `uv run reset --use-case web-gateway`, which empties service_error_rate and drops the
--- release agent, the table fills again as lab 2.2's INSERT replays; create the agent again
--- (4.2) before you start this.
+-- `uv run reset`, which empties service_error_rate and drops the agents, the table fills
+-- again as lab 2.2's INSERT replays; create the agents again (4.2) before you start this.
 --
 -- An agent that failed (status other than SUCCESS) or answered outside its allowed set
 -- yields action = 'INVALID' (D-007); raw_response always keeps the full answer.
 -- REGEXP_EXTRACT tolerates optional markdown bold (**Action:**) that models sometimes
 -- emit despite the instruction.
-INSERT INTO `remediation_decisions`
+INSERT INTO `web_gateway_decisions`
 SELECT
   h.`window_end`,
   h.`service_name`,

@@ -5,7 +5,7 @@
 -- others, so it exists before section 5. Lab 5.2's router writes it: every ticket_verdicts row
 -- whose severity is not LOW, from either lane, P1 or not, one row per ticket. Lab 5.3 reads its
 -- HIGH rows: the responder agent gets one call per ticket a classifier called HIGH, and writes
--- its decision to ticket_decisions. ops-wall and `uv run evaluate` read it too. (D-050, D-068,
+-- its decision to checkout_decisions. ops-wall and `uv run evaluate` read it too. (D-050, D-068,
 -- D-073, D-089)
 --
 -- The queue people and the responder watch. HIGH is a real outage by a classifier's reading;
@@ -15,7 +15,7 @@
 --
 -- The columns are ticket_verdicts', copied as they are: the seven ticket columns, so the
 -- responder reads one table without a join, then the verdict: severity, HIGH or INVALID here,
--- never null (like ticket_decisions.action); reason, the classifier's explanation, which lab
+-- never null (like checkout_decisions.action); reason, the classifier's explanation, which lab
 -- 5.3 passes on to the responder; raw_response, the full answer. Nothing here says what the
 -- ticket really is: a truly HIGH one is in answer_key (D-076), which no agent reads.
 --
@@ -42,10 +42,8 @@ CREATE TABLE IF NOT EXISTS `ticket_triage` (
 DISTRIBUTED INTO 1 BUCKETS
 WITH (
   'changelog.mode' = 'append',
-  'connector' = 'confluent',
   'kafka.cleanup-policy' = 'delete',
   'kafka.consumer.isolation-level' = 'read-uncommitted',
-  'kafka.message-timestamp-type' = 'create-time',
   'kafka.retention.time' = '24 h',
   'scan.startup.mode' = 'earliest-offset',
   'value.format' = 'avro-registry'

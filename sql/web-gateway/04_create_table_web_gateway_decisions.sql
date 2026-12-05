@@ -1,0 +1,66 @@
+-- Output table: web_gateway_decisions (the release agent's decision on each web-gateway error-rate breach, upsert)
+--
+-- SINGLE SOURCE OF TRUTH for the web_gateway_decisions schema. The platform team's Terraform
+-- (platform-team/modules/workshop_stack/statements.tf) creates this table up front. This step is
+-- already done, then, and running it again is harmless: IF NOT EXISTS leaves the existing table as
+-- it is. One agent writes it, in the first INSERT of lab 4.3 (05_insert_web_gateway_decisions.sql):
+-- the release agent's answer on each window where web-gateway's error rate is HIGH
+-- (service_error_rate, lab 2.2). ops-sim, ops-wall and `uv run evaluate` read it. (D-050, D-065,
+-- D-067, D-072, D-091)
+--
+-- One decisions table per use case, named after it (D-091): the health agent (lab 4.3) writes
+-- payments_decisions, the ticket responder (lab 5.3) checkout_decisions and the security agent
+-- (lab 6.4) code_security_decisions. Until D-091 the two section 4 agents shared one table,
+-- because both decide on a service window and answer in the same shape (D-073); with a table
+-- each, `uv run reset --use-case web-gateway` tombstones every key of this one and leaves
+-- payments' decisions alone. The two keep that shape column for column, which lets the progress
+-- statement read them as one, so agent_name, trigger and service_name stay, though each is the
+-- same on every row here.
+--
+-- Deliberately small (D-034): what happened, who answered, what to do. Everything the
+-- agent was told is already in `service_error_rate` for the same (service_name, window_end),
+-- so the dashboard and `uv run evaluate` join it there instead of storing it twice. Only a
+-- ROLLBACK carries a target.
+--
+-- `trigger` and `action` are quoted because they are reserved words in Flink SQL.
+--
+-- An upsert table, keyed by its two leading columns, window_end and service_name (D-076). Each
+-- service has one agent (D-072), so the key names one decision, and running the 4.3 INSERT a
+-- second time overwrites its decisions instead of adding a second copy. Confluent Cloud
+-- wants the key columns first, so the key is the leading columns and no column moved, and
+-- the 4.3 INSERT did not change. `uv run reset` writes a tombstone for every key, and Flink
+-- reads a tombstone as a DELETE of its key, so whatever is computed from this table
+-- downstream (the progress statement's score) takes those decisions back out.
+-- 'value.fields-include' = 'all' keeps the key columns in the value too, so ops-sim, ops-wall
+-- and `uv run evaluate` find every column in the value as before; a tombstone has no value,
+-- so only a reader that acts on one decodes the key.
+--
+-- Delete cleanup (not compaction) with 24h stays, as on service_deployments: the upsert comes
+-- from the changelog mode and the key, not from compaction, and `uv run reset-all` still
+-- empties the topic with delete-records, which Kafka rejects on a compact-only topic.
+-- Read-uncommitted, like the source tables. One bucket keeps the order. Not checked live:
+-- whether Confluent Cloud accepts 'value.fields-include' and the key columns first.
+--
+-- IF NOT EXISTS never changes an existing table: a changed DDL needs a DROP TABLE first.
+
+CREATE TABLE IF NOT EXISTS `web_gateway_decisions` (
+  `window_end` TIMESTAMP(3) NOT NULL COMMENT 'End of the service_error_rate window the decision was made on',
+  `service_name` STRING NOT NULL,
+  `agent_name` STRING NOT NULL COMMENT 'release_agent',
+  `trigger` STRING NOT NULL COMMENT 'ERROR_RATE_HIGH',
+  `action` STRING NOT NULL COMMENT 'ROLLBACK, OBSERVE, or INVALID',
+  `target` STRING COMMENT 'Version for a ROLLBACK, otherwise null',
+  `reason` STRING COMMENT 'The agent explanation, one or two sentences',
+  `raw_response` STRING COMMENT 'The full agent answer, kept for debugging when parsing returns null',
+  PRIMARY KEY (`window_end`, `service_name`) NOT ENFORCED
+)
+DISTRIBUTED BY (`window_end`, `service_name`) INTO 1 BUCKETS
+WITH (
+  'changelog.mode' = 'upsert',
+  'kafka.cleanup-policy' = 'delete',
+  'kafka.consumer.isolation-level' = 'read-uncommitted',
+  'kafka.retention.time' = '24 h',
+  'scan.startup.mode' = 'earliest-offset',
+  'value.fields-include' = 'all',
+  'value.format' = 'avro-registry'
+);

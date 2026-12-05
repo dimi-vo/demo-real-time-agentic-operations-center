@@ -79,7 +79,7 @@ def _force(eng, itype, svc):
 def test_quiet_period_follows_the_detector_warm_up():
     # D-060: the detector scores nothing for its first minTrainingSize + 1 windows; the
     # quiet period covers them plus one window of margin, so every incident is scored.
-    sql = (Path(__file__).resolve().parents[2] / "sql/payments/2.5_service_health.sql").read_text()
+    sql = (Path(__file__).resolve().parents[2] / "sql/payments/02_insert_service_health.sql").read_text()
     sizes = {int(m) for m in re.findall(r"'minTrainingSize'\s+VALUE\s+(\d+)", sql)}
     assert len(sizes) == 1, sizes
     (min_training,) = sizes

@@ -60,19 +60,20 @@ locals {
 output "flink_statements" {
   value = {
     for key, s in merge({
-      service_metrics        = confluent_flink_statement.create_service_metrics_table
-      service_deployments    = confluent_flink_statement.create_service_deployments_table
-      answer_key             = confluent_flink_statement.create_answer_key_table
-      support_tickets        = confluent_flink_statement.create_support_tickets_table
-      cve_scans              = confluent_flink_statement.create_cve_scans_table
-      remediation_decisions  = confluent_flink_statement.create_remediation_decisions_table
-      ticket_decisions       = confluent_flink_statement.create_ticket_decisions_table
-      patch_decisions        = confluent_flink_statement.create_patch_decisions_table
-      progress               = confluent_flink_statement.create_progress_table
-      llm_textgen_model      = confluent_flink_statement.llm_textgen_model
-      insert_progress        = confluent_flink_statement.insert_progress
-      hackathon_ready        = confluent_flink_statement.create_hackathon_ready_table
-      insert_hackathon_ready = confluent_flink_statement.insert_hackathon_ready
+      service_metrics         = confluent_flink_statement.create_service_metrics_table
+      service_deployments     = confluent_flink_statement.create_service_deployments_table
+      answer_key              = confluent_flink_statement.create_answer_key_table
+      support_tickets         = confluent_flink_statement.create_support_tickets_table
+      cve_scans               = confluent_flink_statement.create_cve_scans_table
+      web_gateway_decisions   = confluent_flink_statement.create_web_gateway_decisions_table
+      payments_decisions      = confluent_flink_statement.create_payments_decisions_table
+      checkout_decisions      = confluent_flink_statement.create_checkout_decisions_table
+      code_security_decisions = confluent_flink_statement.create_code_security_decisions_table
+      progress                = confluent_flink_statement.create_progress_table
+      llm_textgen_model       = confluent_flink_statement.llm_textgen_model
+      insert_progress         = confluent_flink_statement.insert_progress
+      hackathon_ready         = confluent_flink_statement.create_hackathon_ready_table
+      insert_hackathon_ready  = confluent_flink_statement.insert_hackathon_ready
     }, local.intermediate_tables, local.lab_statements) :
     key => {
       name         = s.statement_name
@@ -89,7 +90,7 @@ output "flink_statements" {
 # cluster each is in, for the root's tests.
 output "rtce_topics" {
   value = {
-    for t in [confluent_rtce_topic.patch_decisions] :
+    for t in [confluent_rtce_topic.code_security_decisions] :
     t.topic_name => {
       environment = t.environment[0].id
       cluster     = t.kafka_cluster[0].id

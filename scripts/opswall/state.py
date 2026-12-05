@@ -6,15 +6,15 @@ One ``OpsWallState`` is shared between the Kafka consumer threads, which call
 by one lock; the write methods are tiny so contention is negligible.
 
 The appliers keep the raw facts: one health row and one error-rate row per window, one
-decision per window (``remediation_decisions``' key, D-076), one incident per id, one
-``service_metrics`` sample per second, and each version change.
+decision per window (the key of ``web_gateway_decisions`` and ``payments_decisions``, D-076), one
+incident per id, one ``service_metrics`` sample per second, and each version change.
 ``snapshot(now)`` derives everything the page shows from them, so the page only draws
 and the counting is tested here (D-054). Deriving
 at snapshot time also lets a late row or decision reshape what is drawn (records can land
 out of order, and the consumer reads ``read_uncommitted``, so a row an aborted Flink
 transaction wrote comes again when the statement replays, D-063).
 
-The three decision tables are upsert tables (D-076), and ``uv run reset`` deletes every
+The four decision tables are upsert tables (D-076), and ``uv run reset`` deletes every
 decision with a tombstone. The consumer hands each tombstone's key to ``delete_decision``,
 ``delete_ticket_decision`` or ``delete_patch_decision``, which forget that decision: a metric
 decision by ``(window_end, service_name)``, a ticket's answer by ``ticket_id``, a finding's
@@ -84,13 +84,13 @@ one key, the first write time is kept and the newer content wins, as before (D-0
   verdict and reason and when it gave them (``ticket_verdicts``, which lab 5.1's two classifier
   lanes write, one for P1 and one for P2 and P3, D-089), for a truly HIGH one its expected
   action (``answer_key``; a ticket without a record there is LOW, D-076), and the responder's
-  action and reason and when it gave them (a ``ticket_decisions`` record, lab 5.3, and its
+  action and reason and when it gave them (a ``checkout_decisions`` record, lab 5.3, and its
   Kafka timestamp). The wall reads neither ``ticket_triage`` nor ``ticket_backlog``: lab 5.2's
   router only splits ``ticket_verdicts`` by severity (D-089). The responder has its own
   table, one per use case (D-073), so its decisions come in on their own topic, through
   ``apply_ticket_decision``, and never reach ``apply_decision``: a ticket decision can't close
   a metric block, count as a false alarm or set a metric row's status. Until D-073 the
-  responder wrote ``remediation_decisions`` (D-068), and ``apply_decision`` had to send every
+  responder wrote the section 4 agents' table (D-068), and ``apply_decision`` had to send every
   record with a ``ticket_id`` to its ticket instead.
 - A ticket row's **runs** (the chart's last 2 minutes), in three lanes, top to bottom (D-089):
   the classifier's, from the ``support_tickets`` record to the verdict ("High in 4s"), in the
@@ -115,9 +115,9 @@ one key, the first write time is kept and the newer content wins, as before (D-0
   ticket is: its fields (``cve_scans``), when lab 6.1 routed it (the ``critical_cves`` record's
   Kafka timestamp), what it should get if it is critical (``answer_key``, D-076), and the
   security agent's decision with the patch agent's commit, start and finish and the reply they
-  came in (a ``patch_decisions`` record, lab 6.4, and its Kafka timestamp).
-  ``patch_decisions`` never goes through ``apply_decision`` either: ``remediation_decisions``
-  holds the section 4 agents' decisions and nothing else (D-070, D-073).
+  came in (a ``code_security_decisions`` record, lab 6.4, and its Kafka timestamp).
+  ``code_security_decisions`` never goes through ``apply_decision`` either: only the section 4
+  agents' two tables, ``web_gateway_decisions`` and ``payments_decisions``, do (D-070, D-073, D-091).
 - Its **runs**: the security agent's, from the ``critical_cves`` record (the finding's
   ``event_time`` if only the decision has come) to the decision: "Patched in 12s", "Dismissed
   in 8s", "Patch agent unreachable" (``FAILED``, and an ``INVALID`` whose answer is Flink's
@@ -154,15 +154,16 @@ the inputs and the teams' decisions: its consumer reads none of the four interme
 rows have no blocks, and it draws nothing from ``answer_key``, so they have no incident boxes. A
 **metric row in the hackathon view** keeps its charts, samples and deploy marks, and web-gateway
 its running version, Releases list and threshold line; it adds a **decision mark** per
-``remediation_decisions`` record at its ``window_end`` (a tombstone removes it), with the action,
-target, reason and agent for its tooltip. Its status is the latest fix's, as the demo view words
-it, for 120 s after it was written, and otherwise ``NEUTRAL_STATUS``: never "Healthy" or "Anomaly
-detected", which the wall can't know. Payments is a ``"metrics"`` row there: no windows, no
+``web_gateway_decisions`` or ``payments_decisions`` record at its ``window_end`` (a tombstone
+removes it), with the action, target, reason and agent for its tooltip. Its status is the latest
+fix's, as the demo view words it, for 120 s after it was written, and otherwise ``NEUTRAL_STATUS``:
+never "Healthy" or "Anomaly detected", which the wall can't know. Payments is a ``"metrics"`` row
+there: no windows, no
 "Window 10s", but its newest raw ``service_metrics`` records in their place, every 5th second's. **Checkout's row** keeps its list and marks, and has one "Decisions" lane:
-a bar per ``ticket_decisions`` record, drawn once it has landed, from the ticket's arrival to the
+a bar per ``checkout_decisions`` record, drawn once it has landed, from the ticket's arrival to the
 decision's Kafka timestamp, read and toned as the responder's. **The security row** keeps its list,
 marks and external lane; our agent's bar runs from the finding's ``event_time`` to the
-``patch_decisions`` record's Kafka timestamp, drawn once it has landed. Neither has an open run, a
+``code_security_decisions`` record's Kafka timestamp, drawn once it has landed. Neither has an open run, a
 "No answer", an open count or a lane's Working or Idle, and both are ``NEUTRAL_STATUS``. **The
 score** is the demo view's but for its timing: no time to detect, and the metric services' time to
 remediate runs from the incident's start to the decision ``progress`` matches to it (the earliest
@@ -212,7 +213,7 @@ RETAIN_MARGIN_SECONDS = 60.0
 
 @dataclass(frozen=True)
 class Trigger:
-    name: str        # as the agents write it in remediation_decisions.trigger
+    name: str        # as the agents write it in their decisions table's trigger column
     metric: str      # the chart it is drawn on
     direction: str
     source: str      # the ServiceState rows it reads: "health" or "error_rates"
@@ -241,13 +242,13 @@ RECORDS_LISTED = 7   # the newest service_metrics records a metrics row's "Metri
 RECORD_EVERY_SECONDS = 5  # it lists the record of every 5th second only, so a new one comes every 5 s
 # The service_health column each status column judges: a flagged window's line marks both.
 JUDGED = {"latency_status": "avg_latency_ms", "traffic_status": "traffic_count"}
-# Lab 2.2's rule (sql/web-gateway/2.2_service_error_rate.sql), drawn as a line on the errors chart; a test keeps
-# the two in step.
+# Lab 2.2's rule (sql/web-gateway/02_insert_service_error_rate.sql), drawn as a line on the errors chart; a test
+# keeps the two in step.
 ERROR_RATE_THRESHOLD_PCT = 25.0
 DEPLOY_CHANGES = ("DEPLOY", "ROLLBACK")
 INVALID = "INVALID"  # what the labs' INSERTs write for an answer they can't parse
-# Lab 6.1's rule (sql/code-security/6.1_cve_findings_and_critical_cves.sql), CVSS's Critical band; a test keeps
-# them in step.
+# Lab 6.1's rule (sql/code-security/04_insert_critical_cves.sql), CVSS's Critical band; a test keeps them in
+# step.
 CRITICAL_CVSS = 9.0
 
 
@@ -330,9 +331,9 @@ class Ticket:
     # HIGH ones), so the wall takes absence as LOW at once rather than waiting a few seconds.
     true_severity: str = LOW
     expected_action: str | None = None  # answer_key's, for a truly HIGH ticket
-    action: str | None = None           # ticket_decisions.action: the responder's (lab 5.3, D-073)
+    action: str | None = None           # checkout_decisions.action: the responder's (lab 5.3, D-073)
     action_reason: str | None = None
-    answered_at: float | None = None    # the ticket_decisions record's Kafka timestamp
+    answered_at: float | None = None    # the checkout_decisions record's Kafka timestamp
 
 
 @dataclass
@@ -356,7 +357,7 @@ class Finding:
     patch_finished_at: float | None = None
     reply: str | None = None               # the answer's Patch line: the patch agent's reply, as copied
     card_failed: bool = False              # the answer is Flink's error for the patch agent's card (issue 02)
-    decided_at: float | None = None        # the patch_decisions record's Kafka timestamp
+    decided_at: float | None = None        # the code_security_decisions record's Kafka timestamp
 
     @property
     def critical(self) -> bool:
@@ -489,13 +490,15 @@ class OpsWallState:
             rows.append(row)
 
     def apply_decision(self, record: dict, kafka_ts: float | None = None) -> None:
-        """One ``remediation_decisions`` record: a section 4 agent's decision on one window of a
-        metric service (the release agent's on web-gateway, the health agent's on payments,
-        D-072). Every record here is about a window. The ticket responder writes
-        ``ticket_decisions`` (``apply_ticket_decision``) and the security agent
-        ``patch_decisions`` (``apply_patch_decision``), one table per use case (D-070, D-073),
-        so nothing in this table needs telling apart. Until D-073 the responder's decisions came
-        here too, and this method had to send them on to their tickets (D-068)."""
+        """One ``web_gateway_decisions`` or ``payments_decisions`` record: a section 4 agent's
+        decision on one window of a metric service (the release agent's on web-gateway, the health
+        agent's on payments, D-072), each in its use case's own table (D-091). The two tables have
+        one shape, so both consumer threads call this, and the record's ``service_name`` says
+        which row it is for. Every record here is about a window. The ticket responder writes
+        ``checkout_decisions`` (``apply_ticket_decision``) and the security agent
+        ``code_security_decisions`` (``apply_patch_decision``), one table per use case (D-070, D-073),
+        so nothing here needs telling apart. Until D-073 the responder's decisions came here too,
+        and this method had to send them on to their tickets (D-068)."""
         name = record.get("service_name")
         if not name or name not in self._services:
             return
@@ -507,7 +510,7 @@ class OpsWallState:
         mark = _decision(record, we, at, agent)
         with self._lock:
             s = self._services[name]
-            # One decision per window, the table's key (window_end, service_name), D-076: a second
+            # One decision per window, the tables' key (window_end, service_name), D-076: a second
             # record for it replaces the first, whichever agent wrote it. The newer record wins,
             # but the answer keeps the moment it was first written.
             for i, d in enumerate(s.decisions):
@@ -518,10 +521,10 @@ class OpsWallState:
             s.decisions.append(mark)
 
     def delete_decision(self, key: dict) -> None:
-        """A ``remediation_decisions`` tombstone's key, ``(window_end, service_name)`` (D-076):
-        ``uv run reset`` deleted that window's decision, so the wall forgets it. The block it
-        closed opens again, or goes once its wait is over, and the tile and the medians
-        follow, all derived at snapshot time (D-054). The replay's decision on the window then
+        """A ``web_gateway_decisions`` or ``payments_decisions`` tombstone's key, ``(window_end,
+        service_name)`` (D-076): ``uv run reset`` deleted that window's decision, so the wall
+        forgets it. The block it closed opens again, or goes once its wait is over, and the tile
+        and the medians follow, all derived at snapshot time (D-054). The replay's decision on the window then
         counts like a first one, written when the replay wrote it."""
         name, we = key.get("service_name"), _to_seconds(key.get("window_end"))
         if name not in self._services or we is None:
@@ -630,7 +633,7 @@ class OpsWallState:
         ticket.expected_action = record.get("expected_action")
 
     def apply_ticket_decision(self, record: dict, kafka_ts: float | None = None) -> None:
-        """One ``ticket_decisions`` record (lab 5.3): the responder's action and reason, kept on
+        """One ``checkout_decisions`` record (lab 5.3): the responder's action and reason, kept on
         its ticket, and its Kafka timestamp as the moment the responder answered. Its own topic
         since D-073, so it never goes near ``apply_decision`` or a metric row. The record also
         copies the ticket's source and subject, for readers without a join; the wall leaves them
@@ -646,7 +649,7 @@ class OpsWallState:
                 ticket.answered_at = _earliest(ticket.answered_at, _written(kafka_ts, ticket))
 
     def delete_ticket_decision(self, key: dict) -> None:
-        """A ``ticket_decisions`` tombstone's key, ``(event_time, ticket_id)`` (D-076): ``uv run
+        """A ``checkout_decisions`` tombstone's key, ``(event_time, ticket_id)`` (D-076): ``uv run
         reset`` deleted the responder's answer, so the ticket forgets its action, its reason and
         when it came. The ticket keeps the rest: its fields, the classifier's verdict and its
         answer key. Its responder run is open again until the replay's answer comes, which counts
@@ -692,9 +695,9 @@ class OpsWallState:
         finding.expected_action = record.get("expected_action")
 
     def apply_patch_decision(self, record: dict, kafka_ts: float | None = None) -> None:
-        """One ``patch_decisions`` record (lab 6.4): the security agent's decision and the
-        patch agent's answer, kept on its finding. It is no ``remediation_decisions`` record and
-        never goes near ``apply_decision``."""
+        """One ``code_security_decisions`` record (lab 6.4): the security agent's decision and the
+        patch agent's answer, kept on its finding. It is no section 4 decision and never goes near
+        ``apply_decision``."""
         with self._lock:
             finding = self._finding(record)
             if finding is not None:
@@ -710,7 +713,7 @@ class OpsWallState:
                 finding.decided_at = _earliest(finding.decided_at, _written(kafka_ts, finding))
 
     def delete_patch_decision(self, key: dict) -> None:
-        """A ``patch_decisions`` tombstone's key, ``(event_time, finding_id)`` (D-076): ``uv run
+        """A ``code_security_decisions`` tombstone's key, ``(event_time, finding_id)`` (D-076): ``uv run
         reset`` deleted the security agent's decision, so the finding forgets it and all it
         brought: the action and reason, the patch's status, commit, times and reply, and when it
         came. The finding keeps its fields, lab 6.1's routing and its answer key. Our run is open
@@ -880,10 +883,11 @@ def _metric_row(s: ServiceState, incidents: list[IncidentEvent], blocks: list[_B
 
 def _hackathon_metric_row(s: ServiceState, now: float, left: float, chart_left: float, rel) -> dict:
     """A metric service's row in the hackathon view (D-090): its charts, their samples and deploy
-    marks, and a decision mark per ``remediation_decisions`` record on the chart, at its
-    ``window_end``; its status the latest fix's for 120 s, else neutral. No blocks, no incident
-    boxes. A "releases" row adds its running version and Releases list; payments is a "metrics"
-    row, with no windows: its newest raw records instead, every 5th second's."""
+    marks, and a decision mark per record of its decisions table (``web_gateway_decisions`` or
+    ``payments_decisions``) on the chart, at its ``window_end``; its status the latest fix's for
+    120 s, else neutral. No blocks, no incident boxes. A "releases" row adds its running version
+    and Releases list; payments is a "metrics" row, with no windows: its newest raw records
+    instead, every 5th second's."""
     charts = _charts(s.name)
     status, status_text = _fix_status(s.decisions, now) or NEUTRAL_STATUS
     kind = "releases" if s.name in ERRORS_CHART_SERVICES else "metrics"
@@ -924,9 +928,9 @@ def _records_json(name: str, samples: list[MetricSample], left: float, now: floa
 
 
 def _decision_json(d: DecisionMark, rel) -> dict:
-    """A decision mark of the hackathon view: one ``remediation_decisions`` record, at its
-    ``window_end``, keyed by it as the table is (one decision per window, D-076), with what its
-    tooltip shows."""
+    """A decision mark of the hackathon view: one ``web_gateway_decisions`` or
+    ``payments_decisions`` record, at its ``window_end``, keyed by it as the table is (one decision
+    per window, D-076), with what its tooltip shows."""
     return {"key": f"DEC@{_ms(d.window_end)}", "t": rel(d.window_end), "action": d.action,
             "target": d.target, "reason": d.reason, "agent": d.agent or None}
 
@@ -1107,9 +1111,10 @@ def _incident_times(incidents: list[IncidentEvent], blocks: list[_Block], left: 
 def _hackathon_incident_times(s: ServiceState, left: float) -> Times:
     """A metric service's times in the hackathon view (D-090), which has no blocks: over the incidents
     that started in the last 10 minutes, the incident's start -> the Kafka timestamp of the decision
-    ``progress`` matches to it (sql/insert_progress.sql): the service's ``remediation_decisions``
-    record on the earliest window that overlaps ``[started_at, deadline)``, ``window_end > started_at``
-    and ``window_end - 10 s < deadline``, whatever its action. No time to detect."""
+    ``progress`` matches to it (sql/insert_progress.sql): the service's decisions record
+    (``web_gateway_decisions`` or ``payments_decisions``) on the earliest window that overlaps
+    ``[started_at, deadline)``, ``window_end > started_at`` and ``window_end - 10 s < deadline``,
+    whatever its action. No time to detect."""
     to_remediate = []
     for inc in s.incidents:
         if inc.started_at < left or inc.deadline is None:
@@ -1186,7 +1191,7 @@ NON_P1_CLASSIFIER_LANE = Lane("non_p1_classifier", "Non-P1 classifier")
 RESPONDER_LANE = Lane("responder", "Responder")
 CLASSIFIER_LANES = (P1_CLASSIFIER_LANE, NON_P1_CLASSIFIER_LANE)
 TICKET_LANES = (*CLASSIFIER_LANES, RESPONDER_LANE)  # the timeline's, top to bottom
-# The hackathon view's one lane (D-090): the teams' ticket_decisions, whatever reads the tickets before.
+# The hackathon view's one lane (D-090): the teams' checkout_decisions, whatever reads the tickets before.
 DECISIONS_LANE = Lane("decisions", "Decisions", has_state=False)
 TICKET_FIELDS = ("source", "service_name", "priority", "subject")  # what ticket_verdicts copies
 
@@ -1238,7 +1243,7 @@ def _ticket_row(name: str, tickets: list[Ticket], now: float) -> dict:
 
 def _hackathon_ticket_row(name: str, tickets: list[Ticket], now: float) -> dict:
     """A ticket service's row in the hackathon view (D-090): the sources, the list and the marks as in
-    the demo view, and one "Decisions" lane, a closed bar per ``ticket_decisions`` record
+    the demo view, and one "Decisions" lane, a closed bar per ``checkout_decisions`` record
     (``_decision_run``), with its tone and its track. No open runs, so no "No answer", no "Agents on
     tickets" and no ``openTickets``: the status is neutral, as a metric row's is there."""
     left = now - CHART_SECONDS
@@ -1257,7 +1262,7 @@ def _hackathon_ticket_row(name: str, tickets: list[Ticket], now: float) -> dict:
 
 
 def _decision_run(ticket: Ticket, now: float) -> _Run | None:
-    """The hackathon view's bar for a ticket's ``ticket_decisions`` record, drawn once it has landed:
+    """The hackathon view's bar for a ticket's ``checkout_decisions`` record, drawn once it has landed:
     from the ticket's arrival (its ``support_tickets`` record's Kafka timestamp, or its event_time, the
     decision's key, when the wall doesn't hold that record) to the decision's Kafka timestamp. It
     reads as the responder's does ("Scale out in 6s"). None before the decision."""
@@ -1277,7 +1282,7 @@ def _ticket_times(tickets: list[Ticket], now: float) -> Times:
     """A ticket service's times for its medians (spec decision 36, D-081), over every truly HIGH ticket
     created in the last 10 minutes (an ``answer_key`` record; a ticket without one is LOW, D-076),
     whatever its priority (D-090; D-089 took the P1s alone): ticket -> the classifier's HIGH verdict,
-    and ticket -> its ``ticket_decisions`` record, whatever the action. The hackathon view keeps the
+    and ticket -> its ``checkout_decisions`` record, whatever the action. The hackathon view keeps the
     second alone (``snapshot``): it has no time to detect."""
     injected = [t for t in tickets if t.true_severity == HIGH
                 and t.event_time is not None and now - RECEIVED_SECONDS <= t.event_time <= now]
@@ -1383,7 +1388,7 @@ def _written(kafka_ts: float | None, item: Ticket | Finding) -> float | None:
 def _fill(item: Ticket | Finding, record: dict, fields: tuple[str, ...]) -> None:
     """A ticket's or a finding's own fields from any record that carries them (support_tickets or
     cve_scans, and the records that copy them: ticket_verdicts, critical_cves and
-    patch_decisions). A field already known stays; one a record leaves empty (None or "") waits
+    code_security_decisions). A field already known stays; one a record leaves empty (None or "") waits
     for a record that carries it."""
     if item.event_time is None:
         item.event_time = _to_seconds(record.get("event_time"))
@@ -1495,7 +1500,7 @@ def _finding_runs(finding: Finding, now: float) -> list[_Run]:
 
 
 def _hackathon_finding_runs(finding: Finding, now: float) -> list[_Run]:
-    """The hackathon view's runs of a finding (D-090), once its ``patch_decisions`` record has landed:
+    """The hackathon view's runs of a finding (D-090), once its ``code_security_decisions`` record has landed:
     our agent's, from the finding's event_time to the record's Kafka timestamp, read as the demo
     view's ("Patched in 12s"), and the patch agent's (``_external_run``). None before."""
     if finding.decided_at is None or finding.event_time is None:

@@ -23,7 +23,6 @@ CREATE TABLE IF NOT EXISTS `hackathon_ready` (
 DISTRIBUTED INTO 1 BUCKETS
 WITH (
   'changelog.mode' = 'append',
-  'connector' = 'confluent',
   'kafka.cleanup-policy' = 'delete',
   'kafka.retention.time' = '0',
   'scan.startup.mode' = 'earliest-offset',

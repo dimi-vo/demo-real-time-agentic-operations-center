@@ -194,7 +194,7 @@ const triggerLabel = b => TRIGGER[b.trigger]
 // - block: the line between them (and the keyboard's stop): both of the above;
 // - deploy: a diamond on the track, the white one a release, the grey one the rollback the agent took;
 // - incident: an injected incident's box (the keyboard's; the pointer gets it from the crosshair);
-// - decision: the hackathon view's amber diamond, one remediation_decisions record at its window.
+// - decision: the hackathon view's amber diamond, one web_gateway_decisions or payments_decisions record at its window.
 // The keys in flags are in the accent: an error rate over the threshold, a false alarm, the
 // agent's action, a release's version, a rolled-back release, a missed incident.
 const VALUE_KEY = { latency: "latency_ms", traffic: "requests_per_s", errors: "error_rate_pct" };
@@ -1671,7 +1671,7 @@ const TICKET_TIMELINE = {
   createItem: () => createTicket(TICKET_TIMELINE), updateItem: updateTicket,
 };
 // The hackathon view's checkout timeline (D-090): the same tickets, and one lane, the team's
-// decisions, a bar per ticket_decisions record from the ticket's arrival to the decision, drawn
+// decisions, a bar per checkout_decisions record from the ticket's arrival to the decision, drawn
 // when it lands (the state's); no handoff, so no gap and no arrow.
 const DECISIONS_TIMELINE = {
   ...TICKET_TIMELINE, id: "tkd",

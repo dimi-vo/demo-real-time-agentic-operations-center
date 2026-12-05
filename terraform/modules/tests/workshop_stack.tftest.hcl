@@ -94,8 +94,8 @@ run "statements_signed_as_principal_in_the_environment_catalog" {
     error_message = "every statement must target the given environment and its cluster"
   }
 
-  # By default (intermediate_tables off, D-090), the platform's 13: the five input tables, the
-  # three decision tables, progress, the model, the progress INSERT and the setup check's table
+  # By default (intermediate_tables off, D-090), the platform's 14: the five input tables, the
+  # four decision tables, progress, the model, the progress INSERT and the setup check's table
   # and INSERT, and nothing else.
   assert {
     condition = sort(keys(output.flink_statements)) == sort([
@@ -104,16 +104,17 @@ run "statements_signed_as_principal_in_the_environment_catalog" {
       "answer_key",
       "support_tickets",
       "cve_scans",
-      "remediation_decisions",
-      "ticket_decisions",
-      "patch_decisions",
+      "web_gateway_decisions",
+      "payments_decisions",
+      "checkout_decisions",
+      "code_security_decisions",
       "progress",
       "llm_textgen_model",
       "insert_progress",
       "hackathon_ready",
       "insert_hackathon_ready",
     ])
-    error_message = "by default the module must create the five input tables, the three decision tables, progress, the model, the progress INSERT and the setup check's table and INSERT, and nothing else"
+    error_message = "by default the module must create the five input tables, the four decision tables, progress, the model, the progress INSERT and the setup check's table and INSERT, and nothing else"
   }
 
   # No p1_tickets since D-089: each classifier reads support_tickets itself.
@@ -123,8 +124,8 @@ run "statements_signed_as_principal_in_the_environment_catalog" {
   }
 
   assert {
-    condition     = length(output.flink_statements) == 13
-    error_message = "by default the module must create 13 statements: eight tables and progress, the model, the progress INSERT and the setup check's table and INSERT"
+    condition     = length(output.flink_statements) == 14
+    error_message = "by default the module must create 14 statements: nine tables and progress, the model, the progress INSERT and the setup check's table and INSERT"
   }
 }
 
@@ -166,13 +167,13 @@ run "intermediate_tables_creates_the_seven" {
 
   assert {
     condition = (
-      length(output.flink_statements) == 20 &&
+      length(output.flink_statements) == 21 &&
       alltrue([
         for key in ["service_error_rate", "service_health", "ticket_verdicts", "ticket_triage", "ticket_backlog", "cve_findings", "critical_cves"] :
         contains(keys(output.flink_statements), key)
       ])
     )
-    error_message = "with intermediate_tables, the module must create the seven intermediate tables on top of the platform's 13 statements"
+    error_message = "with intermediate_tables, the module must create the seven intermediate tables on top of the platform's 14 statements"
   }
 
   assert {
@@ -253,11 +254,11 @@ run "the_progress_table_and_its_insert_are_created" {
     condition = (
       can(regex("^INSERT INTO `progress`\n", confluent_flink_statement.insert_progress.statement)) &&
       alltrue([
-        for table in ["answer_key", "remediation_decisions", "ticket_decisions", "patch_decisions"] :
+        for table in ["answer_key", "web_gateway_decisions", "payments_decisions", "checkout_decisions", "code_security_decisions"] :
         strcontains(confluent_flink_statement.insert_progress.statement, "`${table}`")
       ])
     )
-    error_message = "the progress INSERT must write progress from answer_key and the three decision tables, with no deploy_labs (heredoc indent stripped)"
+    error_message = "the progress INSERT must write progress from answer_key and the four decision tables, with no deploy_labs (heredoc indent stripped)"
   }
 }
 
@@ -335,7 +336,7 @@ run "the_cve_source_table_is_created" {
 # The outputs of labs 5.1 and 5.2 (D-089) take support_tickets' options: append-only and
 # read-uncommitted, so the router, the agent or the wall reading each one never waits for a
 # Flink commit (D-063). ticket_verdicts, ticket_triage and ticket_backlog have one shape, the
-# ticket and then the verdict. Lab 5.3's ticket_decisions (D-073) takes the options too, but is
+# ticket and then the verdict. Lab 5.3's checkout_decisions (D-073) takes the options too, but is
 # an upsert table keyed by its leading columns (D-076): see the_decision_tables_are_upsert_tables
 # below. The first three are intermediate tables, so this run turns intermediate_tables on (D-090).
 run "the_ticket_output_tables_are_created" {
@@ -373,10 +374,10 @@ run "the_ticket_output_tables_are_created" {
       can(regex("^CREATE TABLE IF NOT EXISTS `ticket_verdicts`", confluent_flink_statement.create_ticket_verdicts_table[0].statement)) &&
       can(regex("^CREATE TABLE IF NOT EXISTS `ticket_triage`", confluent_flink_statement.create_ticket_triage_table[0].statement)) &&
       can(regex("^CREATE TABLE IF NOT EXISTS `ticket_backlog`", confluent_flink_statement.create_ticket_backlog_table[0].statement)) &&
-      can(regex("^CREATE TABLE IF NOT EXISTS `ticket_decisions`", confluent_flink_statement.create_ticket_decisions_table.statement)) &&
-      can(regex("`action` STRING NOT NULL", confluent_flink_statement.create_ticket_decisions_table.statement))
+      can(regex("^CREATE TABLE IF NOT EXISTS `checkout_decisions`", confluent_flink_statement.create_checkout_decisions_table.statement)) &&
+      can(regex("`action` STRING NOT NULL", confluent_flink_statement.create_checkout_decisions_table.statement))
     )
-    error_message = "the four ticket output tables must be created, ticket_decisions with a STRING NOT NULL action"
+    error_message = "the four ticket output tables must be created, checkout_decisions with a STRING NOT NULL action"
   }
 
   # The ticket, then the verdict, in all three: severity is never null, so the router puts every
@@ -395,30 +396,34 @@ run "the_ticket_output_tables_are_created" {
     error_message = "ticket_verdicts, ticket_triage and ticket_backlog must each carry the seven ticket columns, then a STRING NOT NULL severity, the reason and the raw_response"
   }
 
-  # ticket_decisions holds the ticket, then the decision: no window, agent, trigger or target.
+  # checkout_decisions holds the ticket, then the decision: no window, agent, trigger or target.
   assert {
     condition = alltrue([
       for column in ["`event_time` TIMESTAMP\\(3\\)", "`ticket_id` STRING", "`source` STRING", "`subject` STRING", "`reason` STRING", "`raw_response` STRING"] :
-      can(regex(column, confluent_flink_statement.create_ticket_decisions_table.statement))
+      can(regex(column, confluent_flink_statement.create_checkout_decisions_table.statement))
       ]) && alltrue([
       for column in ["window_end", "agent_name", "trigger", "target", "service_name", "priority"] :
-      !strcontains(confluent_flink_statement.create_ticket_decisions_table.statement, "`${column}`")
+      !strcontains(confluent_flink_statement.create_checkout_decisions_table.statement, "`${column}`")
     ])
-    error_message = "ticket_decisions must carry the ticket's event_time, ticket_id, source and subject, then the action, reason and raw_response, and no window_end, agent_name, trigger, target, service_name or priority"
+    error_message = "checkout_decisions must carry the ticket's event_time, ticket_id, source and subject, then the action, reason and raw_response, and no window_end, agent_name, trigger, target, service_name or priority"
   }
 
-  # The ticket decisions left remediation_decisions (D-073), so it has no ticket_id again.
+  # The ticket decisions left section 4's table (D-073), so neither section 4 table has a ticket_id.
   assert {
-    condition     = !strcontains(confluent_flink_statement.create_remediation_decisions_table.statement, "ticket_id")
-    error_message = "remediation_decisions must hold only the two 4.3 agents' decisions, with no ticket_id"
+    condition = alltrue([
+      for s in [confluent_flink_statement.create_web_gateway_decisions_table, confluent_flink_statement.create_payments_decisions_table] :
+      !strcontains(s.statement, "ticket_id")
+    ])
+    error_message = "web_gateway_decisions and payments_decisions must hold only their 4.3 agent's decisions, with no ticket_id"
   }
 }
 
 # The outputs of labs 6.1 and 6.4 (D-070) take the ticket tables' options, so the security agent
 # never waits for a Flink commit either (D-063): cve_findings, where 6.1 keeps each finding once
-# (D-088), critical_cves and patch_decisions. patch_decisions is an upsert table keyed by its
-# leading columns (D-076): see the_decision_tables_are_upsert_tables below. cve_findings and
-# critical_cves are intermediate tables, so this run turns intermediate_tables on (D-090).
+# (D-088), critical_cves and code_security_decisions. code_security_decisions is an upsert table
+# keyed by its leading columns (D-076): see the_decision_tables_are_upsert_tables below.
+# cve_findings and critical_cves are intermediate tables, so this run turns intermediate_tables
+# on (D-090).
 run "the_cve_output_tables_are_created" {
   command = plan
 
@@ -454,15 +459,15 @@ run "the_cve_output_tables_are_created" {
       can(regex("`cvss_score` DOUBLE", confluent_flink_statement.create_cve_findings_table[0].statement)) &&
       can(regex("^CREATE TABLE IF NOT EXISTS `critical_cves`", confluent_flink_statement.create_critical_cves_table[0].statement)) &&
       can(regex("`cvss_score` DOUBLE", confluent_flink_statement.create_critical_cves_table[0].statement)) &&
-      can(regex("^CREATE TABLE IF NOT EXISTS `patch_decisions`", confluent_flink_statement.create_patch_decisions_table.statement)) &&
-      can(regex("`action` STRING NOT NULL", confluent_flink_statement.create_patch_decisions_table.statement)) &&
-      can(regex("`patch_status` STRING NOT NULL", confluent_flink_statement.create_patch_decisions_table.statement))
+      can(regex("^CREATE TABLE IF NOT EXISTS `code_security_decisions`", confluent_flink_statement.create_code_security_decisions_table.statement)) &&
+      can(regex("`action` STRING NOT NULL", confluent_flink_statement.create_code_security_decisions_table.statement)) &&
+      can(regex("`patch_status` STRING NOT NULL", confluent_flink_statement.create_code_security_decisions_table.statement))
     )
-    error_message = "the three CVE output tables must be created, cve_findings and critical_cves with a DOUBLE cvss_score and patch_decisions with STRING NOT NULL action and patch_status"
+    error_message = "the three CVE output tables must be created, cve_findings and critical_cves with a DOUBLE cvss_score and code_security_decisions with STRING NOT NULL action and patch_status"
   }
 }
 
-# The three decisions tables are upsert tables keyed by their leading columns (D-076): a second
+# The four decisions tables are upsert tables keyed by their leading columns (D-076): a second
 # run of a lab overwrites its decisions, and a tombstone from `uv run reset` is a DELETE for
 # whatever Flink computes from them. Delete cleanup and 24 h stay, as on service_deployments,
 # so `uv run reset-all` can still empty them with delete-records. Every column stays in the
@@ -477,9 +482,10 @@ run "the_decision_tables_are_upsert_tables" {
   assert {
     condition = alltrue([
       for t in [
-        { statement = confluent_flink_statement.create_remediation_decisions_table.statement, key = "`window_end`, `service_name`" },
-        { statement = confluent_flink_statement.create_ticket_decisions_table.statement, key = "`event_time`, `ticket_id`" },
-        { statement = confluent_flink_statement.create_patch_decisions_table.statement, key = "`event_time`, `finding_id`" },
+        { statement = confluent_flink_statement.create_web_gateway_decisions_table.statement, key = "`window_end`, `service_name`" },
+        { statement = confluent_flink_statement.create_payments_decisions_table.statement, key = "`window_end`, `service_name`" },
+        { statement = confluent_flink_statement.create_checkout_decisions_table.statement, key = "`event_time`, `ticket_id`" },
+        { statement = confluent_flink_statement.create_code_security_decisions_table.statement, key = "`event_time`, `finding_id`" },
         ] : (
         strcontains(t.statement, "PRIMARY KEY (${t.key}) NOT ENFORCED") &&
         strcontains(t.statement, "DISTRIBUTED BY (${t.key}) INTO 1 BUCKETS") &&
@@ -491,50 +497,47 @@ run "the_decision_tables_are_upsert_tables" {
         strcontains(t.statement, "'scan.startup.mode' = 'earliest-offset'")
       )
     ])
-    error_message = "remediation_decisions, ticket_decisions and patch_decisions must be upsert tables keyed by their leading columns, in one bucket by the key, with every column in the value, delete cleanup, 24 h and read-uncommitted"
+    error_message = "web_gateway_decisions, payments_decisions, checkout_decisions and code_security_decisions must be upsert tables keyed by their leading columns, in one bucket by the key, with every column in the value, delete cleanup, 24 h and read-uncommitted"
   }
 
   assert {
     condition = alltrue([
       for s in [
-        confluent_flink_statement.create_ticket_decisions_table,
-        confluent_flink_statement.create_patch_decisions_table,
-        ] : (
-        can(regex("WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND", s.statement)) &&
-        can(regex("'kafka.message-timestamp-type' = 'create-time'", s.statement))
-      )
-    ]) && !strcontains(confluent_flink_statement.create_remediation_decisions_table.statement, "WATERMARK")
-    error_message = "ticket_decisions and patch_decisions must keep their 5 s watermark and create-time timestamps, and remediation_decisions must still have no watermark"
+        confluent_flink_statement.create_checkout_decisions_table,
+        confluent_flink_statement.create_code_security_decisions_table,
+      ] : can(regex("WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND", s.statement))
+    ]) && !strcontains(confluent_flink_statement.create_web_gateway_decisions_table.statement, "WATERMARK") && !strcontains(confluent_flink_statement.create_payments_decisions_table.statement, "WATERMARK")
+    error_message = "checkout_decisions and code_security_decisions must keep their 5 s watermark, and web_gateway_decisions and payments_decisions must still have no watermark"
   }
 }
 
-# The Real-Time Context Engine serves patch_decisions (D-070, spec decision 12), in the
-# given environment and its cluster. remediation_decisions stays a Console step for
+# The Real-Time Context Engine serves code_security_decisions (D-070, spec decision 12), in the
+# given environment and its cluster. payments_decisions stays a Console step for
 # attendees. Applied, not planned, so the mocked environment and cluster ids are known.
-run "rtce_serves_patch_decisions" {
+run "rtce_serves_code_security_decisions" {
   module {
     source = "./workshop_stack"
   }
 
   assert {
     condition = (
-      confluent_rtce_topic.patch_decisions.topic_name == "patch_decisions" &&
-      confluent_rtce_topic.patch_decisions.environment[0].id == var.environment_id &&
-      confluent_rtce_topic.patch_decisions.kafka_cluster[0].id == confluent_kafka_cluster.main.id &&
-      confluent_rtce_topic.patch_decisions.cloud == "AWS" &&
-      confluent_rtce_topic.patch_decisions.region == "eu-central-1" &&
-      length(confluent_rtce_topic.patch_decisions.description) > 0
+      confluent_rtce_topic.code_security_decisions.topic_name == "code_security_decisions" &&
+      confluent_rtce_topic.code_security_decisions.environment[0].id == var.environment_id &&
+      confluent_rtce_topic.code_security_decisions.kafka_cluster[0].id == confluent_kafka_cluster.main.id &&
+      confluent_rtce_topic.code_security_decisions.cloud == "AWS" &&
+      confluent_rtce_topic.code_security_decisions.region == "eu-central-1" &&
+      length(confluent_rtce_topic.code_security_decisions.description) > 0
     )
-    error_message = "the patch_decisions topic must be RTCE-enabled in the given environment and its cluster, cloud and region, with a description"
+    error_message = "the code_security_decisions topic must be RTCE-enabled in the given environment and its cluster, cloud and region, with a description"
   }
 
   assert {
     condition = (
       length(output.rtce_topics) == 1 &&
-      output.rtce_topics.patch_decisions.environment == var.environment_id &&
-      output.rtce_topics.patch_decisions.cluster == confluent_kafka_cluster.main.id
+      output.rtce_topics.code_security_decisions.environment == var.environment_id &&
+      output.rtce_topics.code_security_decisions.cluster == confluent_kafka_cluster.main.id
     )
-    error_message = "the module must list its one RTCE topic, patch_decisions, for the root's tests"
+    error_message = "the module must list its one RTCE topic, code_security_decisions, for the root's tests"
   }
 }
 
@@ -566,12 +569,13 @@ run "the_source_tables_and_model_are_created" {
   }
 }
 
-# The three lab output tables exist before the labs start: attendees only INSERT into them
-# (D-050, D-067). All are readable before commit, like the source tables. service_error_rate
-# and service_health are append-only; remediation_decisions is an upsert table keyed by its
-# leading columns (D-076): see the_decision_tables_are_upsert_tables below. The first two are
-# intermediate tables, so this run turns intermediate_tables on (D-090).
-run "the_three_output_tables_are_created" {
+# Sections 2 and 4's four lab output tables exist before the labs start: attendees only INSERT
+# into them (D-050, D-067). All are readable before commit, like the source tables.
+# service_error_rate and service_health are append-only; web_gateway_decisions and
+# payments_decisions, one per use case (D-091), are upsert tables keyed by their leading columns
+# (D-076): see the_decision_tables_are_upsert_tables above. The first two are intermediate
+# tables, so this run turns intermediate_tables on (D-090).
+run "the_four_output_tables_are_created" {
   command = plan
 
   variables {
@@ -604,13 +608,18 @@ run "the_three_output_tables_are_created" {
   }
 
   assert {
-    condition = (
-      can(regex("^CREATE TABLE IF NOT EXISTS `remediation_decisions`", confluent_flink_statement.create_remediation_decisions_table.statement)) &&
-      can(regex("'changelog.mode' = 'upsert'", confluent_flink_statement.create_remediation_decisions_table.statement)) &&
-      can(regex("'kafka.consumer.isolation-level' = 'read-uncommitted'", confluent_flink_statement.create_remediation_decisions_table.statement)) &&
-      can(regex("'kafka.cleanup-policy' = 'delete'", confluent_flink_statement.create_remediation_decisions_table.statement))
-    )
-    error_message = "remediation_decisions must be an upsert, read-uncommitted table with delete cleanup"
+    condition = alltrue([
+      for t in [
+        { table = "web_gateway_decisions", statement = confluent_flink_statement.create_web_gateway_decisions_table.statement },
+        { table = "payments_decisions", statement = confluent_flink_statement.create_payments_decisions_table.statement },
+        ] : (
+        can(regex("^CREATE TABLE IF NOT EXISTS `${t.table}`", t.statement)) &&
+        can(regex("'changelog.mode' = 'upsert'", t.statement)) &&
+        can(regex("'kafka.consumer.isolation-level' = 'read-uncommitted'", t.statement)) &&
+        can(regex("'kafka.cleanup-policy' = 'delete'", t.statement))
+      )
+    ])
+    error_message = "web_gateway_decisions and payments_decisions must be upsert, read-uncommitted tables with delete cleanup"
   }
 
   assert {
@@ -618,10 +627,27 @@ run "the_three_output_tables_are_created" {
       for s in [
         confluent_flink_statement.create_service_error_rate_table[0],
         confluent_flink_statement.create_service_health_table[0],
-        confluent_flink_statement.create_remediation_decisions_table,
-      ] : can(regex("DISTRIBUTED (BY \\([^)]*\\) )?INTO 1 BUCKETS", s.statement)) && can(regex("'kafka.retention.time' = '24 h'", s.statement))
+        confluent_flink_statement.create_web_gateway_decisions_table,
+        confluent_flink_statement.create_payments_decisions_table,
+      ] : can(regex("'kafka.retention.time' = '24 h'", s.statement))
     ])
-    error_message = "every output table must use one bucket and 24 h retention, like the source tables"
+    error_message = "every output table must use 24 h retention, like the source tables"
+  }
+
+  # service_error_rate is keyless in ten buckets: no reader needs its rows in order. The
+  # others keep one bucket.
+  assert {
+    condition = (
+      strcontains(confluent_flink_statement.create_service_error_rate_table[0].statement, "DISTRIBUTED INTO 10 BUCKETS") &&
+      alltrue([
+        for s in [
+          confluent_flink_statement.create_service_health_table[0],
+          confluent_flink_statement.create_web_gateway_decisions_table,
+          confluent_flink_statement.create_payments_decisions_table,
+        ] : can(regex("DISTRIBUTED (BY \\([^)]*\\) )?INTO 1 BUCKETS", s.statement))
+      ])
+    )
+    error_message = "service_error_rate must be keyless in 10 buckets, and service_health, web_gateway_decisions and payments_decisions in one bucket"
   }
 }
 
@@ -674,8 +700,8 @@ run "deploy_labs_runs_the_nineteen_lab_statements_as_principal_in_the_environmen
   }
 
   assert {
-    condition     = length(output.flink_statements) == 39
-    error_message = "with intermediate_tables and deploy_labs, as in demo/, the module must create the sixteen tables, the model, the progress INSERT, the setup check's table and INSERT, and the labs' 19 statements"
+    condition     = length(output.flink_statements) == 40
+    error_message = "with intermediate_tables and deploy_labs, as in demo/, the module must create the seventeen tables, the model, the progress INSERT, the setup check's table and INSERT, and the labs' 19 statements"
   }
 
   assert {
@@ -690,14 +716,14 @@ run "deploy_labs_runs_the_nineteen_lab_statements_as_principal_in_the_environmen
     condition = (
       can(regex("^INSERT INTO `service_error_rate`\n", confluent_flink_statement.insert_service_error_rate[0].statement)) &&
       can(regex("^INSERT INTO `service_health`\n", confluent_flink_statement.insert_service_health[0].statement)) &&
-      can(regex("^INSERT INTO `remediation_decisions`\n", confluent_flink_statement.insert_release_agent[0].statement)) &&
-      can(regex("^INSERT INTO `remediation_decisions`\n", confluent_flink_statement.insert_health_agent[0].statement)) &&
+      can(regex("^INSERT INTO `web_gateway_decisions`\n", confluent_flink_statement.insert_release_agent[0].statement)) &&
+      can(regex("^INSERT INTO `payments_decisions`\n", confluent_flink_statement.insert_health_agent[0].statement)) &&
       can(regex("^INSERT INTO `ticket_verdicts`\n", confluent_flink_statement.insert_p1_ticket_classifier[0].statement)) &&
       can(regex("^INSERT INTO `ticket_verdicts`\n", confluent_flink_statement.insert_non_p1_ticket_classifier[0].statement)) &&
-      can(regex("^INSERT INTO `ticket_decisions`\n", confluent_flink_statement.insert_ticket_responder[0].statement)) &&
+      can(regex("^INSERT INTO `checkout_decisions`\n", confluent_flink_statement.insert_ticket_responder[0].statement)) &&
       can(regex("^INSERT INTO `cve_findings`\n", confluent_flink_statement.insert_cve_findings[0].statement)) &&
       can(regex("^INSERT INTO `critical_cves`\n", confluent_flink_statement.insert_critical_cves[0].statement)) &&
-      can(regex("^INSERT INTO `patch_decisions`\n", confluent_flink_statement.insert_security_agent[0].statement))
+      can(regex("^INSERT INTO `code_security_decisions`\n", confluent_flink_statement.insert_security_agent[0].statement))
     )
     error_message = "the ten lab INSERTs must write the output tables (heredoc indent stripped)"
   }

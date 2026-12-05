@@ -165,7 +165,7 @@ run "every_participant_is_a_direct_environment_admin" {
 # The apply runs no lab statement, not even lab 6.2's connection: participants write them all
 # (D-085). Nor any of the seven intermediate tables: each team designs its own pipeline, so it
 # gets the inputs, the decision tables and progress, and nothing in between (D-090). The RTCE
-# topic on patch_decisions is a platform resource, so it is there.
+# topic on code_security_decisions is a platform resource, so it is there.
 run "no_lab_statement_and_the_rtce_topic" {
   command = plan
 
@@ -176,21 +176,22 @@ run "no_lab_statement_and_the_rtce_topic" {
       "answer_key",
       "support_tickets",
       "cve_scans",
-      "remediation_decisions",
-      "ticket_decisions",
-      "patch_decisions",
+      "web_gateway_decisions",
+      "payments_decisions",
+      "checkout_decisions",
+      "code_security_decisions",
       "progress",
       "llm_textgen_model",
       "insert_progress",
       "hackathon_ready",
       "insert_hackathon_ready",
     ])
-    error_message = "the shared environment must run the five input tables, the three decision tables, progress, the model, the progress INSERT and the setup check's table and INSERT, and no intermediate table or lab statement"
+    error_message = "the shared environment must run the five input tables, the four decision tables, progress, the model, the progress INSERT and the setup check's table and INSERT, and no intermediate table or lab statement"
   }
 
   assert {
-    condition     = keys(module.workshop_stack.rtce_topics) == ["patch_decisions"]
-    error_message = "the shared environment must have one RTCE topic, patch_decisions"
+    condition     = keys(module.workshop_stack.rtce_topics) == ["code_security_decisions"]
+    error_message = "the shared environment must have one RTCE topic, code_security_decisions"
   }
 }
 
@@ -218,8 +219,8 @@ run "every_platform_statement_runs_on_the_platform_pool_as_the_key_owner" {
 
   assert {
     condition = (
-      module.workshop_stack.rtce_topics.patch_decisions.environment == "env-shared01" &&
-      module.workshop_stack.rtce_topics.patch_decisions.cluster == module.workshop_stack.cluster_id
+      module.workshop_stack.rtce_topics.code_security_decisions.environment == "env-shared01" &&
+      module.workshop_stack.rtce_topics.code_security_decisions.cluster == module.workshop_stack.cluster_id
     )
     error_message = "the RTCE topic must be in this environment, on the workshop's cluster"
   }

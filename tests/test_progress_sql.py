@@ -1,11 +1,12 @@
 """The progress INSERT (D-076) must keep the contract it shares with its table, with what ops-sim
-writes to answer_key and with the three decision tables.
+writes to answer_key and with the four decision tables.
 
 The platform team's Terraform runs sql/insert_progress.sql in every environment, into the table
 of sql/sink_progress.sql. Flink SQL can't run offline, so these tests read the two files: the
 INSERT writes the table's columns in order, each count the sum of its own column; its service
-names are the ones ops-sim writes; the anomalies are counted once, by their first record; an
-incident takes its earliest overlapping window, on the labs' 10-second windows, and a ticket or
+names are the ones ops-sim writes; the anomalies are counted once, by their first record; the two
+metric services' tables are read as one, through one UNION ALL (D-091); an incident takes its
+earliest overlapping window, on the labs' 10-second windows, and a ticket or
 a finding its own id's decision; each false-alarm list is what its decision table can hold that
 does something, and every expected action is one that table can hold. Each anomaly's CASE
 expressions run, with a small evaluator of the SQL they use, on every kind of decision: one
@@ -31,14 +32,25 @@ INSERT_FILE = "insert_progress.sql"
 TABLE_FILE = "sink_progress.sql"
 # Spec decision 10: the key, then the four counts. No missed column and no updated_at.
 PROGRESS_COLUMNS = ("service_name", "anomalies", "correct", "wrong_action", "false_alarms")
-# Each decision table, the lab INSERTs that write it, and the use case it answers: the two metric
-# services' incidents (D-072), checkout's tickets (D-073) and the critical findings (D-070).
+# Each decision table, the lab INSERT that writes it, and the use case it answers, one table per
+# use case (D-091): the two metric services' incidents (D-072), checkout's tickets (D-073) and the
+# critical findings (D-070).
 WRITERS = {
-    "remediation_decisions": ("4.3_insert_release_agent.sql", "4.3_insert_health_agent.sql"),
-    "ticket_decisions": ("5.3.1_insert_ticket_responder.sql",),
-    "patch_decisions": ("6.4_insert_security_agent.sql",),
+    "web_gateway_decisions": ("05_insert_web_gateway_decisions.sql",),
+    "payments_decisions": ("05_insert_payments_decisions.sql",),
+    "checkout_decisions": ("11_insert_checkout_decisions.sql",),
+    "code_security_decisions": ("09_insert_code_security_decisions.sql",),
 }
 DECISION_TABLES = tuple(WRITERS)
+# The metric services' two tables, read as one through the metric_decisions CTE (spec decision 6).
+METRIC_CTE = "metric_decisions"
+METRIC_TABLES = ("web_gateway_decisions", "payments_decisions")
+# What each false-alarm branch of scored reads, in order, and the decision tables behind it.
+FALSE_ALARM_SOURCES = {
+    METRIC_CTE: METRIC_TABLES,
+    "`checkout_decisions`": ("checkout_decisions",),
+    "`code_security_decisions`": ("code_security_decisions",),
+}
 # The two answers that do nothing, so never a false alarm: OBSERVE is the right answer to the
 # detector's own false alarm (D-032). INVALID is a failed call, never listed either.
 NO_ACTION = ("OBSERVE", DISMISS)
@@ -46,7 +58,8 @@ INVALID = "INVALID"
 
 
 def read(name: str) -> str:
-    """A sql/ file by its name, which is unique across sql/ and its service folders."""
+    """A sql/ file by its name, which is unique across sql/ and its service folders (or by a glob
+    that matches one, as `*_create_table_<table>.sql` does a table's DDL)."""
     (path,) = SQL.rglob(name)
     return path.read_text()
 
@@ -98,8 +111,8 @@ def _cte(name: str) -> str:
 
 def _branches() -> list[str]:
     """The SELECTs of the scored CTE, in order: incidents, tickets and findings (one row per
-    anomaly), then the false alarms of remediation_decisions, ticket_decisions and
-    patch_decisions (one row per decision)."""
+    anomaly), then the false alarms of metric_decisions (the two metric tables), checkout_decisions
+    and code_security_decisions (one row per decision)."""
     return _split(_cte("scored"), r"\bUNION ALL\b")
 
 
@@ -129,8 +142,8 @@ def _actions_written(insert_file: str) -> set[str]:
     return set(_quoted(re.search(r"1\)\)\)\s+IN \(([^)]*)\)", sql[sql.index("INSERT INTO") :]).group(1)))
 
 
-def _can_hold(table: str) -> set[str]:
-    return set().union(*(_actions_written(f) for f in WRITERS[table]))
+def _can_hold(*tables: str) -> set[str]:
+    return set().union(*(_actions_written(f) for table in tables for f in WRITERS[table]))
 
 
 # --- the table and the columns ------------------------------------------------------------
@@ -164,7 +177,6 @@ def test_the_table_is_an_upsert_table_keyed_by_service_name_with_int_counts():
     options = re.findall(r"^  ('[\w.-]+' = '[^']*')", ddl, re.MULTILINE)
     assert options == [
         "'changelog.mode' = 'upsert'",
-        "'connector' = 'confluent'",
         "'kafka.cleanup-policy' = 'delete'",
         "'kafka.consumer.isolation-level' = 'read-uncommitted'",
         "'kafka.retention.time' = '24 h'",
@@ -209,13 +221,13 @@ def test_the_anomalies_are_counted_once_by_their_first_record():
 def test_it_counts_everything_the_topics_hold_with_no_offset_hint():
     """Like lab 6.1, it relies on the tables' own earliest-offset default."""
     assert "/*+" not in _statement()
-    for ddl in ("source_answer_key.sql", *(f"sink_{table}.sql" for table in DECISION_TABLES)):
+    for ddl in ("source_answer_key.sql", *(f"*_create_table_{table}.sql" for table in DECISION_TABLES)):
         assert "'scan.startup.mode' = 'earliest-offset'" in read(ddl), ddl
 
 
 def test_it_joins_on_no_time_attribute():
     """Regular joins, never an interval join or a window (D-076): it reads no event_time, the
-    watermarked column of answer_key, ticket_decisions and patch_decisions."""
+    watermarked column of answer_key, checkout_decisions and code_security_decisions."""
     sql = _statement()
     assert "`event_time`" not in sql
     for word in ("FOR SYSTEM_TIME", "BETWEEN", "TUMBLE", "HOP", "SESSION", "CUMULATE", "MATCH_RECOGNIZE"):
@@ -232,13 +244,28 @@ def _overlap() -> str:
     )
 
 
+def test_the_two_metric_tables_are_read_as_one_through_one_union_all():
+    """Spec decision 6 (D-091): web_gateway_decisions and payments_decisions, one per use case, in
+    one shape, read through one UNION ALL that both metric legs take, the incidents and the false
+    alarms, so the scoring stays in one place. Their keys, (window_end, service_name), can't
+    collide: each table holds one service. No leg reads either table on its own."""
+    selects = [_norm(s) for s in _split(_cte(METRIC_CTE), r"\bUNION ALL\b")]
+    assert selects == [f"SELECT `window_end`, `service_name`, `action` FROM `{t}`" for t in METRIC_TABLES]
+    sql = _statement()
+    assert re.findall(rf"\b{METRIC_CTE}\b", sql) == [METRIC_CTE] * 3  # defined once, read by the two legs
+    assert f"JOIN {METRIC_CTE} d ON" in _norm(_cte("incident_decisions"))
+    assert f"FROM {METRIC_CTE} d WHERE" in _norm(_branches()[3])
+    for table in METRIC_TABLES:
+        assert sql.count(f"`{table}`") == 1, table
+
+
 def test_an_incident_takes_the_earliest_window_that_overlaps_it():
     decisions = _norm(_cte("incident_decisions"))
     assert decisions.startswith("SELECT `service_name`, `trace_id`, `action` FROM ( SELECT")
     assert (
         "ROW_NUMBER() OVER (PARTITION BY a.`service_name`, a.`trace_id` ORDER BY d.`window_end` ASC) AS rn" in decisions
     )
-    join = "FROM anomalies a JOIN `remediation_decisions` d ON d.`service_name` = a.`service_name`"
+    join = f"FROM anomalies a JOIN {METRIC_CTE} d ON d.`service_name` = a.`service_name`"
     assert f"{join} AND {_overlap()}" in decisions
     assert decisions.endswith(") WHERE rn = 1")
     assert (
@@ -250,7 +277,7 @@ def test_an_incident_takes_the_earliest_window_that_overlaps_it():
 def test_the_10_seconds_are_the_labs_window_and_the_false_alarms_use_the_same_overlap():
     """Hard-coded, as the header says. The same test in the false alarms makes every metric
     decision either a match or a false alarm candidate, never both."""
-    for lab in ("2.2_service_error_rate.sql", "2.5_service_health.sql"):
+    for lab in ("02_insert_service_error_rate.sql", "02_insert_service_health.sql"):
         assert f"DESCRIPTOR(event_time), INTERVAL '{engine.WINDOW_SECONDS}' SECOND))" in read(lab)
     unmatched = "NOT EXISTS ( SELECT 1 FROM anomalies a WHERE a.`service_name` = d.`service_name`"
     assert f"{unmatched} AND {_overlap()} )" in _norm(_branches()[3])
@@ -259,8 +286,10 @@ def test_the_10_seconds_are_the_labs_window_and_the_false_alarms_use_the_same_ov
 
 def test_a_ticket_and_a_finding_match_their_own_id_with_no_time_condition():
     _, ticket_rows, finding_rows, _, ticket_alarms, finding_alarms = (_norm(b) for b in _branches())
-    assert "FROM anomalies a LEFT JOIN `ticket_decisions` t ON t.`ticket_id` = a.`trace_id` WHERE" in ticket_rows
-    assert "FROM anomalies a LEFT JOIN `patch_decisions` p ON p.`finding_id` = a.`trace_id` WHERE" in finding_rows
+    assert "FROM anomalies a LEFT JOIN `checkout_decisions` t ON t.`ticket_id` = a.`trace_id` WHERE" in ticket_rows
+    assert (
+        "FROM anomalies a LEFT JOIN `code_security_decisions` p ON p.`finding_id` = a.`trace_id` WHERE" in finding_rows
+    )
     assert "AND a.`trace_id` = t.`ticket_id` )" in ticket_alarms
     assert "AND a.`trace_id` = p.`finding_id` )" in finding_alarms
 
@@ -273,30 +302,40 @@ def _false_alarm_actions(branch: str) -> set[str]:
     return set(_quoted(match.group(1) or match.group(2)))
 
 
-@pytest.mark.parametrize("table", DECISION_TABLES)
-def test_each_false_alarm_list_is_what_its_table_can_hold_that_does_something(table):
-    branch = _branches()[3 + DECISION_TABLES.index(table)]
-    assert f"FROM `{table}`" in branch and "NOT EXISTS" in branch
+@pytest.mark.parametrize("source", FALSE_ALARM_SOURCES)
+def test_each_false_alarm_list_is_what_its_tables_can_hold_that_does_something(source):
+    tables = FALSE_ALARM_SOURCES[source]
+    branch = _branches()[3 + list(FALSE_ALARM_SOURCES).index(source)]
+    assert f"FROM {source}" in branch and "NOT EXISTS" in branch
     assert _items(branch)[1:] == ["0", "0", "0", "1"]
     listed = _false_alarm_actions(branch)
-    assert listed == _can_hold(table) - set(NO_ACTION)
-    # The table's DDL names the same vocabulary, INVALID included, in its action column's comment.
-    comment = re.search(r"`action` STRING NOT NULL COMMENT '([^']*)'", read(f"sink_{table}.sql")).group(1)
-    assert set(re.findall(r"\b[A-Z][A-Z_]{2,}\b", comment)) == _can_hold(table) | {INVALID}
+    assert listed == _can_hold(*tables) - set(NO_ACTION)
     assert INVALID not in listed
+
+
+@pytest.mark.parametrize("table", DECISION_TABLES)
+def test_each_tables_action_comment_names_what_its_writer_can_write(table):
+    """The table's DDL names the vocabulary its INSERT writes, INVALID included, in its action
+    column's comment."""
+    comment = re.search(r"`action` STRING NOT NULL COMMENT '([^']*)'", read(f"*_create_table_{table}.sql")).group(1)
+    assert set(re.findall(r"\b[A-Z][A-Z_]{2,}\b", comment)) == _can_hold(table) | {INVALID}
 
 
 def test_every_expected_action_is_one_its_table_can_hold_and_all_but_dismiss_do_something():
     """Otherwise an anomaly could never be correct. Whatever answer_key expects, DISMISS aside,
     acts, so the same decision with no anomaly is a false alarm."""
+    payments_types = [t for t, services in engine.CANDIDATES.items() if "payments" in services]
     expected = {
-        "remediation_decisions": set(engine.EXPECTED_ACTION.values()),
-        "ticket_decisions": set(TICKET_ACTIONS),
-        "patch_decisions": {PATCH, DISMISS},
+        "web_gateway_decisions": {engine.EXPECTED_ACTION[engine.BAD_DEPLOY_ERRORS]},
+        "payments_decisions": {engine.EXPECTED_ACTION[t] for t in payments_types},
+        "checkout_decisions": set(TICKET_ACTIONS),
+        "code_security_decisions": {PATCH, DISMISS},
     }
+    assert set(expected) == set(DECISION_TABLES)
     for table, actions in expected.items():
         assert actions <= _can_hold(table), table
-        branch = _branches()[3 + DECISION_TABLES.index(table)]
+        [source] = [s for s, tables in FALSE_ALARM_SOURCES.items() if table in tables]
+        branch = _branches()[3 + list(FALSE_ALARM_SOURCES).index(source)]
         assert actions - {DISMISS} <= _false_alarm_actions(branch), table
 
 
@@ -405,7 +444,7 @@ def _decisions():
     """(kind, expected action, decision action, patch_status) for every kind of decision each
     anomaly can get, a missing one (None) included."""
     for expected in sorted(set(engine.EXPECTED_ACTION.values())):
-        for action in (None, *sorted(_can_hold("remediation_decisions")), INVALID):
+        for action in (None, *sorted(_can_hold(*METRIC_TABLES)), INVALID):
             yield "incident", expected, action, None
     for expected in TICKET_ACTIONS:
         for action in (None, *TICKET_ACTIONS, INVALID):

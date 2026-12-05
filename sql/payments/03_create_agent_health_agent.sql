@@ -1,19 +1,19 @@
 -- 4.2 The health agent: payments' agent. It decides what to do about every anomaly the ARIMA
 -- detector flags on payments, in latency or in traffic.
 -- Input: one anomalous row of service_health (lab 2.5, D-068), as text built by its
--- one INSERT, 4.3_insert_health_agent.sql: the trigger, the latency and the traffic with
+-- one INSERT, 05_insert_payments_decisions.sql: the trigger, the latency and the traffic with
 -- their forecasts and bands, and the last change.
 -- Output: the three labeled lines that INSERT parses.
 --
 -- One agent per use case (D-072): web-gateway's error-rate breaches go to the release agent
--- (4.2_release_agent.sql), and every payments anomaly comes here, whichever metric was
--- flagged. The INSERT works out the trigger, so the agent never has to choose between latency
--- and traffic. Three answers: a drop in traffic is investigated upstream, even right after a
--- deploy; a latency anomaly within ten minutes of a deploy with a previous version is rolled
+-- (web-gateway/03_create_agent_release_agent.sql), and every payments anomaly comes here, whichever
+-- metric was flagged. The INSERT works out the trigger, so the agent never has to choose between
+-- latency and traffic. Three answers: a drop in traffic is investigated upstream, even right after
+-- a deploy; a latency anomaly within ten minutes of a deploy with a previous version is rolled
 -- back, and the Target line names that version; everything else is observed. No surge is ever
 -- injected (D-068), so more traffic than forecast has no capacity action to take. See
--- 4.2_release_agent.sql for why there is no CREATE MODEL and no USING TOOLS here, and for the
--- apostrophe rule.
+-- web-gateway/03_create_agent_release_agent.sql for why there is no CREATE MODEL and no USING TOOLS
+-- here, and for the apostrophe rule.
 CREATE AGENT `health_agent`
 USING MODEL `llm_textgen_model`
 USING PROMPT 'OUTPUT FORMAT — respond with exactly these 3 labeled lines, in this order. Plain text only: no markdown, no bold, no bullet points, no blank lines, nothing before or after.

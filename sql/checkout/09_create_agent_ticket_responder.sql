@@ -1,5 +1,5 @@
 -- 5.3 The ticket responder: recommends what to do about a high-severity ticket.
--- Input: one HIGH ticket_triage row, as text built by 5.3.1_insert_ticket_responder.sql: the
+-- Input: one HIGH ticket_triage row, as text built by 11_insert_checkout_decisions.sql: the
 -- ticket id, source, priority, subject and description, and the classifier's reason, labelled
 -- "Classifier said" (that INSERT says why the label never names a reason).
 -- Output: the two labeled lines that INSERT parses, Action (ROLLBACK, SCALE_OUT or

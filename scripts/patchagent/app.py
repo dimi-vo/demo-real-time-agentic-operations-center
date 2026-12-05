@@ -2,7 +2,7 @@
 
 Confluent Cloud reaches it through a tunnel the participant opens, whose URL is
 ``--public-url``. That URL goes first in the agent card and into lab 6.2's connection, which
-this prints at start-up, ready to paste. Each call prints a block: the time, the request,
+this prints at start-up, ready to paste, followed by lab 6.2's tool. Each call prints a block: the time, the request,
 "patching… 6 s", the reply. ``--verbose`` adds every HTTP request's method, path, JSON-RPC
 method and kind of credentials, for the smoke test (issue 02). Stop with Ctrl-C.
 """
@@ -31,8 +31,12 @@ from scripts.common.paths import get_project_root
 from scripts.patchagent.executor import PatchAgentExecutor
 from scripts.patchagent.graph import DEFAULT_MAX_DELAY, DEFAULT_MIN_DELAY, build_graph
 
-LAB_PATH = "sql/code-security/6.2_patch_agent_tool.sql"
-LAB_FILE = get_project_root() / LAB_PATH
+# Lab 6.2, one statement per file, in the order to run them: the connection, then the tool.
+LAB_PATHS = (
+    "sql/code-security/05_create_connection_patch_agent_connection.sql",
+    "sql/code-security/06_create_tool_patch_agent_tool.sql",
+)
+LAB_FILES = tuple(get_project_root() / path for path in LAB_PATHS)
 PLACEHOLDER = "<your patch-agent URL>"  # the connection's endpoint in lab 6.2
 TEXT = ["text/plain"]
 
@@ -159,8 +163,9 @@ def create_app(card: AgentCard, graph: CompiledStateGraph, console: Console, ver
 
 
 def lab_sql(public_url: str | None) -> str:
-    """Lab 6.2 as written, with the endpoint filled in when there is a public URL."""
-    sql = LAB_FILE.read_text()
+    """Lab 6.2 as written, its two files in order with a blank line between them, with the
+    connection's endpoint filled in when there is a public URL."""
+    sql = "\n".join(path.read_text() for path in LAB_FILES)
     return sql.replace(PLACEHOLDER, public_url.rstrip("/")) if public_url else sql
 
 
@@ -172,14 +177,17 @@ def print_start(console: Console, host: str, port: int, public_url: str | None) 
         console.print(Text(f"Patch Agent, over A2A at {public}/ (and {local})", style="bold"))
         console.print(f"Agent card: {public}/.well-known/agent-card.json")
         console.print()
-        console.print(f"Lab 6.2 ({LAB_PATH}) with your URL filled in, ready to paste into a Flink workspace:")
+        console.print(
+            f"Lab 6.2 ({' and '.join(LAB_PATHS)}) with your URL filled in, ready to paste into a Flink "
+            "workspace, one statement at a time:"
+        )
     else:
         console.print(
             Text("Warning: no --public-url, so Confluent Cloud cannot reach this agent.", style="bold yellow")
         )
         console.print(Text(f"Patch Agent, over A2A at {local}", style="bold"))
         console.print()
-        console.print(f"Lab 6.2 ({LAB_PATH}), with its placeholder left in:")
+        console.print(f"Lab 6.2 ({' and '.join(LAB_PATHS)}), with its placeholder left in:")
     console.print()
     console.out(lab_sql(public_url), highlight=False, end="")
     console.print()

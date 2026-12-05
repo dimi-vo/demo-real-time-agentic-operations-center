@@ -1,17 +1,19 @@
--- Output table: ticket_decisions (the ticket responder's decision on each HIGH ticket, upsert)
+-- Output table: checkout_decisions (the ticket responder's decision on each HIGH ticket, upsert)
 --
--- SINGLE SOURCE OF TRUTH for the ticket_decisions schema. The platform team's Terraform
--- (platform-team/modules/workshop_stack/statements.tf) creates this table together with the
--- others, so it exists before section 5. Lab 5.3 writes it: the responder agent's answer for
--- each ticket_triage row a classifier called HIGH, one row per ticket. ops-wall and
+-- SINGLE SOURCE OF TRUTH for the checkout_decisions schema. The platform team's Terraform
+-- (platform-team/modules/workshop_stack/statements.tf) creates this table together with the others,
+-- so it exists before section 5. This step is already done, then, and running it again is harmless:
+-- IF NOT EXISTS leaves the existing table as it is. Lab 5.3 writes it: the responder agent's answer
+-- for each ticket_triage row a classifier called HIGH, one row per ticket. ops-wall and
 -- `uv run evaluate` read it. ops-sim does not: a ticket is about checkout, which never has an
 -- incident, so nothing the responder answers changes the simulation. (D-050, D-068, D-073)
 --
--- Its own table, one per use case and shaped by its input (D-073). D-068 had the responder
--- write remediation_decisions, next to the two section 4 agents, and a ticket row had to fake
--- their shape: the ticket's time as a window end, an agent and a trigger that never changed, a
--- target that was always null, and every reader had to tell the two kinds of row apart. The
--- security agent got its own patch_decisions for the same reason (D-070).
+-- Its own table, one per use case, shaped by its input (D-073) and named after the use case
+-- (D-091). D-068 had the responder write the table the two section 4 agents then shared,
+-- and a ticket row had to fake their shape: the ticket's time as a window end, an agent
+-- and a trigger that never changed, a target that was always null, and every reader had to tell
+-- the two kinds of row apart. The security agent got its own code_security_decisions for the
+-- same reason (D-070).
 --
 -- The ticket comes first, copied from ticket_triage: enough to say which ticket, from where,
 -- about what, without a join. Not service_name (always checkout), and not the priority, the
@@ -22,7 +24,7 @@
 -- answer. Nothing here says what the ticket really called for: that is in answer_key (D-076),
 -- which no agent reads.
 --
--- No Real-Time Context Engine, unlike patch_decisions: nothing asks about the ticket
+-- No Real-Time Context Engine, unlike code_security_decisions: nothing asks about the ticket
 -- decisions over MCP, so Terraform turns none on for this topic (D-073).
 --
 -- An upsert table, keyed by its two leading columns, event_time and ticket_id (D-076): one
@@ -49,7 +51,7 @@
 -- never changes an existing table: a changed DDL needs a DROP TABLE first, and D-076 changed
 -- it (platform-team/per-developer/README.md).
 
-CREATE TABLE IF NOT EXISTS `ticket_decisions` (
+CREATE TABLE IF NOT EXISTS `checkout_decisions` (
   `event_time` TIMESTAMP(3) COMMENT 'When the ticket was created, copied from ticket_triage',
   `ticket_id` STRING COMMENT 'The ticket id in its source: ZD-48215 for Zendesk, INC0041872 for ServiceNow',
   `source` STRING COMMENT 'Where the ticket was filed: ZENDESK or SERVICENOW',
@@ -63,10 +65,8 @@ CREATE TABLE IF NOT EXISTS `ticket_decisions` (
 DISTRIBUTED BY (`event_time`, `ticket_id`) INTO 1 BUCKETS
 WITH (
   'changelog.mode' = 'upsert',
-  'connector' = 'confluent',
   'kafka.cleanup-policy' = 'delete',
   'kafka.consumer.isolation-level' = 'read-uncommitted',
-  'kafka.message-timestamp-type' = 'create-time',
   'kafka.retention.time' = '24 h',
   'scan.startup.mode' = 'earliest-offset',
   'value.fields-include' = 'all',

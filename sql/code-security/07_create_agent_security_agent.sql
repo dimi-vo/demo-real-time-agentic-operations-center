@@ -1,6 +1,6 @@
 -- 6.3 The security agent: decides whether a critical finding needs a patch, and has it patched.
--- Input: one critical_cves row, as text built by 6.4_insert_security_agent.sql: the finding id
--- and repository, the CVE and its score, the package with its installed and fixed versions, and
+-- Input: one critical_cves row, as text built by 09_insert_code_security_decisions.sql: the finding
+-- id and repository, the CVE and its score, the package with its installed and fixed versions, and
 -- the scanner's sentence, labelled "Scanner said".
 -- Output: the three labeled lines that INSERT parses, Action (PATCH or DISMISS), Reason, and
 -- Patch, which holds the patch agent's answer copied exactly, or N/A.
@@ -24,7 +24,7 @@
 -- its tunnel (in a shared environment, the presenter's, already running): the agent calls it
 -- for every PATCH. llm_textgen_model is pre-deployed by the
 -- platform team's Terraform, as for the other agents, so there is no CREATE MODEL here.
--- CREATE AGENT fails if the agent exists: `uv run reset --use-case code-security` drops it.
+-- CREATE AGENT fails if the agent exists: `uv run reset` drops it.
 --
 -- The prompt is one single-quoted SQL string: it must not contain an apostrophe
 -- (doubling them works, but it is easy to get wrong when editing).

@@ -4715,6 +4715,11 @@ statements and 39 resources with `deploy_labs`, and 14 topics on the wall, where
 responder answers every HIGH verdict, P2 and P3 tickets included. `ticket_decisions` keeps its
 seven columns.
 
+**Amended by D-091.** Section 4 no longer keeps one table: the release agent writes
+`web_gateway_decisions` and the health agent `payments_decisions`, so this entry's rule, one
+decisions table per use case, holds with no exception. `ticket_decisions` and `patch_decisions`
+are now `checkout_decisions` and `code_security_decisions`.
+
 ### D-074 · DECISION · checkout's timeline redrawn on the security row's design, one renderer for both rows
 **What.** checkout's "Tickets and agent runs" (spec decision 34) was still the div timeline of
 D-068. Its lane chips sat inside the plot and covered its left edge; a P1 was a full-height line
@@ -5213,6 +5218,11 @@ progress INSERT scores every team, a plain `reset` refuses, and `reset-all` refu
 P2 and P3 tickets are too, and each gets its `answer_key` record under the same rule. `evaluate`
 scores every ticket in range, at any priority, each in its lane.
 
+**Amended by D-091.** The per-service tombstone above is gone: web-gateway and payments have a
+decisions table each, so `reset --use-case` tombstones every key of its own and decodes none. The
+three decision tables are four: `web_gateway_decisions`, `payments_decisions`,
+`checkout_decisions` and `code_security_decisions`.
+
 ### D-077 · DECISION · Every Terraform statement has a fixed name: its resource name with hyphens
 **What.** The platform team's Terraform left `statement_name` unset, so the provider gave each
 statement a generated `tf-…` name. The Console, `confluent flink statement list` and `uv run
@@ -5591,6 +5601,10 @@ and the three CREATE AGENTs; drops `p1_ticket_classifier`, `ticket_responder` an
 `non_p1_ticket_classifier`; empties `ticket_verdicts`, `ticket_triage` and `ticket_backlog`; and
 tombstones all of `ticket_decisions`. `flink_max_cfu` defaults to 50, so the quota check is for
 four pools of up to 50 CFUs each.
+
+**Amended by D-091.** The per-service tombstone of the shared table is gone, and with it the
+unchecked assumption about `remediation_decisions`' key schema: web-gateway and payments have a
+decisions table each, and `reset --use-case` tombstones every key of its own.
 
 ### D-080 · DECISION · sql/ holds only the end-to-end statements, one folder per service
 **What.** `sql/` held the walkthrough's stepping stones beside the statements the end-to-end
@@ -6070,3 +6084,144 @@ tests. `uv run pytest`: 1332 before, 1343 after issue 02, 1350 after issue 03, 1
 Amends D-050 (Terraform pre-creates the lab output tables: now only the decision tables
 everywhere, the intermediate ones in `demo`), D-071 and D-079 (reset and its scoped reset),
 D-081 (the medians) and D-089 (the score's medians over truly HIGH P1s).
+
+**Amended by D-091.** `UseCase.shared` is gone: `USE_CASES` maps each use case to its own
+decisions table, and `reset --use-case` tombstones all of it. 14 platform statements (four decision
+tables), 40 in `demo`, and ten topics on the wall's hackathon view.
+
+### D-091 · DECISION · One decisions table per use case, named after it: `remediation_decisions` splits in two
+**What.** Every decisions table now belongs to one use case and is named `<use-case>_decisions`,
+the `--use-case` id with `-` → `_`:
+
+| Use case (`--use-case`, `service_name`) | Old table | New table |
+|---|---|---|
+| `web-gateway` | `remediation_decisions` | `web_gateway_decisions` |
+| `payments` | `remediation_decisions` | `payments_decisions` |
+| `checkout` | `ticket_decisions` | `checkout_decisions` |
+| `code-security` | `patch_decisions` | `code_security_decisions` |
+
+`uv run reset --use-case X` must start one use case over and leave every other use case's
+tables, offsets and statements as they were. web-gateway and payments shared
+`remediation_decisions` (D-073: the release agent and the health agent both decide on a service
+window, "so section 4 keeps one table"), so the scoped reset special-cased it: `UseCase.shared`,
+and a `service_name=` filter in `tombstone_topics` that decoded every record key through Schema
+Registry (`topics.key_deserializer`, with a Schema Registry seam in `tests/conftest.py`). It
+rested on an assumption D-079 lists as never checked live: that Flink registers the key schema
+with a `service_name` field. The other two tables were named inconsistently, `ticket_decisions`
+by its input and `patch_decisions` by its output. Spec:
+`.scratch/decision-tables-per-use-case/spec.md`.
+**Options.** Decided with the user in a grilling session on 2026-12-04. The branches that
+mattered:
+- Check the key schema live and keep the shared table, or split it. → Split: one decisions table
+  per use case, no exceptions. D-073's own rule, "a future use case gets its own table and never
+  adds columns to an existing one", now holds with no exception.
+- Keep `remediation_decisions` for one of the two, or name every table after its use case. →
+  After its use case, the name `reset --use-case`, `progress` and the wall already use.
+  `remediation_decisions` is retired with no alias.
+- New shapes (drop `agent_name`, `trigger` and `service_name`, constant per table now), or exact
+  copies. → Exact copies: the 4.3 INSERTs, the readers and the progress statement change only
+  names, and the progress statement can read the two section 4 tables as one.
+- How `insert_progress` reads the two section 4 tables: a leg each, or one `UNION ALL`. → One
+  `UNION ALL`, so the incident and false-alarm legs, and their scoring, stay in one place. The keys
+  cannot collide: `service_name` differs.
+- Rename the intermediate tables, the agents and the functions named after a kind of record too.
+  → No: only the decisions tables.
+**Choice.**
+- **Tables.** `web_gateway_decisions` and `payments_decisions` are each an exact copy of
+  `remediation_decisions`: the same eight columns (`agent_name`, `trigger` and `service_name`
+  included, though each is the same on every row of a table), the same `PRIMARY KEY (window_end,
+  service_name) NOT ENFORCED` and `WITH` options. `checkout_decisions` and
+  `code_security_decisions` are `ticket_decisions` and `patch_decisions` renamed. The DDL files
+  follow the names, in the use case's folder next to their writer:
+  `sql/web-gateway/04_create_table_web_gateway_decisions.sql`,
+  `sql/payments/04_create_table_payments_decisions.sql`,
+  `sql/checkout/10_create_table_checkout_decisions.sql`,
+  `sql/code-security/08_create_table_code_security_decisions.sql`.
+  `sql/sink_remediation_decisions.sql` is deleted. The file names are load-bearing: the tests
+  find a table's DDL as `*_create_table_<table>.sql`.
+- **Each use-case folder is its steps, in run order.** Every file under `sql/<use-case>/` holds
+  one statement and is named `NN_<action>_<name>.sql`: a two-digit step, then `create_table`,
+  `insert`, `create_agent`, `create_connection` or `create_tool`, so sorting by name gives the
+  order to run them. Lab numbers stay in the header comments only. The decision tables are steps
+  too, though Terraform creates them up front: IF NOT EXISTS makes running them again harmless.
+  Lab 6.1's two INSERTs and lab 6.2's connection and tool are a file each, and
+  `uv run patch-agent` prints both 6.2 files, the connection first. The platform's files
+  (`source_*.sql`, `sink_progress.sql`, `insert_progress.sql`, `hackathon_ready.sql`,
+  `insert_hackathon_ready.sql`) stay in `sql/`. `tests/test_sql_layout.py` checks the names, one
+  statement per file, and that each statement uses only the platform's objects and what an
+  earlier step of its folder created.
+- **Only the decisions tables are renamed.** The intermediate tables, the sources, `progress`,
+  `hackathon_ready`, every agent, tool and connection, and `insert_progress`'s CTE
+  `incident_decisions` keep their names. Identifiers that name a table follow it: the Terraform
+  resources (`create_<table>_table`, `confluent_rtce_topic.code_security_decisions`), the
+  `outputs.tf` keys, tftest run names, the topic constants (`CHECKOUT_DECISIONS_TOPIC`,
+  `CODE_SECURITY_DECISIONS_TOPIC`, evaluate's `CHECKOUT_DECISIONS` and
+  `FILL_CHECKOUT_DECISIONS`), the `setup-rtce --lightning` choices and the Schema Registry
+  subjects in tests. Names of a kind of record stay: `apply_ticket_decision`,
+  `apply_patch_decision`, `apply_decision`, the `delete_*`. No `moved {}` blocks: environments
+  are recreated.
+- **`insert_progress`** reads the two section 4 tables through one CTE, `metric_decisions`, a
+  `UNION ALL` of `web_gateway_decisions` and `payments_decisions`, which the incident leg and the
+  false-alarm leg both read, scored as before. The checkout and code-security legs change only
+  names.
+- **Readers** read both section 4 tables and route on `service_name` as before.
+  - ops-sim's `DecisionFeed`: one consumer, assigned both topics (`DECISIONS_TOPICS`), waits until
+    both exist and decodes each record with its own topic's schema.
+  - The ops wall: one consumer thread per topic, both calling `apply_decision` and
+    `delete_decision`. The hackathon view reads 10 topics, the demo view 14.
+  - evaluate: `--decisions-topic` and `--decision-rows` take comma-separated lists, read as one
+    list of rows (default topics `web_gateway_decisions,payments_decisions`), and
+    `--dump-decisions` writes every table's rows to one file. The checkout flags are
+    `--checkout-decisions-topic`, `--checkout-decision-rows` and `--dump-checkout-decisions`.
+  - RTCE: `setup-rtce --lightning`'s section 4 example is `payments_decisions`, with no `WHERE`
+    (every row is payments'), beside `code_security_decisions`. Terraform's RTCE topic is
+    `code_security_decisions`.
+- **reset tombstones a use case's whole table.** `USE_CASES` maps each use case to its table, and
+  `reset --use-case X` tombstones every live key of it, as the plain reset does for all four.
+  Deleted: `UseCase` and its `shared` flag; `_tombstone_use_case`, folded into `_scoped_reset` as
+  one `tombstone_topics` call; `tombstone_topics`' and `_tombstone_topic`'s `service_name=` with
+  its key decoding and its "of other services left alone" count; `topics.key_deserializer`; the
+  Schema Registry seam in `tests/conftest.py`; and their tests. Kept: `topic_reader.decode_key`
+  and `schema_registry`, which `read_topic` and the ops wall still use.
+- **Counts.** 14 platform statements (eleven tables), 21 with `intermediate_tables`, 40 in
+  `demo`; 21 resources per developer, 19 plus a pool per team and a binding per participant in
+  `shared-env`, 46 in `demo`. `reset-all` empties 17 topics. The readiness check looks for ten
+  tables, four of them `DECISION_TOPICS`.
+- **Docs.** The four terraform READMEs, `docs/data-flow.md` and `.html`,
+  `docs/insert-progress.html` and `all-sql-statements.txt`. The sweep also fixed what D-090 left
+  stale: the D-079 scoped reset that deleted statements and dropped agents, still described in
+  `terraform/shared-env/README.md` and in the headers of labs 2.2, 2.5, 4.3 (web-gateway), 5.1.2,
+  5.1.3, 5.2, 6.1, 6.3 and 6.4 (which now name the plain `uv run reset`, as before D-079), and the
+  READMEs' table, statement, resource and topic counts. The per-developer README's migration notes
+  for stacks applied before D-070 to D-076 are gone: such a stack predates D-079, which already
+  says to destroy it and apply again.
+**Why.** A scoped reset that must leave the other use cases alone is simplest when a use case
+owns its table outright: a tombstone for every key, the same thing the plain reset does for all
+four, with no key decoded and no assumption about Flink's key schema. One naming rule makes each
+table findable from its use case.
+**Not checked live.** Terraform creating the renamed and new tables and the RTCE topic on
+`code_security_decisions`; the progress statement's `UNION ALL` on Confluent Cloud; ops-sim's one
+consumer on two topics and the wall's second decisions thread against live topics; `reset
+--use-case` against Confluent Cloud. Old topics and Schema Registry subjects on live clusters are
+not cleaned up: environments are recreated.
+**Impact.** `sql/` (the four DDL files, the 4.3 INSERTs, `11_insert_checkout_decisions.sql`,
+`09_insert_code_security_decisions.sql`, `insert_progress.sql`, the comments of
+`sink_progress.sql`, `source_answer_key.sql`, `06_create_table_ticket_triage.sql` and
+`01_create_table_ticket_verdicts.sql`, the reset notes above, and every use-case file renamed to
+its step, with the cross-references in their headers); `terraform/modules/workshop_stack/`
+(`statements.tf`, `outputs.tf`, `main.tf`), `modules/developer/main.tf`, the `per-developer` and
+`shared-env` `main.tf` and `outputs.tf`, the `.tftest.hcl` files and the four READMEs;
+`scripts/common/topics.py`, `topic_reader.py`, `scripts/reset.py`, `reset_all.py`,
+`setup_rtce.py`, `scripts/evaluate.py`, `scripts/evaluation/decisions.py` and `tickets.py`,
+`scripts/opswall/` (`app.py`, `consumer.py`, `state.py`, `static/opswall.js`),
+`scripts/preprovisioned/provision.py`; `opsgen/cli.py`, `decisions.py`, `engine.py`;
+`tests/conftest.py`, the wall fixture (now `payments_decisions.jsonl`) and the tests of each;
+`docs/data-flow.md` and `.html` and `docs/insert-progress.html`, regenerated with the gitignored
+`.scratch/data-flow/build.py` and `.scratch/insert-progress/build.py`; `all-sql-statements.txt`.
+The numbered layout also touched `scripts/patchagent/app.py` and the comments that name the files
+in `statements.tf` and the scripts. `uv run pytest`: 1390 before and after issue 01, 1413 after
+issue 02, 1411 after issues 03 and 04, 1425 with the numbered layout. `terraform test`: `modules`
+20, `demo` 6, `per-developer` 7, `shared-env` 13.
+Amends D-073 (section 4 no longer keeps one table), D-076 and D-079 (the per-service tombstone of
+the shared table is gone) and D-090 (`UseCase.shared` is gone; the counts). Renames, with no
+change of meaning, the tables of D-070 and D-089.

@@ -26,8 +26,8 @@ The ops wall reads every topic but `cve_findings`, `ticket_triage` and `ticket_b
 
 - **ops-sim** writes the four inputs (`service_metrics`, `service_deployments`,
   `support_tickets`, `cve_scans`) and `answer_key`, the one answer key for every use case
-  (D-076). It reads `remediation_decisions`: a correct decision resolves its incident. That loop
-  is the self-healing.
+  (D-076). It reads `web_gateway_decisions` and `payments_decisions`: a correct decision
+  resolves its incident. That loop is the self-healing.
 - **patch agent** (`uv run patch-agent`, on the participant's laptop) patches a CVE when the
   security agent asks, and replies with the commit.
 - **ops wall · evaluate** read `answer_key`. The wall reads every other topic too but
@@ -42,7 +42,7 @@ The ops wall reads every topic but `cve_findings`, `ticket_triage` and `ticket_b
 service_metrics ─┐
                  ├─ ○ temporal join · 10 s window · error rate ≥ 25 % ─→ service_error_rate
 service_deployments ┘
-service_error_rate ─→ release_agent [ROLLBACK · OBSERVE] ─→ remediation_decisions
+service_error_rate ─→ release_agent [ROLLBACK · OBSERVE] ─→ web_gateway_decisions
 ```
 
 Only flagged windows reach the agent; that filter is part of the agent's INSERT and isn't drawn.
@@ -53,7 +53,7 @@ Only flagged windows reach the agent; that filter is part of the agent's INSERT 
 service_metrics ─┐
                  ├─ ○ temporal join · 10 s window · ARIMA ─→ service_health
 service_deployments ┘
-service_health ─→ health_agent [ROLLBACK · INVESTIGATE_UPSTREAM · OBSERVE] ─→ remediation_decisions
+service_health ─→ health_agent [ROLLBACK · INVESTIGATE_UPSTREAM · OBSERVE] ─→ payments_decisions
 ```
 
 Only anomalous windows reach the agent (not drawn, as above).
@@ -65,7 +65,7 @@ support_tickets ─┬─ (priority = P1) ─→ p1_ticket_classifier [HIGH · L
                  └─ (priority ≠ P1) ─→ non_p1_ticket_classifier [HIGH · LOW] ─┴─→ ticket_verdicts
 ticket_verdicts ─→ ◇ route by severity ─┬─ HIGH · INVALID ─→ ticket_triage
                                         └─ LOW ────────────→ ticket_backlog
-ticket_triage ─→ ticket_responder [ROLLBACK · SCALE_OUT · INVESTIGATE_UPSTREAM] ─→ ticket_decisions
+ticket_triage ─→ ticket_responder [ROLLBACK · SCALE_OUT · INVESTIGATE_UPSTREAM] ─→ checkout_decisions
 ```
 
 Two lanes, one per SLA (D-089). Each classifier reads `support_tickets` itself: the P1 one with
@@ -82,15 +82,15 @@ their INSERTs, for two reasons: an INSERT has exactly one target, and a statemen
 repeated the agent call would run it once per INSERT. This way each ticket costs one model call.
 
 Only HIGH verdicts reach the responder (not drawn), whatever the ticket's priority.
-`ticket_decisions` is the responder's own table (D-073): each row is the ticket's time, id,
-source and subject, then the decision. ops-sim never reads it.
+`checkout_decisions` is the responder's own table (D-073, D-091): each row is the ticket's time,
+id, source and subject, then the decision. ops-sim never reads it.
 
 ### Code security incidents · critical CVEs
 
 ```
 cve_scans ─→ ◇ first report per (repository, cve_id, package) ─→ cve_findings
 cve_findings ─→ ◇ CVSS ≥ 9.0 ─→ critical_cves
-critical_cves ─→ security_agent [PATCH · DISMISS] ─→ patch_decisions
+critical_cves ─→ security_agent [PATCH · DISMISS] ─→ code_security_decisions
 security_agent ⇄ A2A ⇄ patch agent (external)
 ```
 
@@ -103,28 +103,29 @@ another.
 ## The score
 
 ```
-answer_key ─────────────┐
-remediation_decisions ──┤
-ticket_decisions ───────┼─ ○ regular joins · counts per use case ─→ progress
-patch_decisions ────────┘
+answer_key ───────────────┐
+web_gateway_decisions ────┤
+payments_decisions ───────┼─ ○ regular joins · counts per use case ─→ progress
+checkout_decisions ───────┤
+code_security_decisions ──┘
 ```
 
 The progress statement is the platform's, not a lab's (D-076): the platform team's Terraform
 starts it in every environment, and it runs all the time. It matches each anomaly in
-`answer_key` with its decision (an incident with the earliest `remediation_decisions` window of
-its service that overlaps it before its deadline, in event time; a ticket or a finding by its
-id) and keeps four counts per use case in `progress`: anomalies, correct, wrong action and false
-alarms. The three decision tables are
-upsert tables, so when `uv run reset` writes a tombstone for every decision, the statement
-takes those decisions back out of the counts by itself. The ops wall reads `progress` for its
-score table.
+`answer_key` with its decision (an incident with the earliest window of its service that
+overlaps it before its deadline, in event time, from `web_gateway_decisions` and
+`payments_decisions` read as one through a `UNION ALL`; a ticket or a finding by its id) and
+keeps four counts per use case in `progress`: anomalies, correct, wrong action and false alarms.
+The four decision tables are upsert tables, so when `uv run reset` writes a tombstone for every
+decision, the statement takes those decisions back out of the counts by itself. The ops wall
+reads `progress` for its score table.
 
 ## Shared topics
 
 - `service_metrics` and `service_deployments`: web-gateway and payments.
-- `remediation_decisions`: web-gateway and payments. Each use case has its own decisions table,
-  shaped by its input (D-073); these two share one because both agents decide on a service
-  window and answer in the same shape.
+- No decisions table is shared: each use case has its own, named after it (D-091).
+  `web_gateway_decisions` and `payments_decisions` have the same columns, because both agents
+  decide on a service window and answer in the same shape (D-073).
 - `answer_key` belongs to no use case's flow: no agent ever reads it. It holds the anomalies of
   all four use cases, one record each (two for an incident, its start and its end), and sits in
   a "ground truth" strip. It replaced `service_incidents`, `ticket_answer_key` and
@@ -137,45 +138,49 @@ score table.
 Left to right, one row per use case, in a 16:9 frame that fits 1920×1080.
 
 ```
-                ┌───────── loop: a correct decision resolves its incident ─────────────────┐
-                │                                                                          │
-         ┌ Confluent Cloud ──────────────────────────────────────────────────────────────┐ │
-         │ ┌web-gateway──────────────────────────────────────────────────────────────┐   │ │
-         │ │              ○ ── service_error_rate ── release_agent ───────────┐      │   │ │
-ops-sim ─┤ │ service_deployments ┄┄ (band shared by web-gateway and payments)  │  tab │   │ │
-         │ │ service_metrics                                                   ▼      │   │ │
-         │ └payments──────○ ── service_health ── health_agent ──────→ remediation_decisions ┘
-         │                                                                      (2 overlap)
-         │  checkout:          ┌─ P1 ─────▸ p1_ticket_classifier ─┐                  ┌▸ ticket_triage ▸ ticket_responder ▸ ticket_decisions
-         │    support_tickets ─┤                                   ├▸ ticket_verdicts ◇
-         │                     └─ non-P1 ▸ non_p1_ticket_classifier ┘                  └▸ ticket_backlog
-         │  code security:  cve_scans ◇ cve_findings ◇ critical_cves ▸ security_agent ▸ patch_decisions ─┐
-         │                                                                                               │
-         │  ground truth:  answer_key ─┐     ⇅ (tab down)     score: the 3 decision tables ▸ ○ ▸ progress
-         └─────────────────────────────┼──────────────────────────────────────────────────▲─────────┘
-               ops wall · evaluate     └──── under the frame, past patch agent (external) ┘
+                ┌─────────────────────── loop: a correct decision resolves its incident ────────────────────────────────┬──────────────┐
+                │                                                                                                       │              │
+         ┌ Confluent Cloud ─────────────────────────────────────────────────────────────────────────────────────────────┼──────────────┼────────────────┐
+         │ ┌web-gateway─────────────────────────────────────────────────────────────────────────────────────────────────┼──────────────┼────────────┐   │
+         │ │              ○ ── service_error_rate ── release_agent ─────────────────────────────────────────────────────┼──▸ web_gateway_decisions ─┼─┐ │
+ops-sim ─┤ │ service_deployments ┄┄ (band shared by web-gateway and payments)                                           │                           │ │ │
+         │ │ service_metrics                                                                                            └──────┐                    │ │ │
+         │ └payments──────○ ── service_health ── health_agent ─────────────────────────────────────────────────────────────▸ payments_decisions ────┴─┤ │
+         │                                                                                                                                            │ │
+         │  checkout:          ┌─ P1 ─────▸ p1_ticket_classifier ───┐                  ┌▸ ticket_triage ▸ ticket_responder ▸ checkout_decisions       │ │
+         │    support_tickets ─┤                                    ├▸ ticket_verdicts ◇                                              │               │ │
+         │                     └─ non-P1 ▸ non_p1_ticket_classifier ┘                  └▸ ticket_backlog                              │               │ │
+         │  code security:  cve_scans ◇ cve_findings ◇ critical_cves ▸ security_agent ▸ code_security_decisions ─┐                    │               │ │
+         │                                                                                                       └───────┬────────────┴───────────────┘ │
+         │  ground truth:  answer_key ─┐     ⇅ (tab down)                                 score: the 4 decision tables ▸ ○ ▸ progress                   │
+         └─────────────────────────────┼─────────────────────────────────────────────────────────────────────────────────▲──────────────────────────────┘
+               ops wall · evaluate     └──── under the frame, past patch agent (external) ───────────────────────────────┘
 ```
 
 - The web-gateway and payments containers overlap in the horizontal band that holds
   `service_deployments` and `service_metrics`.
-- `remediation_decisions` sits on the right at payments' height. The web-gateway container
-  reaches it with a tab down its right edge.
+- Each section 4 decisions table sits on the right in its use case's row:
+  `web_gateway_decisions` at web-gateway's height, `payments_decisions` at payments'. The
+  web-gateway container is a plain rectangle, as payments' is.
+- The loop leaves both: straight up out of `web_gateway_decisions`, and up the left of
+  `payments_decisions`, through the band, crossing the release agent's edge.
 - checkout has two lanes (D-089).
   - The P1 lane is on top: `p1_ticket_classifier`, and after the router `ticket_triage`, the
-    responder and `ticket_decisions`.
+    responder and `checkout_decisions`.
   - The non-P1 lane is below: `non_p1_ticket_classifier`, and after the router `ticket_backlog`.
   - `support_tickets`, `ticket_verdicts` and the router sit halfway between the lanes, because
     each feeds both lanes or takes from both.
-- `ticket_decisions` sits in the same column as `remediation_decisions`, at the height of the P1
-  lane, so the checkout container is a plain rectangle.
+- `checkout_decisions` sits in the same column as the section 4 decisions tables, at the height
+  of the P1 lane, so the checkout container is a plain rectangle.
 - The patch agent sits below the frame, under the security agent. The code security container
   dips through the frame's bottom edge to wrap it, passing beside the ground-truth strip.
 - ops wall · evaluate sits below the frame, under the ground-truth strip.
-- The score group sits bottom right, under `ticket_decisions`: the progress statement, then
-  `progress` in the decision tables' column. `patch_decisions` comes into the statement from the
-  left; `ticket_decisions` comes down out of its column, and `remediation_decisions` round the
-  frame's right edge, past it; the three merge above the circle. `answer_key` comes the long
-  way, under the frame and the patch agent, into the circle from below.
+- The score group sits bottom right, under `checkout_decisions`: the progress statement, then
+  `progress` in the decision tables' column. `code_security_decisions` comes into the statement
+  from the left; `checkout_decisions` comes down out of its column, and the two section 4 tables
+  round the frame's right edge on one bus, past it; the four merge above the circle.
+  `answer_key` comes the long way, under the frame and the patch agent, into the circle from
+  below.
 - Container colours (outline, swatch and a faint tint; label text stays in the text colours):
   web-gateway blue `#338ced`, payments green `#0aac23`, checkout magenta `#e24d8b`, code
   security cyan `#1aa3c9`. They stay clear of the agents' amber `#F5B544` and the external

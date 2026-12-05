@@ -129,7 +129,7 @@ def test_a_decision_from_an_agent_no_lab_creates_is_misrouted_invalid_and_unexpe
 
 
 def test_an_anomalous_health_row_expects_one_trigger_traffic_first():
-    """D-072: the trigger sql/payments/4.3_insert_health_agent.sql works out, which tests/test_agent_sql.py
+    """D-072: the trigger sql/payments/05_insert_payments_decisions.sql works out, which tests/test_agent_sql.py
     holds the INSERT to; each one is the health agent's."""
     assert expected_triggers(_row("payments", 1, lat="HIGH")) == (LATENCY_HIGH,)
     assert expected_triggers(_row("payments", 1, trf="LOW")) == (TRAFFIC_LOW,)
@@ -286,7 +286,7 @@ def test_only_decisions_inside_the_scored_range_count():
     assert rep.total_decisions == 0
 
 
-def test_from_record_parses_a_remediation_decisions_row():
+def test_from_record_parses_a_metric_decisions_row():
     d = DecisionRow.from_record(
         {
             "window_end": "2027-01-15T12:00:10Z",
@@ -342,10 +342,13 @@ def _main_with_tables(monkeypatch, capsys, decisions, argv=()):
         for line in (Path(__file__).parent / "fixtures/opswall/service_health.jsonl").read_text().splitlines()
         if line.strip()
     ]
+    # The decisions are payments' (the fixture's); web-gateway's table is there, empty, with it.
+    web_gateway, payments = evaluate.METRIC_DECISIONS
     tables = {
         evaluate.SERVICE_HEALTH: health,
         evaluate.ANSWER_KEY: [],
-        evaluate.REMEDIATION_DECISIONS: decisions,
+        web_gateway: None if decisions is None else [],
+        payments: decisions,
     }
     # a table not listed doesn't exist, as `_read_table` reports it (service_error_rate here)
     monkeypatch.setattr(evaluate, "_read_table", lambda topic, creds, root, upsert=False: tables.get(topic))
@@ -440,7 +443,7 @@ def _main_with_error_rate(monkeypatch, capsys, health, argv=()):
     tables = {
         evaluate.SERVICE_ERROR_RATE: [rec(k, "HIGH" if k == 40 else "NORMAL") for k in range(80)],
         evaluate.ANSWER_KEY: [incident],
-        evaluate.REMEDIATION_DECISIONS: [],
+        **{topic: [] for topic in evaluate.METRIC_DECISIONS},
     }
     if health is not None:
         tables[evaluate.SERVICE_HEALTH] = health
@@ -451,7 +454,7 @@ def _main_with_error_rate(monkeypatch, capsys, health, argv=()):
 
 def test_evaluate_scores_the_error_rate_table_without_service_health(monkeypatch, capsys):
     out = _main_with_error_rate(monkeypatch, capsys, health=None)
-    assert "`service_health` doesn't exist yet" in out and "sql/payments/2.5_service_health.sql" in out
+    assert "`service_health` doesn't exist yet" in out and "sql/payments/02_insert_service_health.sql" in out
     assert "BAD_DEPLOY_ERRORS: 1/1 detected within 3 windows" in out
 
 
@@ -483,7 +486,7 @@ def test_the_metric_half_scores_offline_against_an_answer_key_dump(monkeypatch, 
     assert "BAD_DEPLOY_ERRORS: 1/1 detected within 3 windows" in offline
 
 
-# --- remediation_decisions is an upsert table (D-076) ---------------------------------------
+# --- the metric decisions: upsert tables (D-076), one per use case read as one (D-091) -------
 
 
 def _kafka(monkeypatch, topics):
@@ -510,7 +513,7 @@ def _kafka(monkeypatch, topics):
 
 
 def _keyed(window_end, agent=HEALTH_AGENT, action="ROLLBACK", written="09:47:00"):
-    """A remediation_decisions record on the fixture's payments, as read_topic(keys=True) hands it
+    """A payments_decisions record on the fixture's payments, as read_topic(keys=True) hands it
     over: the value (every column, 'value.fields-include' = 'all'), its Avro key and its Kafka
     timestamp, times as the decoder gives them."""
     from datetime import datetime
@@ -533,7 +536,7 @@ def _tombstone(window_end):
     return {TOMBSTONE: True, KAFKA_KEY: {"window_end": we, "service_name": "payments"}}
 
 
-def test_remediation_decisions_is_read_as_an_upsert_table_and_its_dump_holds_the_rows(
+def test_the_metric_decisions_are_read_as_upsert_tables_and_their_dump_holds_the_rows(
     monkeypatch, capsys, tmp_path
 ):  # fmt: skip
     """The fixture's five anomalies. The health agent answers 09:46:00, but an older lab 4.3 left
@@ -555,13 +558,14 @@ def test_remediation_decisions_is_read_as_an_upsert_table_and_its_dump_holds_the
         _keyed("09:46:20", action="OBSERVE"),
         _keyed("09:46:20", written="09:48:00"),
     ]
+    web_gateway, payments = evaluate.METRIC_DECISIONS
     reads = _kafka(monkeypatch, {evaluate.SERVICE_HEALTH: health, evaluate.ANSWER_KEY: [],
-                                 evaluate.REMEDIATION_DECISIONS: records})  # fmt: skip
+                                 web_gateway: [], payments: records})  # fmt: skip
     dumps = {name: tmp_path / f"{name}.jsonl" for name in ("health", "key", "decisions")}
     evaluate.main(["--to", "2026-11-12T09:50:00Z", "--dump", str(dumps["health"]),
                    "--dump-answer-key", str(dumps["key"]), "--dump-decisions", str(dumps["decisions"])])  # fmt: skip
     online = " ".join(capsys.readouterr().out.split())
-    assert {topic for topic, keys in reads if keys} == {evaluate.REMEDIATION_DECISIONS}
+    assert {topic for topic, keys in reads if keys} == {web_gateway, payments}
     assert "2 decisions in the scored range (2 read in total)" in online
     assert "1/5 anomalous rows have a decision with the right agent and trigger" in online
     assert "Missing decisions: 4 payments 09:46:00 health_agent LATENCY_HIGH" in online
@@ -578,3 +582,51 @@ def test_remediation_decisions_is_read_as_an_upsert_table_and_its_dump_holds_the
                    "--answer-key-rows", str(dumps["key"]), "--decision-rows", str(dumps["decisions"])])  # fmt: skip
     offline = " ".join(capsys.readouterr().out.split())
     assert online[online.index("Agents") :] == offline[offline.index("Agents") :]
+
+
+def test_the_decision_half_reads_every_metric_table_as_one_list(monkeypatch, capsys, tmp_path):
+    """D-091: one decisions table per use case, read as one list of rows, each naming its service.
+    By default both tables; --decisions-topic takes a comma-separated list, and --decision-rows
+    one, a dump per file, as --dump-decisions writes every table's rows to one."""
+    import json
+    from pathlib import Path
+
+    from scripts import evaluate
+
+    health = [json.loads(line) for line in (Path(__file__).parent / "fixtures/opswall/service_health.jsonl")
+              .read_text().splitlines() if line.strip()]  # fmt: skip
+    web_gateway, payments = evaluate.METRIC_DECISIONS
+    rows = {
+        web_gateway: {"window_end": "2026-11-12T09:46:00.000Z", "service_name": "web-gateway",
+                      "agent_name": RELEASE_AGENT, "trigger": "ERROR_RATE_HIGH", "action": "OBSERVE", "target": None},
+        payments: {"window_end": "2026-11-12T09:46:00.000Z", "service_name": "payments", "agent_name": HEALTH_AGENT,
+                   "trigger": "LATENCY_HIGH", "action": "ROLLBACK", "target": "2.9.4"},
+    }  # fmt: skip
+    tables = {evaluate.SERVICE_HEALTH: health, evaluate.ANSWER_KEY: [], **{t: [r] for t, r in rows.items()}}
+    monkeypatch.setattr(evaluate, "_read_table", lambda topic, creds, root, upsert=False: tables.get(topic))
+
+    def run(*argv):
+        evaluate.main(["--to", "2026-11-12T09:50:00Z", *argv])
+        return " ".join(capsys.readouterr().out.split())
+
+    dump = tmp_path / "decisions.jsonl"
+    both = run("--dump-decisions", str(dump))
+    assert f"{web_gateway} + {payments}: 2 decisions in the scored range (2 read in total)" in both
+    assert [r["service_name"] for r in map(json.loads, dump.read_text().splitlines())] == ["web-gateway", "payments"]
+    assert f"{payments}: 1 decisions in the scored range (1 read in total)" in run("--decisions-topic", payments)
+    listed = run("--decisions-topic", f"{payments}, {web_gateway}")
+    assert f"{payments} + {web_gateway}: 2 decisions in the scored range (2 read in total)" in listed
+
+    files = {topic: tmp_path / f"{topic}.jsonl" for topic in rows}
+    for topic, row in rows.items():
+        files[topic].write_text(json.dumps(row) + "\n")
+    offline = run("--decision-rows", ",".join(str(f) for f in files.values()))
+    assert "2 decisions in the scored range (2 read in total)" in offline
+    assert offline[offline.index("Agents") :] == both[both.index("Agents") :]
+
+
+def test_only_the_incidents_that_started_in_range_are_scored():
+    """As the detection half scores them: one before the range is no incident without a decision."""
+    before, inside = _inc("payments", 2), replace(_inc("payments", 40), incident_id="i2")
+    rep = _score([_dec("payments", 40)], _series("payments", 60), [before, inside], frm=T0 + 300)
+    assert [i.incident.incident_id for i in rep.incidents] == ["i2"]

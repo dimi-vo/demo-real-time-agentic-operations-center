@@ -1,11 +1,11 @@
 """`read_topic` and `latest_per_key`: reading an upsert table over Kafka as Flink reads it (D-076).
 
-The three decision tables are upsert tables. A record carries an Avro key (the table's primary
+The four decision tables are upsert tables. A record carries an Avro key (the table's primary
 key), a second record for a key replaces the first, and a tombstone (no value, what `uv run reset`
 writes) deletes its key. `read_topic(..., keys=True)` decodes every key and keeps tombstones as
 key-only records; `latest_per_key` folds them into the table's rows. The reading goes through a
 fake consumer (the network boundary) and the real Avro serializer and deserializer, against an
-in-memory Schema Registry holding the schemas Flink registers for `remediation_decisions`.
+in-memory Schema Registry holding the schemas Flink registers for `payments_decisions`.
 """
 
 from __future__ import annotations
@@ -21,15 +21,15 @@ from confluent_kafka.serialization import MessageField, SerializationContext
 
 from scripts.common.topic_reader import KAFKA_KEY, KAFKA_TIMESTAMP, TOMBSTONE, jsonable, latest_per_key, read_topic
 
-TOPIC = "remediation_decisions"
+TOPIC = "payments_decisions"
 _TS = {"type": "long", "logicalType": "local-timestamp-millis"}  # a TIMESTAMP(3) (D-027)
-# As Confluent Cloud registers them from sql/sink_remediation_decisions.sql: the key holds the
+# As Confluent Cloud registers them from sql/payments/04_create_table_payments_decisions.sql: the key holds the
 # primary key's columns, in order; the value every column ('value.fields-include' = 'all'). Only
 # the columns these tests read are in the value.
 NAMESPACE = "org.apache.flink.avro.generated.record"
-KEY_SCHEMA = {"type": "record", "name": "remediation_decisions_key", "namespace": NAMESPACE,
+KEY_SCHEMA = {"type": "record", "name": "payments_decisions_key", "namespace": NAMESPACE,
               "fields": [{"name": "window_end", "type": _TS}, {"name": "service_name", "type": "string"}]}  # fmt: skip
-VALUE_SCHEMA = {"type": "record", "name": "remediation_decisions_value", "namespace": NAMESPACE,
+VALUE_SCHEMA = {"type": "record", "name": "payments_decisions_value", "namespace": NAMESPACE,
                 "fields": [{"name": "window_end", "type": _TS}, {"name": "service_name", "type": "string"},
                            {"name": "agent_name", "type": "string"}, {"name": "action", "type": "string"}]}  # fmt: skip
 CARD = {k: "x" for k in ("AIOPS_KAFKA_BOOTSTRAP", "AIOPS_KAFKA_API_KEY", "AIOPS_KAFKA_API_SECRET",

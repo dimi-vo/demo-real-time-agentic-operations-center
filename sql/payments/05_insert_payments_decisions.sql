@@ -1,8 +1,8 @@
 -- 4.3 Every payments anomaly to the health agent. Lab 4.3 is two INSERTs, one per use case
--- (D-072): 4.3_insert_release_agent.sql for web-gateway's error-rate breaches, and this one for
--- every window the ARIMA detector flags on payments, in latency or in traffic. It reads
--- service_health, where only payments has rows, and no other INSERT reads it, so no window
--- reaches two agents.
+-- (D-072): web-gateway/05_insert_web_gateway_decisions.sql for web-gateway's error-rate breaches,
+-- and this one for every window the ARIMA detector flags on payments, in latency or in traffic. It
+-- reads service_health, where only payments has rows, and no other INSERT reads it, so no window
+-- reaches two agents. It writes payments_decisions, payments' own decisions table (D-091).
 --
 -- The trigger is worked out once, in the derived table, and goes both into the agent's input
 -- (the Trigger line) and into the trigger column. Traffic comes first: a window whose traffic
@@ -17,11 +17,11 @@
 -- has every forecast and bound set. The Target line is N/A unless the agent rolls back, which
 -- NULLIF turns into a null target.
 --
--- Same shape as 4.3_insert_release_agent.sql, which explains the rest: the filter sits below
--- the LATERAL join (one agent call per anomalous row), the table is read from the earliest
--- offset (a start replays up to 24 hours of anomalies through the model, D-071), and a failed
--- or out-of-set answer becomes INVALID.
-INSERT INTO `remediation_decisions`
+-- Same shape as web-gateway/05_insert_web_gateway_decisions.sql, which explains the rest: the
+-- filter sits below the LATERAL join (one agent call per anomalous row), the table is read from the
+-- earliest offset (a start replays up to 24 hours of anomalies through the model, D-071), and a
+-- failed or out-of-set answer becomes INVALID.
+INSERT INTO `payments_decisions`
 SELECT
   h.`window_end`,
   h.`service_name`,

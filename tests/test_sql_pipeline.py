@@ -14,10 +14,10 @@ columns in order and reading ticket_verdicts from the earliest offset. The respo
 the HIGH rows of ticket_triage.
 
 Section 6 (D-070) starts the same way with the critical filter (6.1), after a deduplication
-(D-088): 6.1 is two statements, the first from cve_scans into cve_findings, keeping the first
-report of each (repository, cve_id, package) by event_time and nothing else, the second from
-cve_findings into critical_cves, on the CVSS score alone (9.0 and above), each with its sink's
-columns in order and no hint. Its header opens the section.
+(D-088): 6.1 is two statements, one file each, the first from cve_scans into cve_findings,
+keeping the first report of each (repository, cve_id, package) by event_time and nothing else,
+the second from cve_findings into critical_cves, on the CVSS score alone (9.0 and above), each
+with its sink's columns in order and no hint. The first one's header opens the section.
 """
 
 import re
@@ -32,8 +32,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SQL = ROOT / "sql"
 
 # The error-rate threshold on web-gateway (D-067) and ARIMA on payments alone (D-068).
-ERROR_RATE_FILE = "2.2_service_error_rate.sql"
-HEALTH_FILE = "2.5_service_health.sql"
+ERROR_RATE_FILE = "02_insert_service_error_rate.sql"
+HEALTH_FILE = "02_insert_service_health.sql"
 LAB_FILES = (ERROR_RATE_FILE, HEALTH_FILE)
 ARIMA_FILTER = "WHERE m.service_name = 'payments'"
 
@@ -60,7 +60,7 @@ SERVICE_HEALTH_COLUMNS = (
     "detected_at",
 )  # fmt: skip
 
-# D-067, in the order of sql/web-gateway/sink_service_error_rate.sql.
+# D-067, in the order of sql/web-gateway/01_create_table_service_error_rate.sql.
 SERVICE_ERROR_RATE_COLUMNS = (
     "service_name", "window_start", "window_end",
     "traffic_count", "error_count", "error_rate", "error_status",
@@ -199,7 +199,7 @@ def test_service_health_columns_in_order():
 def test_service_health_ddl_declares_the_columns_in_order():
     """The INSERT is positional and several adjacent columns share a type, so the platform
     team's table must list the same 19 names in the same order as the query."""
-    ddl = _read("sink_service_health.sql")
+    ddl = _read("01_create_table_service_health.sql")
     declared = re.findall(r"^  `(\w+)` ", ddl, re.MULTILINE)
     assert tuple(declared) == SERVICE_HEALTH_COLUMNS
 
@@ -209,7 +209,7 @@ def test_detected_at_is_the_instant_of_the_verdict():
     workspace runs statements in the browser's time zone, so a cast to TIMESTAMP(3) would
     store local wall-clock time (seen live: an hour ahead on GMT+01:00). PROCTIME() is not
     supported on Confluent Cloud."""
-    text = _read("sink_service_health.sql")
+    text = _read("01_create_table_service_health.sql")
     ddl = _norm(text[text.index("CREATE TABLE") :])
     assert "`detected_at` TIMESTAMP_LTZ(3) NOT NULL" in ddl
     body = _norm(_body(HEALTH_FILE))
@@ -219,7 +219,7 @@ def test_detected_at_is_the_instant_of_the_verdict():
 
 def test_service_health_ddl_declares_both_status_columns_as_string():
     """A declared VARCHAR(n) would truncate; the query's CASE literals are VARCHAR(10) (D-025)."""
-    text = _read("sink_service_health.sql")
+    text = _read("01_create_table_service_health.sql")
     ddl = _norm(text[text.index("CREATE TABLE") :])
     assert "`latency_status` STRING NOT NULL" in ddl
     assert "`traffic_status` STRING NOT NULL" in ddl
@@ -227,7 +227,7 @@ def test_service_health_ddl_declares_both_status_columns_as_string():
 
 
 def test_service_health_ddl_is_append_only_and_can_be_emptied():
-    ddl = _read("sink_service_health.sql")
+    ddl = _read("01_create_table_service_health.sql")
     assert "CREATE TABLE IF NOT EXISTS `service_health`" in ddl
     assert "'changelog.mode' = 'append'" in ddl
     assert "'kafka.consumer.isolation-level' = 'read-uncommitted'" in ddl
@@ -267,7 +267,7 @@ def test_arima_covers_payments_only():
 
 
 def test_no_lab_runs_ml_detect_anomalies_on_web_gateway_or_checkout():
-    for path in sorted(SQL.rglob("2.*.sql")):
+    for path in sorted(SQL.glob("*/*_insert_*.sql")):
         body = _body(path.name)
         if "ML_DETECT_ANOMALIES" in body:
             assert ARIMA_FILTER in body and "web-gateway" not in body and "checkout" not in body, path.name
@@ -307,14 +307,14 @@ def test_service_error_rate_columns_in_order():
 
 
 def test_service_error_rate_ddl_declares_the_columns_in_order():
-    ddl = _read("sink_service_error_rate.sql")
+    ddl = _read("01_create_table_service_error_rate.sql")
     declared = re.findall(r"^  `(\w+)` ", ddl, re.MULTILINE)
     assert tuple(declared) == SERVICE_ERROR_RATE_COLUMNS
 
 
 def test_service_error_rate_ddl_types():
     """A declared VARCHAR(n) would truncate (D-025); detected_at is an instant (D-054)."""
-    text = _read("sink_service_error_rate.sql")
+    text = _read("01_create_table_service_error_rate.sql")
     ddl = _norm(text[text.index("CREATE TABLE") :])
     assert "`error_status` STRING NOT NULL" in ddl
     assert "`error_rate` DOUBLE" in ddl
@@ -335,11 +335,11 @@ def test_the_error_rate_verdict_is_stamped_like_service_health():
 # --- section 5: two classifier lanes, then the router (D-068, D-089) ----------------------
 
 CLASSIFIER_FILES = {
-    "5.1.2_insert_p1_ticket_classifier.sql": "`priority` = 'P1'",
-    "5.1.3_insert_non_p1_ticket_classifier.sql": "`priority` <> 'P1'",
+    "04_insert_ticket_verdicts_p1.sql": "`priority` = 'P1'",
+    "05_insert_ticket_verdicts_non_p1.sql": "`priority` <> 'P1'",
 }
-ROUTER_FILE = "5.2_ticket_triage_and_backlog.sql"
-RESPONDER_FILE = "5.3.1_insert_ticket_responder.sql"
+ROUTER_FILE = "08_insert_ticket_triage_and_backlog.sql"
+RESPONDER_FILE = "11_insert_checkout_decisions.sql"
 # Each router leg: its target and its filter, in the file's order (D-089 decision 6).
 ROUTER_LEGS = (("ticket_triage", "`severity` <> 'LOW'"), ("ticket_backlog", "`severity` = 'LOW'"))
 
@@ -386,7 +386,7 @@ def test_the_router_legs_read_ticket_verdicts_with_complementary_filters():
     for leg, (_, condition) in zip(_router_legs(), ROUTER_LEGS, strict=True):
         assert leg.endswith(f" FROM `ticket_verdicts` {EARLIEST} WHERE {condition};"), leg
         assert leg.count(" WHERE ") == 1 and "JOIN" not in leg and "AI_RUN_AGENT" not in leg
-    line = re.search(r"^\s+`severity` (.+)$", _read("sink_ticket_verdicts.sql"), re.MULTILINE).group(1)
+    line = re.search(r"^\s+`severity` (.+)$", _read("01_create_table_ticket_verdicts.sql"), re.MULTILINE).group(1)
     assert line.startswith("STRING NOT NULL ")
 
 
@@ -398,12 +398,12 @@ def test_the_router_names_each_sinks_columns_in_order():
     """An INSERT is positional, and nine of the ten columns are STRINGs, so a swap would go
     unnoticed. Each column is named bare, not `SELECT *`, so the lab shows what moves; the three
     ticket tables have one shape (decisions 10 and 12)."""
-    verdicts = _declared("sink_ticket_verdicts.sql")
+    verdicts = _declared("01_create_table_ticket_verdicts.sql")
     assert len(verdicts) == 10
     for leg, (table, _) in zip(_router_legs(), ROUTER_LEGS, strict=True):
         head = f"INSERT INTO `{table}` SELECT "
         selected = leg[len(head) : leg.index(" FROM `ticket_verdicts`")].split(", ")
-        assert selected == [f"`{c}`" for c in _declared(f"sink_{table}.sql")] == [f"`{c}`" for c in verdicts]
+        assert selected == [f"`{c}`" for c in _declared(f"*_create_table_{table}.sql")] == [f"`{c}`" for c in verdicts]
 
 
 def test_the_router_header_says_why_it_exists_and_how_to_start_clean():
@@ -417,7 +417,7 @@ def test_the_router_header_says_why_it_exists_and_how_to_start_clean():
         "the repo's first statement set",
         "every verdict lands in exactly one queue",
         "from the earliest offset (D-071)",
-        "`uv run reset --use-case checkout`, which deletes this statement too",
+        "`uv run reset`, which deletes this statement too",  # the plain reset: --use-case deletes none (D-090)
     ):
         assert point in header, point
 
@@ -431,13 +431,15 @@ def test_the_responder_reads_the_high_rows_the_router_sends_to_triage():
 
 # --- lab 6.1: keep each finding once, then route the critical ones (D-070, D-088) -----------
 
-FINDINGS_FILE = "6.1_cve_findings_and_critical_cves.sql"
+DEDUP_FILE = "02_insert_cve_findings.sql"  # lab 6.1's first statement (D-088)
+CRITICAL_FILE = "04_insert_critical_cves.sql"  # and its second (D-070)
 
 
-def _statements(name: str) -> list[str]:
-    """A sql/ file's statements, without its comment lines, each with whitespace normalized and
+def _statement(name: str) -> str:
+    """A sql/ file's one statement, without its comment lines, with whitespace normalized and
     ending in its semicolon."""
-    return [f"{statement.strip()};" for statement in _norm(_body(name)).split(";") if statement.strip()]
+    [statement] = [f"{s.strip()};" for s in _norm(_body(name)).split(";") if s.strip()]
+    return statement
 
 
 def _sink_columns(name: str) -> list[str]:
@@ -447,17 +449,17 @@ def _sink_columns(name: str) -> list[str]:
 
 
 def test_lab_6_1_is_the_deduplication_then_the_critical_filter():
-    # Two statements, run in order, one at a time, as 6.2's connection and tool.
-    dedup, critical = _statements(FINDINGS_FILE)
-    assert dedup.startswith("INSERT INTO `cve_findings` SELECT ")
-    assert critical.startswith("INSERT INTO `critical_cves` SELECT ")
+    # Two statements, one file each, run in order, one at a time, as 6.2's connection and tool.
+    assert DEDUP_FILE < CRITICAL_FILE
+    assert _statement(DEDUP_FILE).startswith("INSERT INTO `cve_findings` SELECT ")
+    assert _statement(CRITICAL_FILE).startswith("INSERT INTO `critical_cves` SELECT ")
 
 
 def test_the_deduplication_keeps_the_first_report_of_each_finding_and_nothing_else():
     """The key is (repository, cve_id, package), never cve_id alone: one CVE has a different answer
     in each repository. ASC on event_time, cve_scans' time attribute, keeps the first report and is
     what lets Confluent Cloud run it insert-only into the append-only cve_findings."""
-    dedup, _ = _statements(FINDINGS_FILE)
+    dedup = _statement(DEDUP_FILE)
     assert (
         " FROM ( SELECT *, ROW_NUMBER() OVER ( PARTITION BY `repository`, `cve_id`, `package` "
         "ORDER BY `event_time` ASC ) AS `rn` FROM `cve_scans` ) WHERE `rn` = 1;"
@@ -469,7 +471,7 @@ def test_the_deduplication_keeps_the_first_report_of_each_finding_and_nothing_el
 def test_the_critical_filter_reads_cve_findings_and_routes_on_the_score_alone():
     # CVSS's own "Critical" band, 9.0 and above, nothing else: no join, no second condition.
     # The finding sentence is for the security agent (6.3), not for a WHERE.
-    _, critical = _statements(FINDINGS_FILE)
+    critical = _statement(CRITICAL_FILE)
     assert critical.count(" WHERE ") == 1
     assert critical.endswith(" FROM `cve_findings` WHERE `cvss_score` >= 9.0;")
     assert "JOIN" not in critical
@@ -479,27 +481,28 @@ def test_both_statements_name_their_sinks_columns_in_order():
     """An INSERT is positional, and seven of the nine columns are STRINGs, so a swap (the two
     versions, say) would go unnoticed. Each column is named bare, not `SELECT *`; in the
     deduplication that also leaves `rn` out."""
-    dedup, critical = _statements(FINDINGS_FILE)
+    dedup, critical = _statement(DEDUP_FILE), _statement(CRITICAL_FILE)
     head = "INSERT INTO `cve_findings` SELECT "
-    assert dedup[len(head) : dedup.index(" FROM (")].split(", ") == _sink_columns("sink_cve_findings.sql")
+    assert dedup[len(head) : dedup.index(" FROM (")].split(", ") == _sink_columns("01_create_table_cve_findings.sql")
     head = "INSERT INTO `critical_cves` SELECT "
     selected = critical[len(head) : critical.index(" FROM `cve_findings`")].split(", ")
-    assert selected == _sink_columns("sink_critical_cves.sql")
+    assert selected == _sink_columns("03_create_table_critical_cves.sql")
 
 
 def test_lab_6_1_reads_from_the_tables_default_offset_with_no_hint():
     # Both tables default to the earliest offset, so both statements replay the history with no
     # hint, and no hint sets a state time-to-live either: the deduplication remembers every
     # finding (spec decision 16). 6.4 replays from the earliest offset too (D-071).
-    body = _body(FINDINGS_FILE)
-    assert "/*+" not in body and "scan.startup.mode" not in body
-    for source in ("source_cve_scans.sql", "sink_cve_findings.sql"):
+    for name in (DEDUP_FILE, CRITICAL_FILE):
+        body = _body(name)
+        assert "/*+" not in body and "scan.startup.mode" not in body, name
+    for source in ("source_cve_scans.sql", "01_create_table_cve_findings.sql"):
         assert "'scan.startup.mode' = 'earliest-offset'" in _read(source), source
 
 
 def test_lab_6_1_opens_section_6_and_says_why_it_deduplicates():
     # 6.2's header leaves the section to this one (tests/test_patch_agent.py).
-    header = [line for line in _read(FINDINGS_FILE).splitlines() if line.startswith("--")]
+    header = [line for line in _read(DEDUP_FILE).splitlines() if line.startswith("--")]
     assert header[0].startswith('-- 6.1 Section 6, "A third architecture: code security incidents"')
     text = _norm(" ".join(line.removeprefix("--") for line in header))
     for point in (
@@ -508,6 +511,9 @@ def test_lab_6_1_opens_section_6_and_says_why_it_deduplicates():
         "about 10 s",  # the watermark wait (spec decision 15)
         "no state time-to-live",
         "Run the two statements in order, one at a time",
-        "`uv run reset --use-case code-security`, then both statements again",
+        "`uv run reset`, then both statements again",  # the plain reset: --use-case deletes none (D-090)
     ):
         assert point in text, point
+    # The filter's file is lab 6.1 too, and leaves the section to the deduplication's.
+    header = [line for line in _read(CRITICAL_FILE).splitlines() if line.startswith("--")]
+    assert header[0].startswith("-- 6.1 ") and not any("Section 6" in line for line in header)

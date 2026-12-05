@@ -13,7 +13,7 @@
 -- everything that should reach its use case's decisions table, with the action it should get
 -- there. That is every injected incident (web-gateway and payments), every truly HIGH ticket
 -- (at any priority, D-089) and every critical finding (CVSS 9.0 or more), PATCH and DISMISS
--- alike, since each one reaches patch_decisions.
+-- alike, since each one reaches code_security_decisions.
 --
 -- Anomalies only, so a record's absence says the item is a negative: a ticket with no record
 -- is LOW, and a finding with no record is not critical (which cve_scans shows too). The
@@ -52,10 +52,8 @@ CREATE TABLE IF NOT EXISTS `answer_key` (
 DISTRIBUTED INTO 1 BUCKETS
 WITH (
   'changelog.mode' = 'append',
-  'connector' = 'confluent',
   'kafka.cleanup-policy' = 'delete',
   'kafka.consumer.isolation-level' = 'read-uncommitted',
-  'kafka.message-timestamp-type' = 'create-time',
   'kafka.retention.time' = '24 h',
   'scan.startup.mode' = 'earliest-offset',
   'value.format' = 'avro-registry'

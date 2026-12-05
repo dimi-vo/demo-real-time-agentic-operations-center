@@ -1,7 +1,7 @@
 -- 5.1 Every P1 ticket to the P1 ticket classifier, and its verdict into ticket_verdicts.
 --
 -- It reads support_tickets itself and keeps the P1s in a derived table below the LATERAL join,
--- the way 5.3.1_insert_ticket_responder.sql keeps the HIGH verdicts, so the agent is called
+-- the way 11_insert_checkout_decisions.sql keeps the HIGH verdicts, so the agent is called
 -- once per P1, about 1.2 a minute once it has caught up, and a P2 or P3 ticket costs this lane
 -- no call. 5.1.3, the non-P1 lane, takes the other tickets, with the opposite filter, in a
 -- statement of its own: the P1s never wait behind the busier P2/P3 stream.
@@ -15,17 +15,16 @@
 -- verdicts to ticket_triage and the LOW ones to ticket_backlog. The seven ticket columns are
 -- copied as they came, so the router and the responder read one table without a join.
 --
--- The answer is parsed as in the 4.3 INSERTs (see 4.3_insert_release_agent.sql): severity is
--- the Severity line when the call succeeded and that line says HIGH or LOW, and INVALID
+-- The answer is parsed as in the 4.3 INSERTs (see web-gateway/05_insert_web_gateway_decisions.sql):
+-- severity is the Severity line when the call succeeded and that line says HIGH or LOW, and INVALID
 -- otherwise, so it is never null. raw_response always keeps the full answer.
--- CONCAT returns null when any argument is null, and the agent would get no ticket to read,
--- so the subject and the description fall back to N/A, as Last Change does in 4.3. The
--- generator always sets both, and the id, the source and the priority too.
+-- CONCAT returns null when any argument is null, and the agent would get no ticket to read, so the
+-- subject and the description fall back to N/A, as Last Change does in 4.3. The generator always
+-- sets both, and the id, the source and the priority too.
 --
--- Running it twice classifies every P1 twice. To start clean, run
--- `uv run reset --use-case checkout`: it deletes every checkout statement and drops the three
--- agents, so run 5.1.0 to 5.3.1 again in the order of their numbers, each agent before its
--- INSERT.
+-- Running it twice classifies every P1 twice. To start clean, run `uv run reset`: it deletes
+-- every lab statement and drops the agents, so run 5.1.0 to 5.3.1 again in the order of their
+-- numbers, each agent before its INSERT.
 INSERT INTO `ticket_verdicts`
 SELECT
   t.`event_time`, t.`ticket_id`, t.`source`, t.`service_name`, t.`priority`, t.`subject`, t.`description`,

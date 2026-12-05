@@ -34,7 +34,12 @@ from scripts.patchagent.reply import (
     format_reply,
 )
 
-LAB_62 = Path(__file__).resolve().parents[1] / "sql" / "code-security" / "6.2_patch_agent_tool.sql"
+# Lab 6.2, one statement per file: the connection, then the tool.
+CODE_SECURITY = Path(__file__).resolve().parents[1] / "sql" / "code-security"
+LAB_62 = (
+    CODE_SECURITY / "05_create_connection_patch_agent_connection.sql",
+    CODE_SECURITY / "06_create_tool_patch_agent_tool.sql",
+)
 LINE = "PATCH checkout CVE-2026-41234 urllib3 1.26.4 -> 1.26.18"
 PUBLIC_URL = "https://patch-demo.example.dev"
 STARTED = datetime(2026, 12, 8, 11, 42, 3, 120_000, tzinfo=timezone.utc)
@@ -313,8 +318,13 @@ def _options(statement: str) -> dict[str, str]:
     return dict(re.findall(r"'(\w+)' = '([^']*)'", statement))
 
 
+def _lab_62_text() -> str:
+    """Lab 6.2's two files, in order, as patch-agent prints them: a blank line between them."""
+    return "\n".join(path.read_text() for path in LAB_62)
+
+
 def test_lab_62_creates_the_connection_then_the_tool():
-    connection, tool = _statements(LAB_62.read_text())
+    [connection], [tool] = (_statements(path.read_text()) for path in LAB_62)
     assert connection.startswith("CREATE CONNECTION `patch_agent_connection`\nWITH (")
     assert _options(connection) == {
         "type": "a2a",
@@ -332,20 +342,22 @@ def test_lab_62_creates_the_connection_then_the_tool():
 
 
 def test_lab_62_has_no_apostrophe_outside_its_comments_and_its_quoted_values():
-    for statement in _statements(LAB_62.read_text()):
+    for statement in _statements(_lab_62_text()):
         assert "''" not in statement
         assert "'" not in re.sub(r"'[^'\n]*'", "", statement)
 
 
 def test_lab_62_names_the_placeholder_once_so_only_the_endpoint_is_filled_in():
-    assert LAB_62.read_text().count(PLACEHOLDER) == 1
+    assert _lab_62_text().count(PLACEHOLDER) == 1
+    assert PLACEHOLDER in LAB_62[0].read_text()  # the connection's endpoint
 
 
 def test_lab_62_opens_no_section_and_leaves_the_tunnel_as_a_todo():
-    header = [line for line in LAB_62.read_text().splitlines() if line.startswith("--")]
-    assert header[0].startswith("-- 6.2 ")
-    assert not any("Section 6" in line for line in header)  # lab 6.1 opens it
-    assert any("TODO (tunnel)" in line for line in header)
+    for path in LAB_62:
+        header = [line for line in path.read_text().splitlines() if line.startswith("--")]
+        assert header[0].startswith("-- 6.2 "), path.name
+        assert not any("Section 6" in line for line in header), path.name  # lab 6.1 opens it
+    assert any(line.startswith("-- TODO (tunnel)") for line in LAB_62[0].read_text().splitlines())
 
 
 # --- start-up -----------------------------------------------------------------------
@@ -359,7 +371,8 @@ def _start_output(public_url: str | None) -> str:
 
 @pytest.mark.parametrize("public_url", [PUBLIC_URL, f"{PUBLIC_URL}/"])
 def test_start_up_prints_lab_62_with_only_the_placeholder_replaced_by_the_public_url(public_url):
-    filled = LAB_62.read_text().replace(PLACEHOLDER, PUBLIC_URL)
+    """Both files, the connection then the tool, so a participant gets both statements."""
+    filled = _lab_62_text().replace(PLACEHOLDER, PUBLIC_URL)
     assert lab_sql(public_url) == filled
     printed = _start_output(public_url)
     assert filled in printed
@@ -368,7 +381,7 @@ def test_start_up_prints_lab_62_with_only_the_placeholder_replaced_by_the_public
 
 def test_without_a_public_url_start_up_warns_and_says_a_tunnel_is_needed():
     printed = _start_output(None)
-    assert LAB_62.read_text() in printed
+    assert _lab_62_text() in printed
     assert printed.index("Warning") < printed.index(PLACEHOLDER)
     assert "tunnel" in printed.split(PLACEHOLDER)[-1]
 

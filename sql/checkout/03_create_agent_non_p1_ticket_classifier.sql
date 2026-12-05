@@ -1,7 +1,7 @@
 -- 5.1 The second lane: the non-P1 ticket classifier, which decides how severe a P2 or P3 ticket
 -- really is.
 -- Input: one P2 or P3 support_tickets row, as text built by
--- 5.1.3_insert_non_p1_ticket_classifier.sql: the ticket id, source, priority, subject and
+-- 05_insert_ticket_verdicts_non_p1.sql: the ticket id, source, priority, subject and
 -- description.
 -- Output: the two labeled lines that INSERT parses, Severity (HIGH or LOW) and Reason, as the
 -- P1 classifier (5.1.0) answers.

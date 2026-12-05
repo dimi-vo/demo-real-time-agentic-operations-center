@@ -290,10 +290,10 @@ class Incident:
 
 @dataclass(frozen=True)
 class Decision:
-    """An agent's decision, as ops-sim reads it from `remediation_decisions` (D-065): plain
-    values, no Kafka or Avro types. `window_end` is in epoch seconds. No `target`: a resolved
-    bad deploy rolls back to its previous version whatever the agent named (`evaluate` scores
-    targets, D-045)."""
+    """An agent's decision, as ops-sim reads it from `web_gateway_decisions` or
+    `payments_decisions` (D-065, D-091): plain values, no Kafka or Avro types. `window_end` is in
+    epoch seconds. No `target`: a resolved bad deploy rolls back to its previous version whatever
+    the agent named (`evaluate` scores targets, D-045)."""
 
     service_name: str
     window_end: float

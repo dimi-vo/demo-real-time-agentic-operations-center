@@ -4,12 +4,12 @@ Every workshop topic has delete cleanup (the DDL in `sql/` sets it), so Kafka's
 delete-records call can move each partition's start offset up to its end. The topic,
 its schema subject and the table on top of it stay in place; only the records go.
 
-`reset` deletes the decisions in the three decision tables another way: it writes a tombstone
+`reset` deletes the decisions in the four decision tables another way: it writes a tombstone
 for every key (D-076). They are upsert tables, and Flink reads a tombstone as a DELETE of its
 key, so every statement downstream retracts that decision. Delete-records takes the records
 out of the log, but a statement that has already read them never hears of it and keeps
-counting them. `reset --use-case` tombstones one service's keys only where two use cases share a
-decision table (D-079), deciding by the key decoded with the topic's registered schema.
+counting them. Each use case has its own decision table (D-091), so `reset --use-case`
+tombstones every key of one table, as the plain `reset` does for all four.
 """
 
 from __future__ import annotations
@@ -18,18 +18,16 @@ import time
 import uuid
 from collections.abc import Collection
 
-from scripts.common.topic_reader import decode_key, schema_registry
-
 # The five topics the generator writes to (checkout's tickets since D-068, the scanner's
 # findings since D-070, and answer_key, the one answer key for every use case since D-076, which
-# replaced service_incidents, ticket_answer_key and cve_answer_key), and the ten the labs'
+# replaced service_incidents, ticket_answer_key and cve_answer_key), and the eleven the labs'
 # INSERTs write to (lab 2.2's error-rate rule, D-067; the ARIMA detection; the section 4 agents'
-# decisions; the two ticket classifiers' verdicts, lab 5.1's two lanes, and the two queues lab
-# 5.2's router fills from them, D-089, and lab 5.3's ticket decisions, D-073; lab 6.1's
-# findings, each kept once, D-088, and its critical findings, and lab 6.4's patch decisions,
-# D-070). The platform team's Terraform creates the sources, the decision topics and
-# PROGRESS_TOPIC below in every environment (D-050), and the intermediate topics only in demo/
-# (D-090).
+# decisions, one table per use case, D-091; the two ticket classifiers' verdicts, lab 5.1's two
+# lanes, and the two queues lab 5.2's router fills from them, D-089, and lab 5.3's ticket
+# decisions, D-073; lab 6.1's findings, each kept once, D-088, and its critical findings, and
+# lab 6.4's patch decisions, D-070). The platform team's Terraform creates the sources, the
+# decision topics and PROGRESS_TOPIC below in every environment (D-050), and the intermediate
+# topics only in demo/ (D-090).
 SOURCE_TOPICS = (
     "service_metrics",
     "service_deployments",
@@ -40,19 +38,21 @@ SOURCE_TOPICS = (
 OUTPUT_TOPICS = (
     "service_error_rate",
     "service_health",
-    "remediation_decisions",
+    "web_gateway_decisions",
+    "payments_decisions",
     "ticket_verdicts",
     "ticket_triage",
     "ticket_backlog",
-    "ticket_decisions",
+    "checkout_decisions",
     "cve_findings",
     "critical_cves",
-    "patch_decisions",
+    "code_security_decisions",
 )
-# The three output topics behind upsert tables, keyed by their leading columns (D-076): the
-# section 4 agents' decisions, lab 5.3's and lab 6.4's. `reset` tombstones them and empties only
-# the other seven; `reset-all` empties all ten, since it deletes every statement downstream too.
-DECISION_TOPICS = ("remediation_decisions", "ticket_decisions", "patch_decisions")
+# The four output topics behind upsert tables, keyed by their leading columns (D-076), one per
+# use case (D-091): the section 4 agents' decisions, web-gateway's and payments', lab 5.3's and
+# lab 6.4's. `reset` tombstones them and empties only the other seven; `reset-all` empties all
+# eleven, since it deletes every statement downstream too.
+DECISION_TOPICS = ("web_gateway_decisions", "payments_decisions", "checkout_decisions", "code_security_decisions")
 # The seven output topics between the inputs and the decision tables, in OUTPUT_TOPICS' order:
 # web-gateway's, payments', checkout's three and code-security's two. Only demo/ creates their
 # tables (D-090): a hackathon team designs its own, so the readiness check doesn't expect them,
@@ -130,15 +130,6 @@ def kafka_producer(card: dict):
     return Producer(_kafka_config(card))
 
 
-def key_deserializer(card: dict):
-    """An Avro deserializer that reads each key with the writer's schema, by the id in its bytes,
-    as `read_topic` does: what `tombstone_topics` decodes remediation_decisions' keys with to tell
-    web-gateway's decisions from payments' (D-079)."""
-    from confluent_kafka.schema_registry.avro import AvroDeserializer
-
-    return AvroDeserializer(schema_registry(card))
-
-
 def topic_names(card: dict) -> set[str]:
     """Every topic name in the card's cluster: what `reset --prefix` matches against (D-090)."""
     return set(kafka_admin(card).list_topics(timeout=30).topics)
@@ -187,24 +178,16 @@ def empty_topics(
     return problems
 
 
-def tombstone_topics(
-    card: dict, topics: tuple[str, ...] | list[str], heading: str, service_name: str | None = None
-) -> list[str]:
+def tombstone_topics(card: dict, topics: tuple[str, ...] | list[str], heading: str) -> list[str]:
     """Write a tombstone for every live key in each of `topics`, printing one line per topic.
 
     For the upsert tables in DECISION_TOPICS (D-076). A key is live when its latest record has
     a value. A key whose latest record is already a tombstone is skipped, so a second reset in a
     row writes nothing.
 
-    With `service_name`, only the keys whose `service_name` column is that one (`reset
-    --use-case`, D-079): web-gateway's and payments' agents both write remediation_decisions, keyed
-    (window_end, service_name). Every key read is decoded with the topic's registered schema before
-    anything is written, so a key that won't decode stops that topic with nothing tombstoned; each
-    tombstone still copies the raw key bytes.
-
     Returns the problems found (empty when all went well), as `empty_topics` does. A topic that
-    is missing is a problem, and so is a read that stops short of the end, a key that won't decode
-    or a tombstone that is not delivered."""
+    is missing is a problem, and so is a read that stops short of the end or a tombstone that is
+    not delivered."""
     problems: list[str] = []
     print(f"\n{heading}")
     admin = kafka_admin(card)
@@ -213,7 +196,6 @@ def tombstone_topics(
     except Exception as e:
         print(f"  Could not list topics: {e}")
         return [f"could not list topics ({e})"]
-    deserialize = key_deserializer(card) if service_name else None
     consumer = kafka_consumer(card)
     producer = kafka_producer(card)
     try:
@@ -224,7 +206,7 @@ def tombstone_topics(
                 continue
             try:
                 partitions = sorted(admin.list_topics(topic=topic, timeout=30).topics[topic].partitions)
-                problem = _tombstone_topic(consumer, producer, topic, partitions, service_name, deserialize)
+                problem = _tombstone_topic(consumer, producer, topic, partitions)
             except Exception as e:
                 print(f"  Topic {topic}: failed ({e})")
                 problem = f"could not tombstone {topic} ({e})"
@@ -236,30 +218,17 @@ def tombstone_topics(
     return problems
 
 
-def _tombstone_topic(
-    consumer, producer, topic: str, partitions: list[int], service_name: str | None = None, deserialize=None
-) -> str | None:
-    """Tombstone one topic's live keys, or with `service_name` that service's only, and print its
-    line; returns the problem, if any.
+def _tombstone_topic(consumer, producer, topic: str, partitions: list[int]) -> str | None:
+    """Tombstone one topic's live keys and print its line; returns the problem, if any.
 
     A read that doesn't reach the end tombstones nothing: a key the read missed could be live,
     and `reset` run again starts over, skipping what is already deleted. Each tombstone copies
     the raw key bytes, so nothing is serialized again, and goes to the partition its key's
-    records are in, whichever partitioner wrote them. A key is decoded only to choose."""
+    records are in, whichever partitioner wrote them."""
     latest, complete = _latest_records(consumer, topic, partitions)
     if not complete:
         print(f"  Topic {topic}: not read to its end within {TOMBSTONE_READ_SECONDS:.0f} s, so nothing was tombstoned")
         return f"could not read {topic} to its end"
-    others = 0
-    if service_name is not None:
-        # The deleted keys are decoded too, so "already were" counts this service's alone.
-        theirs = {
-            partition_key: has_value
-            for partition_key, has_value in latest.items()
-            if (decode_key(partition_key[1], topic, deserialize) or {}).get("service_name") == service_name
-        }
-        others = len(latest) - len(theirs)
-        latest = theirs
     # Counted from this topic's delivery reports: flush's return value counts the whole queue,
     # another topic's stragglers included.
     delivered: list[bool] = []
@@ -281,12 +250,7 @@ def _tombstone_topic(
         print(f"  Topic {topic}: {failed} of {len(live)} tombstone(s) not delivered{why}")
         return f"could not tombstone every key of {topic}"
     already = len(latest) - len(live)
-    whose = f" of {service_name}" if service_name is not None else ""
-    print(
-        f"  Topic {topic}: {len(live)} key(s){whose} tombstoned"
-        + (f", {already} already were" if already else "")
-        + (f", {others} of other services left alone" if others else "")
-    )
+    print(f"  Topic {topic}: {len(live)} key(s) tombstoned" + (f", {already} already were" if already else ""))
     return None
 
 
