@@ -58,6 +58,6 @@ WITH (
   'kafka.retention.time' = '24 h',
   'scan.startup.mode' = 'earliest-offset',
   'value.format' = 'avro-registry',
-  'value.fields-include' = 'all',
+  'value.fields-include' = 'all'
 );
 

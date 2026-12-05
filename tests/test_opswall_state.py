@@ -13,6 +13,7 @@ Today's wall is the demo view (D-090): every test builds its state in demo mode 
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from datetime import datetime, timezone
@@ -1565,7 +1566,10 @@ def test_the_two_classifier_lanes_tracks_are_assigned_apart():
 
 SECURITY = "Code security incidents"
 FT = NOW - 60  # a finding reported a minute ago
-REQUEST = "PATCH checkout CVE-2026-41234 urllib3 1.26.4 -> 1.26.18"
+# The security agent's request to the patch agent: one JSON object (D-092).
+REQUEST = ('{"repository":"checkout","cve_id":"CVE-2026-41234","package":"urllib3",'
+           '"installed_version":"1.26.4","fixed_version":"1.26.18"}')
+SUMMARY = "Patched CVE-2026-41234 in checkout: bumped urllib3 1.26.4 → 1.26.18"  # its reply's summary
 COMMIT = commit_for(REQUEST)
 PATCH_REASON = "urllib3 ships in the checkout runtime and the vulnerable code is called."
 # What lab 6.4 writes for a stopped patch agent (issue 02's step 5): the agent card fetch fails
@@ -1600,21 +1604,30 @@ def _critical(st, fid, at, t=FT, score=9.8):
 
 def _decision_record(fid, action="PATCH", status="PATCHED", reason=PATCH_REASON, started=None, finished=None,
                      commit="default", raw=None, t=FT):
-    """Lab 6.4's code_security_decisions record. A PATCHED one carries the patch agent's reply in its
-    Patch line, and the commit and times lab 6.4 parsed out of it."""
+    """Lab 6.4's code_security_decisions record. A PATCHED one's JSON answer carries the patch agent's
+    JSON reply as its patch, and the commit and times lab 6.4 read out of it (D-092)."""
     if commit == "default":
         commit = COMMIT if status == "PATCHED" else None
     if raw is None:
+        patch = None
         if status == "PATCHED":
-            reply = format_reply(REQUEST, datetime.fromtimestamp(started, tz=timezone.utc),
-                                 datetime.fromtimestamp(finished, tz=timezone.utc))
-            raw = f"Action: PATCH\nReason: {reason}\nPatch: {reply}"
-        else:
-            raw = f"Action: {action}\nReason: {reason}\nPatch: N/A"
+            patch = json.loads(format_reply(REQUEST, datetime.fromtimestamp(started, tz=timezone.utc),
+                                            datetime.fromtimestamp(finished, tz=timezone.utc)))
+        raw = _answer(action, reason, patch)
     return {"event_time": _dt(t), "finding_id": fid, "repository": "checkout", "cve_id": "CVE-2026-41234",
             "cvss_score": 9.8, "action": action, "reason": reason, "patch_status": status, "commit_sha": commit,
             "patch_started_at": None if started is None else _dt(started),
             "patch_finished_at": None if finished is None else _dt(finished), "raw_response": raw}
+
+
+def _answer(action, reason, patch):
+    """The security agent's answer: one JSON object on one line (D-092)."""
+    return json.dumps({"action": action, "reason": reason, "patch": patch}, ensure_ascii=False, separators=(",", ":"))
+
+
+def _failed_call(error):
+    """The patch the security agent writes when its call to the patch agent fails (D-092)."""
+    return {"summary": None, "commit": None, "started_at": None, "finished_at": None, "error": error}
 
 
 def _patch_decision(st, fid, at, **kw):
@@ -1664,13 +1677,11 @@ def test_a_patch_is_our_closed_bar_hatched_while_it_waits_with_the_external_bar_
         "track": 0, "split": False,  # it overlaps no other run (issue 13)
         "tone": "good",  # the label's colour, which the page no longer works out from the action (issue 13)
     }
-    reply = format_reply(REQUEST, datetime.fromtimestamp(FT + 3.1, tz=timezone.utc),
-                         datetime.fromtimestamp(FT + 9.1, tz=timezone.utc))
     assert external == {
         "key": "external@SCAN-000123", "lane": "external", "findingId": "SCAN-000123", "repository": "checkout",
         "cveId": "CVE-2026-41234", "cvssScore": 9.8, "start": pytest.approx(_tpos(FT + 3.1)),
         "end": pytest.approx(_tpos(FT + 9.1)), "open": False, "label": f"{COMMIT} in 6s",
-        "commit": COMMIT, "reply": reply,  # the Patch line: what the patch agent answered
+        "commit": COMMIT, "reply": SUMMARY,  # the patch agent's reply's summary, from the answer's patch
         "startedAt": pytest.approx(FT + 3.1), "finishedAt": pytest.approx(FT + 9.1),
         "duration": pytest.approx(6.0), "durationText": "6s",
         "track": 0, "split": False,  # our run's
@@ -1695,12 +1706,12 @@ def test_a_dismiss_is_one_bar_and_no_external_one():
 
 
 @pytest.mark.parametrize(("action", "status", "raw", "label", "outcome", "unreachable", "text"), [
-    # lab 6.4: a PATCH whose Patch line holds no commit
-    ("PATCH", "FAILED", "Action: PATCH\nReason: r\nPatch: FAILED, the call timed out", "Patch agent unreachable",
+    # lab 6.4: a PATCH whose patch holds no commit
+    ("PATCH", "FAILED", _answer("PATCH", "r", _failed_call("the call timed out")), "Patch agent unreachable",
      "Patch", True, "Action: Patch. No commit came back."),
     ("INVALID", "N/A", "I am not sure.", "Invalid answer", "Invalid", False, "No PATCH or DISMISS came back."),
     # Flink's error for a patch agent it could not reach, but not the whole answer: the agent answered
-    ("INVALID", "N/A", f"Action: unsure\nPatch: {A2A_ERROR}", "Invalid answer", "Invalid", False,
+    ("INVALID", "N/A", _answer("UNSURE", None, _failed_call(A2A_ERROR)), "Invalid answer", "Invalid", False,
      "No PATCH or DISMISS came back."),
 ])
 def test_a_failed_patch_and_an_invalid_answer_read_their_words(action, status, raw, label, outcome, unreachable,
@@ -1747,7 +1758,7 @@ def test_a_patch_agent_behind_a_dead_tunnel_reads_patch_agent_unreachable():
     _cve_truth(st, "SCAN-000121", "PATCH")
     _critical(st, "SCAN-000121", at=FT + 1)
     _patch_decision(st, "SCAN-000121", at=FT + 3, action="PATCH", status="FAILED", reason="r",
-                    raw="Action: PATCH\nReason: r\nPatch: FAILED, the patch agent could not be reached")
+                    raw=_answer("PATCH", "r", _failed_call("the patch agent could not be reached")))
     row = _sec(st)
     [run] = row["runs"]
     assert (run["label"], run["unreachable"], run["action"]) == ("Patch agent unreachable", True, "PATCH")
@@ -1792,9 +1803,29 @@ def test_the_external_bar_appears_only_once_our_agent_has_answered():
 def test_an_external_bar_needs_both_times():
     st = OpsWallState()
     _critical(st, "SCAN-000129", at=FT + 1)
-    _patch_decision(st, "SCAN-000129", at=FT + 12, started=FT + 3, finished=None, raw="Action: PATCH\nPatch: odd")
+    _patch_decision(st, "SCAN-000129", at=FT + 12, started=FT + 3, finished=None,
+                    raw=_answer("PATCH", None, {"summary": "odd"}))
     [run] = _sec(st)["runs"]
     assert (run["lane"], run["label"], run["waitFrom"]) == ("security-agent", "Patched in 11s", None)
+
+
+@pytest.mark.parametrize(("raw", "reply"), [
+    (_answer("PATCH", "r", {"summary": SUMMARY, "commit": COMMIT, "error": None}), SUMMARY),
+    (_answer("PATCH", "r", _failed_call("the call timed out")), "FAILED: the call timed out"),
+    (_answer("PATCH", "r", None), None),
+    (_answer("PATCH", "r", _failed_call(None)), None),
+    ("```json\n" + _answer("PATCH", "r", {"summary": SUMMARY}) + "\n```", SUMMARY),  # fence stripped, as 6.4
+    ('["PATCH"]', None),
+    (A2A_ERROR, None),
+], ids=["a reply", "a failed call", "no patch", "a failure without why", "fenced", "no object", "flink error"])
+def test_the_external_bar_shows_the_patch_agents_summary_or_why_the_call_failed(raw, reply):
+    # D-092: the reply on the external bar is the answer's patch's summary, or FAILED and its error
+    # when the summary is null, or nothing. The bar itself comes from lab 6.4's columns.
+    st = OpsWallState()
+    _critical(st, "SCAN-000131", at=FT + 1)
+    _patch_decision(st, "SCAN-000131", at=FT + 12, started=FT + 3, finished=FT + 9, raw=raw)
+    _, external = _sec(st)["runs"]
+    assert external["reply"] == reply
 
 
 def test_the_hatch_is_the_part_of_our_bar_the_patch_covers():

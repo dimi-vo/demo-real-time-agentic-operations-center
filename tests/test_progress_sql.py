@@ -136,10 +136,11 @@ def _quoted(text: str) -> list[str]:
 
 
 def _actions_written(insert_file: str) -> set[str]:
-    """The actions a lab INSERT can write besides INVALID: the list its Action line is checked
-    against."""
+    """The actions a lab INSERT can write besides INVALID: the list its parsed `action` is checked
+    against (D-092)."""
     sql = read(insert_file)
-    return set(_quoted(re.search(r"1\)\)\)\s+IN \(([^)]*)\)", sql[sql.index("INSERT INTO") :]).group(1)))
+    allowed = re.search(r"`action` IN \(([^)]*)\)", sql[sql.index("INSERT INTO") :])
+    return set(_quoted(allowed.group(1)))
 
 
 def _can_hold(*tables: str) -> set[str]:

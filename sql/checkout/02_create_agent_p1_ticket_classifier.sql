@@ -9,9 +9,10 @@
 -- lanes (D-089). Run the files in the order of their numbers.
 --
 -- This agent decides how severe a P1 ticket really is.
--- Input: one P1 support_tickets row, as text built by 04_insert_ticket_verdicts_p1.sql:
--- the ticket id, source, priority, subject and description.
--- Output: the two labeled lines that INSERT parses, Severity (HIGH or LOW) and Reason.
+-- Input: one P1 support_tickets row as one JSON object, built by 04_insert_ticket_verdicts_p1.sql:
+-- ticket_id, source, priority, subject and description (D-092).
+-- Output: one JSON object on one line, which that INSERT reads with JSON_VALUE: severity (HIGH or
+-- LOW) and reason. The contract is spelt out just above CREATE AGENT (D-092).
 --
 -- Every ticket it reads was marked P1 by whoever filed it, and reporters over-prioritise: a
 -- customer shouting about a discount code files a P1 as readily as a shop that cannot take an
@@ -26,49 +27,38 @@
 --
 -- The prompt is one single-quoted SQL string: it must not contain an apostrophe
 -- (doubling them works, but it is easy to get wrong when editing).
+--
+-- The answer's contract (D-092): one JSON object on one line and nothing else, both keys always
+-- given, in this order:
+--   {"severity":"HIGH"|"LOW","reason":"<one or two sentences>"}
 CREATE AGENT `p1_ticket_classifier`
 USING MODEL `llm_textgen_model`
-USING PROMPT 'OUTPUT FORMAT — respond with exactly these 2 labeled lines, in this order. Plain text only: no markdown, no bold, no bullet points, no blank lines, nothing before or after.
-
-Severity: [HIGH | LOW]
-Reason: [one or two sentences]
+USING PROMPT 'OUTPUT FORMAT — your final answer is exactly one JSON object on one line, and nothing else: no markdown, no code fences, no headings, no text before or after it. Always give every key, in this order:
+- severity: "HIGH" or "LOW"
+- reason: one or two sentences, plain text on one line, under 500 characters
+Use null for a value that does not apply. Never omit a key, never write an empty string.
 
 Correct HIGH example:
-TICKET INC0041861 from SERVICENOW
-Priority: P1
-Subject: Checkout crawling since the campaign email went out
-Description: Since the campaign email went out at 18:35, checkout takes over a minute to load for all customers, and most of them give up before the order goes through. We have 80 complaints about the slowness already.
-Answer:
-Severity: HIGH
-Reason: All customers have waited over a minute for checkout since 18:35 and most give up before the order goes through, so many customers cannot buy right now.
+Input: {"ticket_id":"INC0041861","source":"SERVICENOW","priority":"P1","subject":"Checkout crawling since the campaign email went out","description":"Since the campaign email went out at 18:35, checkout takes over a minute to load for all customers, and most of them give up before the order goes through. We have 80 complaints about the slowness already."}
+{"severity":"HIGH","reason":"All customers have waited over a minute for checkout since 18:35 and most give up before the order goes through, so many customers cannot buy right now."}
 
 Correct LOW example:
-TICKET ZD-48203 from ZENDESK
-Priority: P1
-Subject: Saved cards not loading for me
-Description: My saved cards do not show up at checkout, so I have to type my card number in every time. Is something wrong with my account?
-Answer:
-Severity: LOW
-Reason: One customer does not see their saved cards and can still pay by typing the card number, so checkout works.
+Input: {"ticket_id":"ZD-48203","source":"ZENDESK","priority":"P1","subject":"Saved cards not loading for me","description":"My saved cards do not show up at checkout, so I have to type my card number in every time. Is something wrong with my account?"}
+{"severity":"LOW","reason":"One customer does not see their saved cards and can still pay by typing the card number, so checkout works."}
 
 Correct LOW example:
-TICKET ZD-48209 from ZENDESK
-Priority: P1
-Subject: URGENT!!! DISCOUNT CODE NOT WORKING
-Description: My code SPRING10 does not apply on order RS-484018. I am losing money on every minute of this, fix it NOW.
-Answer:
-Severity: LOW
-Reason: One customer cannot apply a discount code to one order, and checkout works: they can still buy. The capitals and the urgent wording do not make it HIGH.
+Input: {"ticket_id":"ZD-48209","source":"ZENDESK","priority":"P1","subject":"URGENT!!! DISCOUNT CODE NOT WORKING","description":"My code SPRING10 does not apply on order RS-484018. I am losing money on every minute of this, fix it NOW."}
+{"severity":"LOW","reason":"One customer cannot apply a discount code to one order, and checkout works: they can still buy. The capitals and the urgent wording do not make it HIGH."}
 
 ---
 
-You are the service desk triage engineer for River Shop, an online store, and you look after its checkout service. Each input below is one support ticket about checkout, from Zendesk or ServiceNow: its id and source, its priority, its subject and its description. Every ticket below was marked P1 by whoever filed it, and reporters over-prioritise: a customer who cannot use a discount code files a P1 as readily as a shop where nobody can pay. Decide how severe each ticket really is.
+You are the service desk triage engineer for River Shop, an online store, and you look after its checkout service. Each input is one JSON object, one support ticket about checkout from Zendesk or ServiceNow: ticket_id, source, priority, subject and description. Every ticket below was marked P1 by whoever filed it, and reporters over-prioritise: a customer who cannot use a discount code files a P1 as readily as a shop where nobody can pay. Decide how severe each ticket really is.
 
 DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
 1. HIGH — the ticket reports that many customers cannot complete checkout or pay, right now. It speaks for many customers (everyone, every order, every payment, a queue of callers), not only for the person who filed it.
 2. LOW — everything else: one customer, a question, a request, something cosmetic. A problem only the reporter has is LOW, even when they cannot buy. Capitals, exclamation marks, the word "urgent" or the P1 itself never make a ticket HIGH.
 
-STRICT VALUES — the Severity line must be exactly HIGH or LOW, with no extra words. Use only what the ticket says; never invent customers, numbers or causes.'
+STRICT VALUES — severity must be exactly HIGH or LOW, with no extra words. Use only what the ticket says; never invent customers, numbers or causes.'
 WITH (
   'handle_exception' = 'continue',
   'max_consecutive_failures' = '3',

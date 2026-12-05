@@ -23,37 +23,51 @@
 -- whatever the ticket's priority.
 --
 -- The columns, the parsing and the input are the P1 lane's
--- (04_insert_ticket_verdicts_p1.sql says why): severity is the Severity line when the call
--- succeeded and that line says HIGH or LOW, and INVALID otherwise, so it is never null;
--- raw_response always keeps the full answer; the subject and the description fall back to N/A,
--- since CONCAT returns null when any argument is null.
+-- (04_insert_ticket_verdicts_p1.sql says why): the ticket goes in as one JSON object, built with
+-- JSON_OBJECT, a null column as JSON null; a ```json code fence is stripped and the answer parsed
+-- once, with JSON_VALUE (D-092);
+-- severity is the parsed severity when the call succeeded, the answer is one JSON object and
+-- nothing else, and its severity is HIGH or LOW, and INVALID otherwise, so it is never null;
+-- raw_response always keeps the full answer.
 --
 -- Running it twice classifies every P2 and P3 twice. To start clean, run `uv run reset`: it
 -- deletes every lab statement and drops the agents, so run 5.1.0 to 5.3.1 again in the order
 -- of their numbers, each agent before its INSERT.
 INSERT INTO `ticket_verdicts`
 SELECT
-  t.`event_time`, t.`ticket_id`, t.`source`, t.`service_name`, t.`priority`, t.`subject`, t.`description`,
+  `event_time`, `ticket_id`, `source`, `service_name`, `priority`, `subject`, `description`,
   CASE
-    WHEN a.`agent_status` = 'SUCCESS'
-      AND UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Severity:\*{0,2}\s*([^\n]+)', 1)))
-          IN ('HIGH', 'LOW')
-      THEN UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Severity:\*{0,2}\s*([^\n]+)', 1)))
+    WHEN `is_valid` AND `severity` IN ('HIGH', 'LOW') THEN `severity`
     ELSE 'INVALID'
   END,
-  TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Reason:\*{0,2}\s*([\s\S]+?)$', 1)),
-  a.`agent_response`
+  `reason`,
+  `raw_response`
 FROM (
-  SELECT *
-  FROM `support_tickets` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
-  WHERE `priority` <> 'P1'
-) t,
-LATERAL TABLE(AI_RUN_AGENT(
-  'non_p1_ticket_classifier',
-  CONCAT(
-    'TICKET ', t.`ticket_id`, ' from ', t.`source`, '\n',
-    'Priority: ', t.`priority`, '\n',
-    'Subject: ', COALESCE(t.`subject`, 'N/A'), '\n',
-    'Description: ', COALESCE(t.`description`, 'N/A')
-  )
-)) AS a(`agent_status`, `agent_response`);
+  SELECT
+    r.`event_time`, r.`ticket_id`, r.`source`, r.`service_name`, r.`priority`, r.`subject`, r.`description`,
+    UPPER(TRIM(JSON_VALUE(r.`answer`, '$.severity'))) AS `severity`,
+    TRIM(JSON_VALUE(r.`answer`, '$.reason')) AS `reason`,
+    (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
+    r.`agent_response` AS `raw_response`
+  FROM (
+    SELECT
+      t.`event_time`, t.`ticket_id`, t.`source`, t.`service_name`, t.`priority`, t.`subject`, t.`description`,
+      a.`agent_status`, a.`agent_response`,
+      REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
+    FROM (
+      SELECT *
+      FROM `support_tickets` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+      WHERE `priority` <> 'P1'
+    ) t,
+    LATERAL TABLE(AI_RUN_AGENT(
+      'non_p1_ticket_classifier',
+      JSON_OBJECT(
+        KEY 'ticket_id' VALUE t.`ticket_id`,
+        KEY 'source' VALUE t.`source`,
+        KEY 'priority' VALUE t.`priority`,
+        KEY 'subject' VALUE t.`subject`,
+        KEY 'description' VALUE t.`description`
+      )
+    )) AS a(`agent_status`, `agent_response`)
+  ) r
+) p;

@@ -51,7 +51,7 @@ are:
 - **Target.** One free-text column (D-034). Only a `ROLLBACK` carries one, checked against
   the joined `service_health` (or `service_error_rate`) row, the input the agent answered
   (D-045): it should name that row's `previous_version`. Any other action should carry none:
-  both metric agents answer N/A on the Target line unless they roll back, since D-068 retired
+  both metric agents answer a null target unless they roll back (D-092), since D-068 retired
   the surges, and with them the scale-out and the replica count it carried.
 - **Context.** The decision rows hold no metrics, so the numbers the agent was given are read
   from the `service_health` (or `service_error_rate`) row with the same (service_name,

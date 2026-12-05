@@ -4165,6 +4165,13 @@ tunnel started before the apply, is the only one, and the shared root's Terrafor
 6.2's connection to it (`patch_agent_url`, `create_patch_agent_connection`): the code-security
 team runs only 6.2's `CREATE TOOL`, and no reset drops that connection there.
 
+**Amended by D-092.** The patch agent speaks JSON. The security agent sends
+`{"repository":…,"cve_id":…,"package":…,"installed_version":…,"fixed_version":…}`, not the
+`PATCH … -> …` line, and the reply is one JSON object (`summary`, `commit`, `started_at`,
+`finished_at`, `error`), the commit still 7 hex digits of the request's SHA-1. The `Patch:` line is
+gone: the security agent answers one JSON object and puts the reply, unchanged, under `patch`, and
+lab 6.4 reads the commit and both times with `JSON_VALUE` on `$.patch.*`, not with regexes.
+
 ### D-071 · DECISION · `uv run reset` empties the output topics for another try; every INSERT reads from the earliest offset
 **What.** Participants should be able to reset again and again while they improve their
 algorithms: the output topics emptied, the topics ops-sim writes left alone, and every
@@ -6225,3 +6232,144 @@ issue 02, 1411 after issues 03 and 04, 1425 with the numbered layout. `terraform
 Amends D-073 (section 4 no longer keeps one table), D-076 and D-079 (the per-service tombstone of
 the shared table is gone) and D-090 (`UseCase.shared` is gone; the counts). Renames, with no
 change of meaning, the tables of D-070 and D-089.
+
+### D-092 · DECISION · Agents answer one JSON object and take one; INSERTs parse with JSON_VALUE
+**What.** All six agents answered in labeled lines (`Action: …`, `Target: …`, `Severity: …`,
+`Reason: …`, `Patch: …`), and the six INSERTs that call `AI_RUN_AGENT` read them back with
+repeated `UPPER(TRIM(REGEXP_EXTRACT(...)))` chains. The security agent copied the patch agent's
+prose reply ("Patched … in commit e73f47b, started …Z, finished …Z") into its `Patch:` line,
+and lab 6.4 and the ops wall pulled the commit and the times out of it with more regexes
+(`scripts/patchagent/reply.py`'s `REPLY_*`, `scripts/opswall/state.py`'s `PATCH_LINE`). The patch
+agent read its one fixed request line with a regex too (`reply.REQUEST`). The inputs were built
+with `CONCAT` and `COALESCE(…,'N/A')`. `AI_RUN_AGENT` returns `ROW<status STRING, response
+STRING>` and `CREATE AGENT` has no output schema, so the format lives in the prompt and the
+parse in SQL. Spec: `.scratch/agent-json-output/spec.md`.
+**Options.** Decided with the user in a grilling session on 2026-12-05. The branches that
+mattered:
+- Parse in a view per agent, or in the INSERT. → In the INSERT: each agent feeds exactly one
+  statement, so a view would have one reader.
+- Tolerate an answer in a code fence or with text around it, or count it INVALID. → INVALID at
+  first, with no extraction regex (`REGEXP_EXTRACT(response, '(?s)(\{.*\})', 1)` was turned
+  down). The first live run fenced every answer (below), so a ```` ```json ```` fence is now
+  stripped with two `REPLACE`s, still no regex; any other text around the object stays INVALID,
+  the same path as a failed call.
+- Keep `'N/A'` for a missing input value, or let it through as JSON `null`. → `null`, Flink's
+  default for `JSON_OBJECT` (`NULL ON NULL`).
+- A `summary` key in the answers. → None: `reason` stays the only free text.
+- Rewrite the SQL evaluator in `tests/test_agent_sql.py` for `JSON_VALUE`, or drop it. → Drop it
+  and every test that ran it, the input and health-trigger ones included, with no replacement
+  for those; four static checks come in.
+- `ALTER AGENT` scripts and a cutover plan for live environments. → None: they are recreated.
+**Choice.** Every agent's final answer is exactly one JSON object on one line, and nothing else:
+no markdown, no code fence, no text before or after it. Keys in the order the lines had (the
+answer first, then `reason`), enumerations upper-case, `null` for what does not apply, never an
+omitted key or `""`. `reason` is one or two sentences on one line, under 500 characters. Each
+contract is a comment block just above its `CREATE AGENT`:
+
+| Agent | Keys, in order |
+|---|---|
+| `release_agent` | `action` (ROLLBACK or OBSERVE), `target` (the version, or null), `reason` |
+| `health_agent` | `action` (ROLLBACK, INVESTIGATE_UPSTREAM or OBSERVE), `target`, `reason` |
+| `p1_ticket_classifier`, `non_p1_ticket_classifier` | `severity` (HIGH or LOW), `reason` |
+| `ticket_responder` | `action` (ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM), `reason` |
+| `security_agent` | `action` (PATCH or DISMISS), `reason`, `patch` |
+
+`patch` is the patch agent's reply, copied unchanged as an object, after a successful tool call;
+`{"summary":null,"commit":null,"started_at":null,"finished_at":null,"error":"<a few words on
+why>"}` after a failed one; and `null` for a DISMISS, which calls nothing.
+- **The patch agent speaks JSON.** The request is
+  `{"repository":"payments","cve_id":"CVE-2026-46471","package":"jsonwebtoken","installed_version":"8.5.1","fixed_version":"9.0.0"}`,
+  copied from the security agent's input and read with `json.loads` (`parse_request`: exactly
+  those five string keys). Anything else is still patched, its text echoed in `summary`. The
+  reply is one compact line: `summary`, `commit`, `started_at`, `finished_at` and `error`,
+  always null in a reply, so `patch` has the same keys in every case. `commit` is still the first
+  7 hex digits of the request text's SHA-1, so the prompt's example commit is now `656f06c`. The
+  agent card's skill says it answers one JSON object, its example is the JSON request, and the
+  console prints the request and the reply as sent.
+- **Inputs are built with `JSON_OBJECT`.** The keys are the source column names, except the
+  computed `trigger`, `error_rate_pct` and `threshold_pct`, and two renames: the classifier's
+  `reason` goes to the responder as `classifier_said`, the scanner's `finding` to the security
+  agent as `scanner_said`. The same fields and rounding as before, numbers as JSON numbers.
+- **Prompts.** `OUTPUT FORMAT` still opens each prompt (the tftest checks it), and the block is
+  now the JSON contract. Example inputs and answers are one-line JSON: `Input: {…}`, then the
+  answer as the bare object, with no label, exactly as the agent must write it (the release and
+  health prompts still show no input). The rules name keys instead of
+  labels ("last_change is DEPLOY", "previous_version is not null", "copy previous_version into
+  target") and keep their meaning. The responder's "There is no Target line" is gone. The
+  security agent still calls the tool once, only on PATCH, and never invents a commit; it puts
+  the reply, unchanged, as `patch`.
+- **INSERTs parse once.** The innermost SELECT, `r`, holds the source and the `LATERAL
+  TABLE(AI_RUN_AGENT(...))` and strips a code fence once:
+  ``REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer` ``. The SELECT
+  above it, `p`, reads each field exactly once with `JSON_VALUE` on `answer`
+  (`UPPER(TRIM(…'$.action'))`, `TRIM(…'$.reason')`, `NULLIF(TRIM(…'$.target')), 'N/A')`,
+  `$.patch.commit`, `$.patch.started_at`, `$.patch.finished_at`), works out `(agent_status =
+  'SUCCESS' AND answer IS JSON OBJECT) AS is_valid`, and passes the response on unchanged as
+  `raw_response`. The outer SELECT holds only `CASE`, `TO_TIMESTAMP` and the parsed names. Sources, filters, hints, agent names and sink columns are
+  unchanged.
+- **Derived values keep their meaning.** `action` and `severity` are the parsed value when
+  `is_valid` and it is allowed, else `INVALID`. `patch_status` is `PATCHED` for a valid PATCH
+  with a commit, `FAILED` for any other valid PATCH, `N/A` otherwise. `patch_started_at` and
+  `patch_finished_at` go through `TO_TIMESTAMP` as before; `raw_response` keeps the full answer.
+- **The ops wall** shows `patch.summary` from `raw_response` (a ```` ```json ```` fence stripped
+  first, as in lab 6.4), or `FAILED: <error>` when
+  `summary` is null and `error` is set, else nothing. `CARD_FAILED_ANSWER` stays.
+- **Tests.** Four static checks: every example answer in a prompt is one JSON object with exactly
+  its contract's keys and an allowed value; every INSERT reads only `$.` paths of its agent's
+  contract; the patch agent's reply has exactly the keys under `$.patch` (and the failure
+  object's); every example input has exactly the keys its INSERT's `JSON_OBJECT` builds. The
+  patch agent and wall tests use JSON fixtures.
+- **Gone.** The evaluator; `reply.REQUEST`, `REPLY_COMMIT`, `REPLY_STARTED` and
+  `REPLY_FINISHED`; `PATCH_LINE` and `_patch_line`; every `REGEXP_EXTRACT` on an answer and
+  every `CONCAT` and `COALESCE(…,'N/A')` on an input. No `REGEXP` is left in `sql/`.
+**Why.** One format, read one way: the prompt names the keys, the INSERT reads each with one
+`JSON_VALUE`, and the patch agent's reply travels as an object, so no regex in SQL, the wall or
+the patch agent has to agree with a label in a prompt. The static checks hold the prompts, the
+INSERTs and the reply to the same keys.
+**Live, 2026-12-05.** The first run, payments alone: the health agent decided all three windows
+right (ROLLBACK to 2.9.325 for INC1927's bad deploy, INVESTIGATE_UPSTREAM twice for INC1929's
+drop) and wrapped every answer in a ```` ```json ```` fence despite the prompt, so all three were
+written INVALID with a null reason and target. Hence the fence strip above, in all six INSERTs
+and the wall. Three more anomalies (INC1935, INC1936, INC1939) were decided right too, and two of
+the answers began `Answer: {…}`: the model copied the label the prompts' examples put before
+each answer. So the examples now show the answer as the bare object, and the six agents are
+recreated. Of the first six live answers, none came back as the bare object (four fenced, two
+labelled); extracting from the first `{` to the last `}` was offered again as a safety net and
+not taken. Code-security, after the re-apply: all 21 findings decided right (14 PATCH, all bare
+JSON; 7 DISMISS), but three DISMISS answers began with a written analysis before the object and
+were INVALID, and in one of them (SCAN-010202, a dev dependency) the agent, by its own account,
+had called patch_agent_tool before deciding, then dismissed. The prompt now says to decide with
+the framework first and call the tool only after deciding PATCH, never to find out; only the
+security agent is recreated. A no-regex extraction from the first `{`
+(`REPLACE(SUBSTRING(response FROM POSITION('{' IN response)), '```', '')`), which would have
+saved the three, was offered and not taken.
+**Consequences.** An answer with any text around the object other than a ```` ```json ````
+fence is INVALID; the regexes found a label anywhere, markdown bold included. A live environment needs its six agents
+recreated: `uv run reset`, which drops them and deletes the statements, then a plain apply; or
+`uv run reset-all`, then an apply with `-replace` on the six `CREATE AGENT` statements (and lab
+6.2's connection and tool), as `terraform/demo/README.md` says under "Starting the demo over".
+The user runs the apply.
+**Not checked live.** `JSON_OBJECT`, `IS JSON OBJECT` and `JSON_VALUE` on Confluent Cloud; how
+`JSON_OBJECT` writes a DOUBLE (`cvss_score`, which the examples show as `9.8`), a `ROUND(DOUBLE,
+0)` (probably `298.0`) and a CHAR literal; whether the other agents keep to one line with no
+more than a fence around it, and whether the security agent copies the reply object unchanged.
+The checklist, after the re-apply:
+1. For each of the six agent INSERTs, its SELECT alone with a `LIMIT` (10 rows, say), so the
+   agent is called a bounded number of times: the action or severity is in its set, `reason` is
+   filled, `target` only on a ROLLBACK, and for 6.4 a PATCH has `commit_sha` and both patch
+   times.
+2. The INVALID share of each decisions table and of `ticket_verdicts` once the INSERTs have
+   caught up, and `raw_response` of the INVALID rows.
+3. The agent runtime's system log table (Open Preview), its `MODEL_RESPONSE` rows, for answers
+   that broke the contract: a fence, text around the object, an omitted key.
+**Impact.** `sql/` (the six `CREATE AGENT` files and the six agent INSERTs, the comments of
+`08_create_table_code_security_decisions.sql`), `terraform/modules/workshop_stack/statements.tf`;
+`scripts/patchagent/` (`reply.py`, `app.py`, `executor.py`, `__init__.py`),
+`scripts/opswall/state.py`, the docstring of `scripts/evaluation/decisions.py`;
+`tests/test_agent_sql.py`, `test_patch_agent.py`, `test_opswall_state.py`,
+`test_opswall_ingest.py`, `test_progress_sql.py`; `all-sql-statements.txt`, regenerated from
+`sql/`, which also dropped the `'connector'` and `kafka.message-timestamp-type` options its table
+sections still had. `uv run pytest`: 1442 passed before, 1431 after issue 01, 1441 after issue 02,
+1452 after issues 03 and 04, each with the one `service_error_rate` failure that predates it.
+`terraform test`: `modules` 20.
+Amends D-070 (the patch agent's request and reply, the `Patch:` line and lab 6.4's parse).

@@ -1291,31 +1291,27 @@ resource "confluent_flink_statement" "create_release_agent" {
   statement = <<-EOT
     CREATE AGENT `release_agent`
     USING MODEL `llm_textgen_model`
-    USING PROMPT 'OUTPUT FORMAT — respond with exactly these 3 labeled lines, in this order. Plain text only: no markdown, no bold, no bullet points, no blank lines, nothing before or after.
-
-    Action: [ROLLBACK | OBSERVE]
-    Target: [the version to roll back to if ROLLBACK, otherwise N/A]
-    Reason: [one or two sentences]
+    USING PROMPT 'OUTPUT FORMAT — your final answer is exactly one JSON object on one line, and nothing else: no markdown, no code fences, no headings, no text before or after it. Always give every key, in this order:
+    - action: "ROLLBACK" or "OBSERVE"
+    - target: the version to roll back to, copied from previous_version, if action is ROLLBACK; otherwise null
+    - reason: one or two sentences, plain text on one line, under 500 characters
+    Use null for a value that does not apply. Never omit a key, never write an empty string.
 
     Correct ROLLBACK example:
-    Action: ROLLBACK
-    Target: 3.4.3
-    Reason: Web-gateway failed 206 of 500 requests in this window, an error rate of 41.2 percent against a threshold of 25 percent, and the current version went live 10 seconds ago. Returning to 3.4.3 is the fastest safe fix.
+    {"action":"ROLLBACK","target":"3.4.3","reason":"Web-gateway failed 206 of 500 requests in this window, an error rate of 41.2 percent against a threshold of 25 percent, and the current version went live 10 seconds ago. Returning to 3.4.3 is the fastest safe fix."}
 
     Correct OBSERVE example:
-    Action: OBSERVE
-    Target: N/A
-    Reason: Web-gateway failed 131 of 500 requests in this window, an error rate of 26.2 percent against a threshold of 25 percent, but the last deploy went live 41 minutes ago, so there is no recent release to roll back. Keep watching.
+    {"action":"OBSERVE","target":null,"reason":"Web-gateway failed 131 of 500 requests in this window, an error rate of 26.2 percent against a threshold of 25 percent, but the last deploy went live 41 minutes ago, so there is no recent release to roll back. Keep watching."}
 
     ---
 
-    You are the release reliability engineer on call for River Shop, an online store running three microservices on Kubernetes. The service you watch is web-gateway. Each input below is one 10-second window of web-gateway that has just breached a fixed threshold: at least 25 percent of its requests in the window failed (Trigger: ERROR_RATE_HIGH). Decide what the on-call team should do about the release.
+    You are the release reliability engineer on call for River Shop, an online store running three microservices on Kubernetes. The service you watch is web-gateway. Each input is one JSON object for one 10-second window of web-gateway that has just breached a fixed threshold: at least 25 percent of its requests in the window failed (trigger is ERROR_RATE_HIGH). Decide what the on-call team should do about the release.
 
     DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
-    1. ROLLBACK — only when ALL THREE hold: Last Change is DEPLOY, Seconds Since Deploy is less than 600, and Previous Version is not N/A. A deploy in the last ten minutes is the prime suspect for a burst of failing requests. Copy Previous Version into the Target line exactly as given.
+    1. ROLLBACK — only when ALL THREE hold: last_change is DEPLOY, seconds_since_deploy is less than 600, and previous_version is not null. A deploy in the last ten minutes is the prime suspect for a burst of failing requests. Copy previous_version into target exactly as given.
     2. OBSERVE — everything rule 1 does not cover: there was no deploy, the deploy is older than 600 seconds, or there is no previous version to return to. With no recent release to blame, there is nothing to roll back, so keep watching.
 
-    STRICT VALUES — the Action line must be exactly ROLLBACK or OBSERVE, with no extra words. The Target line is N/A unless the action is ROLLBACK. Use only the numbers given in the input; never invent a value, a version or a service name.'
+    STRICT VALUES — action must be exactly ROLLBACK or OBSERVE, with no extra words. target is null unless action is ROLLBACK. Use only the numbers given in the input; never invent a value, a version or a service name.'
     WITH (
       'handle_exception' = 'continue',
       'max_consecutive_failures' = '3',
@@ -1349,42 +1345,34 @@ resource "confluent_flink_statement" "create_health_agent" {
   statement = <<-EOT
     CREATE AGENT `health_agent`
     USING MODEL `llm_textgen_model`
-    USING PROMPT 'OUTPUT FORMAT — respond with exactly these 3 labeled lines, in this order. Plain text only: no markdown, no bold, no bullet points, no blank lines, nothing before or after.
-
-    Action: [ROLLBACK | INVESTIGATE_UPSTREAM | OBSERVE]
-    Target: [the version to roll back to if ROLLBACK, otherwise N/A]
-    Reason: [one or two sentences]
+    USING PROMPT 'OUTPUT FORMAT — your final answer is exactly one JSON object on one line, and nothing else: no markdown, no code fences, no headings, no text before or after it. Always give every key, in this order:
+    - action: "ROLLBACK", "INVESTIGATE_UPSTREAM" or "OBSERVE"
+    - target: the version to roll back to, copied from previous_version, if action is ROLLBACK; otherwise null
+    - reason: one or two sentences, plain text on one line, under 500 characters
+    Use null for a value that does not apply. Never omit a key, never write an empty string.
 
     Correct ROLLBACK example:
-    Action: ROLLBACK
-    Target: 2.9.4
-    Reason: Payments latency is 893 ms against an expected 226 ms and the current version went live 10 seconds ago. Returning to 2.9.4 is the fastest safe fix.
+    {"action":"ROLLBACK","target":"2.9.4","reason":"Payments latency is 893 ms against an expected 226 ms and the current version went live 10 seconds ago. Returning to 2.9.4 is the fastest safe fix."}
 
     Correct INVESTIGATE_UPSTREAM example:
-    Action: INVESTIGATE_UPSTREAM
-    Target: N/A
-    Reason: Payments received 31 requests in this window against an expected 298, a collapse rather than a surge. Adding replicas cannot help when work is not arriving, so the caller has to be investigated.
+    {"action":"INVESTIGATE_UPSTREAM","target":null,"reason":"Payments received 31 requests in this window against an expected 298, a collapse rather than a surge. Adding replicas cannot help when work is not arriving, so the caller has to be investigated."}
 
     Correct OBSERVE example:
-    Action: OBSERVE
-    Target: N/A
-    Reason: Payments is at 374 requests per window against an expected 301 and an upper bound of 368, a marginal overshoot. No surge is expected, so more traffic than forecast is noise or the rebound after a drop, and there is no capacity action to take.
+    {"action":"OBSERVE","target":null,"reason":"Payments is at 374 requests per window against an expected 301 and an upper bound of 368, a marginal overshoot. No surge is expected, so more traffic than forecast is noise or the rebound after a drop, and there is no capacity action to take."}
 
     Correct OBSERVE example:
-    Action: OBSERVE
-    Target: N/A
-    Reason: Payments latency is 251 ms against an upper bound of 248 ms and the last deploy went live 41 minutes ago, so there is no recent release to roll back. A single window this close to the band is more likely to be noise than a real regression.
+    {"action":"OBSERVE","target":null,"reason":"Payments latency is 251 ms against an upper bound of 248 ms and the last deploy went live 41 minutes ago, so there is no recent release to roll back. A single window this close to the band is more likely to be noise than a real regression."}
 
     ---
 
-    You are the reliability engineer on call for River Shop, an online store running three microservices on Kubernetes. The service you watch is payments, which normally takes about 300 requests per window on 2 replicas. Each input below is one 10-second window of health data for payments that a trained statistical detector has just flagged (ML_DETECT_ANOMALIES, which compares the measured latency and request count with a forecast and a confidence band learned from the recent history of this service). The Trigger line says what was flagged. TRAFFIC_LOW means fewer requests than expected. TRAFFIC_HIGH means more requests than expected. LATENCY_HIGH means the average latency is above its band while the request count is not flagged, so this is not a load problem. No traffic surge is expected at River Shop: more requests than forecast are either noise or the rebound right after a drop, and there is no capacity action to take for them. Decide what the on-call team should do.
+    You are the reliability engineer on call for River Shop, an online store running three microservices on Kubernetes. The service you watch is payments, which normally takes about 300 requests per window on 2 replicas. Each input is one JSON object for one 10-second window of health data for payments that a trained statistical detector has just flagged (ML_DETECT_ANOMALIES, which compares the measured latency and request count with a forecast and a confidence band learned from the recent history of this service). trigger says what was flagged. TRAFFIC_LOW means fewer requests than expected. TRAFFIC_HIGH means more requests than expected. LATENCY_HIGH means the average latency is above its band while the request count is not flagged, so this is not a load problem. No traffic surge is expected at River Shop: more requests than forecast are either noise or the rebound right after a drop, and there is no capacity action to take for them. Decide what the on-call team should do.
 
     DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
     1. INVESTIGATE_UPSTREAM — the trigger is TRAFFIC_LOW. A collapse in requests means work is not arriving, so the caller or the upstream dependency has to be investigated, even when a deploy went live minutes ago.
-    2. ROLLBACK — the trigger is LATENCY_HIGH and ALL THREE hold: Last Change is DEPLOY, Seconds Since Deploy is less than 600, and Previous Version is not N/A. A deploy in the last ten minutes is the prime suspect for a latency regression. Copy Previous Version into the Target line exactly as given.
+    2. ROLLBACK — the trigger is LATENCY_HIGH and ALL THREE hold: last_change is DEPLOY, seconds_since_deploy is less than 600, and previous_version is not null. A deploy in the last ten minutes is the prime suspect for a latency regression. Copy previous_version into target exactly as given.
     3. OBSERVE — everything rules 1 and 2 do not cover: the trigger is TRAFFIC_HIGH, since more requests than forecast are noise or the rebound after a drop, not a load problem; or the trigger is LATENCY_HIGH and there was no deploy, the deploy is older than 600 seconds, or there is no previous version to return to. Keep watching.
 
-    STRICT VALUES — the Action line must be exactly ROLLBACK, INVESTIGATE_UPSTREAM or OBSERVE, with no extra words. The Target line is N/A unless the action is ROLLBACK. Use only the numbers given in the input; never invent a value, a version or a service name.'
+    STRICT VALUES — action must be exactly ROLLBACK, INVESTIGATE_UPSTREAM or OBSERVE, with no extra words. target is null unless action is ROLLBACK. Use only the numbers given in the input; never invent a value, a version or a service name.'
     WITH (
       'handle_exception' = 'continue',
       'max_consecutive_failures' = '3',
@@ -1419,38 +1407,51 @@ resource "confluent_flink_statement" "insert_release_agent" {
   statement = <<-EOT
     INSERT INTO `web_gateway_decisions`
     SELECT
-      h.`window_end`,
-      h.`service_name`,
+      `window_end`,
+      `service_name`,
       'release_agent',
       'ERROR_RATE_HIGH',
       CASE
-        WHEN a.`agent_status` = 'SUCCESS'
-          AND UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Action:\*{0,2}\s*([^\n]+)', 1)))
-              IN ('ROLLBACK', 'OBSERVE')
-          THEN UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Action:\*{0,2}\s*([^\n]+)', 1)))
+        WHEN `is_valid` AND `action` IN ('ROLLBACK', 'OBSERVE') THEN `action`
         ELSE 'INVALID'
       END,
-      NULLIF(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Target:\*{0,2}\s*([^\n]+)', 1)), 'N/A'),
-      TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Reason:\*{0,2}\s*([\s\S]+?)$', 1)),
-      a.`agent_response`
+      `target`,
+      `reason`,
+      `raw_response`
     FROM (
-      SELECT *
-      FROM `service_error_rate` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
-      WHERE `error_status` = 'HIGH'
-    ) h,
-    LATERAL TABLE(AI_RUN_AGENT(
-      'release_agent',
-      CONCAT(
-        'SERVICE ', h.`service_name`, '\n',
-        'Trigger: ERROR_RATE_HIGH\n',
-        'Error Rate: ', CAST(ROUND(h.`error_rate` * 100, 1) AS STRING), ' %',
-        '  Threshold: 25 %\n',
-        'Errors: ', CAST(h.`error_count` AS STRING), ' of ', CAST(h.`traffic_count` AS STRING), ' requests\n',
-        'Last Change: ', COALESCE(h.`last_change`, 'N/A'),
-        '  Seconds Since Deploy: ', CAST(h.`seconds_since_deploy` AS STRING), '\n',
-        'Previous Version: ', COALESCE(h.`previous_version`, 'N/A')
-      )
-    )) AS a(`agent_status`, `agent_response`);
+      SELECT
+        r.`window_end`, r.`service_name`,
+        UPPER(TRIM(JSON_VALUE(r.`answer`, '$.action'))) AS `action`,
+        NULLIF(TRIM(JSON_VALUE(r.`answer`, '$.target')), 'N/A') AS `target`,
+        TRIM(JSON_VALUE(r.`answer`, '$.reason')) AS `reason`,
+        (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
+        r.`agent_response` AS `raw_response`
+      FROM (
+        SELECT
+          h.`window_end`, h.`service_name`,
+          a.`agent_status`, a.`agent_response`,
+          REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
+        FROM (
+          SELECT *
+          FROM `service_error_rate` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+          WHERE `error_status` = 'HIGH'
+        ) h,
+        LATERAL TABLE(AI_RUN_AGENT(
+          'release_agent',
+          JSON_OBJECT(
+            KEY 'service_name' VALUE h.`service_name`,
+            KEY 'trigger' VALUE 'ERROR_RATE_HIGH',
+            KEY 'error_rate_pct' VALUE ROUND(h.`error_rate` * 100, 1),
+            KEY 'threshold_pct' VALUE 25,
+            KEY 'error_count' VALUE h.`error_count`,
+            KEY 'traffic_count' VALUE h.`traffic_count`,
+            KEY 'last_change' VALUE h.`last_change`,
+            KEY 'seconds_since_deploy' VALUE h.`seconds_since_deploy`,
+            KEY 'previous_version' VALUE h.`previous_version`
+          )
+        )) AS a(`agent_status`, `agent_response`)
+      ) r
+    ) p;
   EOT
 
   properties = {
@@ -1480,60 +1481,73 @@ resource "confluent_flink_statement" "insert_health_agent" {
   statement = <<-EOT
     INSERT INTO `payments_decisions`
     SELECT
-      h.`window_end`,
-      h.`service_name`,
+      `window_end`,
+      `service_name`,
       'health_agent',
-      h.`trigger`,
+      `trigger`,
       CASE
-        WHEN a.`agent_status` = 'SUCCESS'
-          AND UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Action:\*{0,2}\s*([^\n]+)', 1)))
-              IN ('ROLLBACK', 'INVESTIGATE_UPSTREAM', 'OBSERVE')
-          THEN UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Action:\*{0,2}\s*([^\n]+)', 1)))
+        WHEN `is_valid` AND `action` IN ('ROLLBACK', 'INVESTIGATE_UPSTREAM', 'OBSERVE') THEN `action`
         ELSE 'INVALID'
       END,
-      NULLIF(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Target:\*{0,2}\s*([^\n]+)', 1)), 'N/A'),
-      TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Reason:\*{0,2}\s*([\s\S]+?)$', 1)),
-      a.`agent_response`
+      `target`,
+      `reason`,
+      `raw_response`
     FROM (
       SELECT
-        `window_end`,
-        `service_name`,
-        `tier`,
-        `avg_latency_ms`,
-        `expected_latency_ms`,
-        `latency_upper_bound`,
-        `traffic_count`,
-        `expected_traffic_count`,
-        `traffic_lower_bound`,
-        `traffic_upper_bound`,
-        `last_change`,
-        `seconds_since_deploy`,
-        `previous_version`,
-        CASE
-          WHEN `traffic_status` = 'LOW' THEN 'TRAFFIC_LOW'
-          WHEN `traffic_status` = 'HIGH' THEN 'TRAFFIC_HIGH'
-          ELSE 'LATENCY_HIGH'
-        END AS `trigger`
-      FROM `service_health` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
-      WHERE `latency_status` = 'HIGH' OR `traffic_status` IN ('HIGH', 'LOW')
-    ) h,
-    LATERAL TABLE(AI_RUN_AGENT(
-      'health_agent',
-      CONCAT(
-        'SERVICE ', h.`service_name`, ' (', h.`tier`, ')\n',
-        'Trigger: ', h.`trigger`, '\n',
-        'Average Latency: ', CAST(ROUND(h.`avg_latency_ms`, 1) AS STRING), ' ms',
-        '  Expected: ', CAST(ROUND(h.`expected_latency_ms`, 1) AS STRING), ' ms',
-        '  Expected Upper Bound: ', CAST(ROUND(h.`latency_upper_bound`, 1) AS STRING), ' ms\n',
-        'Traffic Count: ', CAST(h.`traffic_count` AS STRING),
-        '  Expected Traffic Count: ', CAST(ROUND(h.`expected_traffic_count`, 0) AS STRING),
-        '  Expected Band: ', CAST(ROUND(h.`traffic_lower_bound`, 0) AS STRING),
-        ' to ', CAST(ROUND(h.`traffic_upper_bound`, 0) AS STRING), '\n',
-        'Last Change: ', COALESCE(h.`last_change`, 'N/A'),
-        '  Seconds Since Deploy: ', CAST(h.`seconds_since_deploy` AS STRING), '\n',
-        'Previous Version: ', COALESCE(h.`previous_version`, 'N/A')
-      )
-    )) AS a(`agent_status`, `agent_response`);
+        r.`window_end`, r.`service_name`, r.`trigger`,
+        UPPER(TRIM(JSON_VALUE(r.`answer`, '$.action'))) AS `action`,
+        NULLIF(TRIM(JSON_VALUE(r.`answer`, '$.target')), 'N/A') AS `target`,
+        TRIM(JSON_VALUE(r.`answer`, '$.reason')) AS `reason`,
+        (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
+        r.`agent_response` AS `raw_response`
+      FROM (
+        SELECT
+          h.`window_end`, h.`service_name`, h.`trigger`,
+          a.`agent_status`, a.`agent_response`,
+          REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
+        FROM (
+          SELECT
+            `window_end`,
+            `service_name`,
+            `tier`,
+            `avg_latency_ms`,
+            `expected_latency_ms`,
+            `latency_upper_bound`,
+            `traffic_count`,
+            `expected_traffic_count`,
+            `traffic_lower_bound`,
+            `traffic_upper_bound`,
+            `last_change`,
+            `seconds_since_deploy`,
+            `previous_version`,
+            CASE
+              WHEN `traffic_status` = 'LOW' THEN 'TRAFFIC_LOW'
+              WHEN `traffic_status` = 'HIGH' THEN 'TRAFFIC_HIGH'
+              ELSE 'LATENCY_HIGH'
+            END AS `trigger`
+          FROM `service_health` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+          WHERE `latency_status` = 'HIGH' OR `traffic_status` IN ('HIGH', 'LOW')
+        ) h,
+        LATERAL TABLE(AI_RUN_AGENT(
+          'health_agent',
+          JSON_OBJECT(
+            KEY 'service_name' VALUE h.`service_name`,
+            KEY 'tier' VALUE h.`tier`,
+            KEY 'trigger' VALUE h.`trigger`,
+            KEY 'avg_latency_ms' VALUE ROUND(h.`avg_latency_ms`, 1),
+            KEY 'expected_latency_ms' VALUE ROUND(h.`expected_latency_ms`, 1),
+            KEY 'latency_upper_bound' VALUE ROUND(h.`latency_upper_bound`, 1),
+            KEY 'traffic_count' VALUE h.`traffic_count`,
+            KEY 'expected_traffic_count' VALUE ROUND(h.`expected_traffic_count`, 0),
+            KEY 'traffic_lower_bound' VALUE ROUND(h.`traffic_lower_bound`, 0),
+            KEY 'traffic_upper_bound' VALUE ROUND(h.`traffic_upper_bound`, 0),
+            KEY 'last_change' VALUE h.`last_change`,
+            KEY 'seconds_since_deploy' VALUE h.`seconds_since_deploy`,
+            KEY 'previous_version' VALUE h.`previous_version`
+          )
+        )) AS a(`agent_status`, `agent_response`)
+      ) r
+    ) p;
   EOT
 
   properties = {
@@ -1562,47 +1576,32 @@ resource "confluent_flink_statement" "create_p1_ticket_classifier" {
   statement = <<-EOT
     CREATE AGENT `p1_ticket_classifier`
     USING MODEL `llm_textgen_model`
-    USING PROMPT 'OUTPUT FORMAT — respond with exactly these 2 labeled lines, in this order. Plain text only: no markdown, no bold, no bullet points, no blank lines, nothing before or after.
-
-    Severity: [HIGH | LOW]
-    Reason: [one or two sentences]
+    USING PROMPT 'OUTPUT FORMAT — your final answer is exactly one JSON object on one line, and nothing else: no markdown, no code fences, no headings, no text before or after it. Always give every key, in this order:
+    - severity: "HIGH" or "LOW"
+    - reason: one or two sentences, plain text on one line, under 500 characters
+    Use null for a value that does not apply. Never omit a key, never write an empty string.
 
     Correct HIGH example:
-    TICKET INC0041861 from SERVICENOW
-    Priority: P1
-    Subject: Checkout crawling since the campaign email went out
-    Description: Since the campaign email went out at 18:35, checkout takes over a minute to load for all customers, and most of them give up before the order goes through. We have 80 complaints about the slowness already.
-    Answer:
-    Severity: HIGH
-    Reason: All customers have waited over a minute for checkout since 18:35 and most give up before the order goes through, so many customers cannot buy right now.
+    Input: {"ticket_id":"INC0041861","source":"SERVICENOW","priority":"P1","subject":"Checkout crawling since the campaign email went out","description":"Since the campaign email went out at 18:35, checkout takes over a minute to load for all customers, and most of them give up before the order goes through. We have 80 complaints about the slowness already."}
+    {"severity":"HIGH","reason":"All customers have waited over a minute for checkout since 18:35 and most give up before the order goes through, so many customers cannot buy right now."}
 
     Correct LOW example:
-    TICKET ZD-48203 from ZENDESK
-    Priority: P1
-    Subject: Saved cards not loading for me
-    Description: My saved cards do not show up at checkout, so I have to type my card number in every time. Is something wrong with my account?
-    Answer:
-    Severity: LOW
-    Reason: One customer does not see their saved cards and can still pay by typing the card number, so checkout works.
+    Input: {"ticket_id":"ZD-48203","source":"ZENDESK","priority":"P1","subject":"Saved cards not loading for me","description":"My saved cards do not show up at checkout, so I have to type my card number in every time. Is something wrong with my account?"}
+    {"severity":"LOW","reason":"One customer does not see their saved cards and can still pay by typing the card number, so checkout works."}
 
     Correct LOW example:
-    TICKET ZD-48209 from ZENDESK
-    Priority: P1
-    Subject: URGENT!!! DISCOUNT CODE NOT WORKING
-    Description: My code SPRING10 does not apply on order RS-484018. I am losing money on every minute of this, fix it NOW.
-    Answer:
-    Severity: LOW
-    Reason: One customer cannot apply a discount code to one order, and checkout works: they can still buy. The capitals and the urgent wording do not make it HIGH.
+    Input: {"ticket_id":"ZD-48209","source":"ZENDESK","priority":"P1","subject":"URGENT!!! DISCOUNT CODE NOT WORKING","description":"My code SPRING10 does not apply on order RS-484018. I am losing money on every minute of this, fix it NOW."}
+    {"severity":"LOW","reason":"One customer cannot apply a discount code to one order, and checkout works: they can still buy. The capitals and the urgent wording do not make it HIGH."}
 
     ---
 
-    You are the service desk triage engineer for River Shop, an online store, and you look after its checkout service. Each input below is one support ticket about checkout, from Zendesk or ServiceNow: its id and source, its priority, its subject and its description. Every ticket below was marked P1 by whoever filed it, and reporters over-prioritise: a customer who cannot use a discount code files a P1 as readily as a shop where nobody can pay. Decide how severe each ticket really is.
+    You are the service desk triage engineer for River Shop, an online store, and you look after its checkout service. Each input is one JSON object, one support ticket about checkout from Zendesk or ServiceNow: ticket_id, source, priority, subject and description. Every ticket below was marked P1 by whoever filed it, and reporters over-prioritise: a customer who cannot use a discount code files a P1 as readily as a shop where nobody can pay. Decide how severe each ticket really is.
 
     DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
     1. HIGH — the ticket reports that many customers cannot complete checkout or pay, right now. It speaks for many customers (everyone, every order, every payment, a queue of callers), not only for the person who filed it.
     2. LOW — everything else: one customer, a question, a request, something cosmetic. A problem only the reporter has is LOW, even when they cannot buy. Capitals, exclamation marks, the word "urgent" or the P1 itself never make a ticket HIGH.
 
-    STRICT VALUES — the Severity line must be exactly HIGH or LOW, with no extra words. Use only what the ticket says; never invent customers, numbers or causes.'
+    STRICT VALUES — severity must be exactly HIGH or LOW, with no extra words. Use only what the ticket says; never invent customers, numbers or causes.'
     WITH (
       'handle_exception' = 'continue',
       'max_consecutive_failures' = '3',
@@ -1637,47 +1636,32 @@ resource "confluent_flink_statement" "create_non_p1_ticket_classifier" {
   statement = <<-EOT
     CREATE AGENT `non_p1_ticket_classifier`
     USING MODEL `llm_textgen_model`
-    USING PROMPT 'OUTPUT FORMAT — respond with exactly these 2 labeled lines, in this order. Plain text only: no markdown, no bold, no bullet points, no blank lines, nothing before or after.
-
-    Severity: [HIGH | LOW]
-    Reason: [one or two sentences]
+    USING PROMPT 'OUTPUT FORMAT — your final answer is exactly one JSON object on one line, and nothing else: no markdown, no code fences, no headings, no text before or after it. Always give every key, in this order:
+    - severity: "HIGH" or "LOW"
+    - reason: one or two sentences, plain text on one line, under 500 characters
+    Use null for a value that does not apply. Never omit a key, never write an empty string.
 
     Correct HIGH example:
-    TICKET INC0041893 from SERVICENOW
-    Priority: P3
-    Subject: Terms box at the last checkout step will not tick
-    Description: Sorry if someone already reported this. Since 12:15 the box to accept the terms at the last step of checkout will not tick, for everyone who has tried, our own staff included, and the Pay button stays off without it. Not sure it needs anyone today.
-    Answer:
-    Severity: HIGH
-    Reason: Since 12:15 nobody can tick the terms box, so the Pay button stays off for everyone and many customers cannot pay right now. The calm wording and the P3 do not make it LOW.
+    Input: {"ticket_id":"INC0041893","source":"SERVICENOW","priority":"P3","subject":"Terms box at the last checkout step will not tick","description":"Sorry if someone already reported this. Since 12:15 the box to accept the terms at the last step of checkout will not tick, for everyone who has tried, our own staff included, and the Pay button stays off without it. Not sure it needs anyone today."}
+    {"severity":"HIGH","reason":"Since 12:15 nobody can tick the terms box, so the Pay button stays off for everyone and many customers cannot pay right now. The calm wording and the P3 do not make it LOW."}
 
     Correct LOW example:
-    TICKET ZD-48236 from ZENDESK
-    Priority: P2
-    Subject: Card declined once by the payment provider
-    Description: My first payment for order RS-488204 was declined by the payment provider, and it went through when I tried the same card again a minute later. Is something wrong with my card?
-    Answer:
-    Severity: LOW
-    Reason: One customer had one payment declined and could pay on the second try, so checkout works. Naming the payment provider does not make it HIGH.
+    Input: {"ticket_id":"ZD-48236","source":"ZENDESK","priority":"P2","subject":"Card declined once by the payment provider","description":"My first payment for order RS-488204 was declined by the payment provider, and it went through when I tried the same card again a minute later. Is something wrong with my card?"}
+    {"severity":"LOW","reason":"One customer had one payment declined and could pay on the second try, so checkout works. Naming the payment provider does not make it HIGH."}
 
     Correct LOW example:
-    TICKET ZD-48240 from ZENDESK
-    Priority: P3
-    Subject: Delivery note box cuts my text short
-    Description: The delivery instructions box at checkout stops at 50 characters, so I could not fit both the gate code and the floor number. Could it take a little more?
-    Answer:
-    Severity: LOW
-    Reason: One customer wants room for a longer delivery note and could still buy, so checkout works.
+    Input: {"ticket_id":"ZD-48240","source":"ZENDESK","priority":"P3","subject":"Delivery note box cuts my text short","description":"The delivery instructions box at checkout stops at 50 characters, so I could not fit both the gate code and the floor number. Could it take a little more?"}
+    {"severity":"LOW","reason":"One customer wants room for a longer delivery note and could still buy, so checkout works."}
 
     ---
 
-    You are the service desk triage engineer for River Shop, an online store, and you look after its checkout service. Each input below is one support ticket about checkout, from Zendesk or ServiceNow: its id and source, its priority, its subject and its description. Every ticket below was filed as P2 or P3 by whoever filed it, and reporters sometimes file a real outage low: they word it calmly, or blame a provider and leave it at that. Decide how severe each ticket really is.
+    You are the service desk triage engineer for River Shop, an online store, and you look after its checkout service. Each input is one JSON object, one support ticket about checkout from Zendesk or ServiceNow: ticket_id, source, priority, subject and description. Every ticket below was filed as P2 or P3 by whoever filed it, and reporters sometimes file a real outage low: they word it calmly, or blame a provider and leave it at that. Decide how severe each ticket really is.
 
     DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
     1. HIGH — the ticket reports that many customers cannot complete checkout or pay, right now. It speaks for many customers (everyone, every order, every payment, a queue of callers), not only for the person who filed it. Calm wording, blaming a provider or the P2 or P3 itself never make a ticket LOW.
     2. LOW — everything else: one customer, a question, a request, something cosmetic. A problem only the reporter has is LOW, even when they cannot buy. A provider named in a ticket about one customer does not make it HIGH.
 
-    STRICT VALUES — the Severity line must be exactly HIGH or LOW, with no extra words. Use only what the ticket says; never invent customers, numbers or causes.'
+    STRICT VALUES — severity must be exactly HIGH or LOW, with no extra words. Use only what the ticket says; never invent customers, numbers or causes.'
     WITH (
       'handle_exception' = 'continue',
       'max_consecutive_failures' = '3',
@@ -1712,30 +1696,42 @@ resource "confluent_flink_statement" "insert_p1_ticket_classifier" {
   statement = <<-EOT
     INSERT INTO `ticket_verdicts`
     SELECT
-      t.`event_time`, t.`ticket_id`, t.`source`, t.`service_name`, t.`priority`, t.`subject`, t.`description`,
+      `event_time`, `ticket_id`, `source`, `service_name`, `priority`, `subject`, `description`,
       CASE
-        WHEN a.`agent_status` = 'SUCCESS'
-          AND UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Severity:\*{0,2}\s*([^\n]+)', 1)))
-              IN ('HIGH', 'LOW')
-          THEN UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Severity:\*{0,2}\s*([^\n]+)', 1)))
+        WHEN `is_valid` AND `severity` IN ('HIGH', 'LOW') THEN `severity`
         ELSE 'INVALID'
       END,
-      TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Reason:\*{0,2}\s*([\s\S]+?)$', 1)),
-      a.`agent_response`
+      `reason`,
+      `raw_response`
     FROM (
-      SELECT *
-      FROM `support_tickets` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
-      WHERE `priority` = 'P1'
-    ) t,
-    LATERAL TABLE(AI_RUN_AGENT(
-      'p1_ticket_classifier',
-      CONCAT(
-        'TICKET ', t.`ticket_id`, ' from ', t.`source`, '\n',
-        'Priority: ', t.`priority`, '\n',
-        'Subject: ', COALESCE(t.`subject`, 'N/A'), '\n',
-        'Description: ', COALESCE(t.`description`, 'N/A')
-      )
-    )) AS a(`agent_status`, `agent_response`);
+      SELECT
+        r.`event_time`, r.`ticket_id`, r.`source`, r.`service_name`, r.`priority`, r.`subject`, r.`description`,
+        UPPER(TRIM(JSON_VALUE(r.`answer`, '$.severity'))) AS `severity`,
+        TRIM(JSON_VALUE(r.`answer`, '$.reason')) AS `reason`,
+        (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
+        r.`agent_response` AS `raw_response`
+      FROM (
+        SELECT
+          t.`event_time`, t.`ticket_id`, t.`source`, t.`service_name`, t.`priority`, t.`subject`, t.`description`,
+          a.`agent_status`, a.`agent_response`,
+          REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
+        FROM (
+          SELECT *
+          FROM `support_tickets` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+          WHERE `priority` = 'P1'
+        ) t,
+        LATERAL TABLE(AI_RUN_AGENT(
+          'p1_ticket_classifier',
+          JSON_OBJECT(
+            KEY 'ticket_id' VALUE t.`ticket_id`,
+            KEY 'source' VALUE t.`source`,
+            KEY 'priority' VALUE t.`priority`,
+            KEY 'subject' VALUE t.`subject`,
+            KEY 'description' VALUE t.`description`
+          )
+        )) AS a(`agent_status`, `agent_response`)
+      ) r
+    ) p;
   EOT
 
   properties = {
@@ -1765,30 +1761,42 @@ resource "confluent_flink_statement" "insert_non_p1_ticket_classifier" {
   statement = <<-EOT
     INSERT INTO `ticket_verdicts`
     SELECT
-      t.`event_time`, t.`ticket_id`, t.`source`, t.`service_name`, t.`priority`, t.`subject`, t.`description`,
+      `event_time`, `ticket_id`, `source`, `service_name`, `priority`, `subject`, `description`,
       CASE
-        WHEN a.`agent_status` = 'SUCCESS'
-          AND UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Severity:\*{0,2}\s*([^\n]+)', 1)))
-              IN ('HIGH', 'LOW')
-          THEN UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Severity:\*{0,2}\s*([^\n]+)', 1)))
+        WHEN `is_valid` AND `severity` IN ('HIGH', 'LOW') THEN `severity`
         ELSE 'INVALID'
       END,
-      TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Reason:\*{0,2}\s*([\s\S]+?)$', 1)),
-      a.`agent_response`
+      `reason`,
+      `raw_response`
     FROM (
-      SELECT *
-      FROM `support_tickets` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
-      WHERE `priority` <> 'P1'
-    ) t,
-    LATERAL TABLE(AI_RUN_AGENT(
-      'non_p1_ticket_classifier',
-      CONCAT(
-        'TICKET ', t.`ticket_id`, ' from ', t.`source`, '\n',
-        'Priority: ', t.`priority`, '\n',
-        'Subject: ', COALESCE(t.`subject`, 'N/A'), '\n',
-        'Description: ', COALESCE(t.`description`, 'N/A')
-      )
-    )) AS a(`agent_status`, `agent_response`);
+      SELECT
+        r.`event_time`, r.`ticket_id`, r.`source`, r.`service_name`, r.`priority`, r.`subject`, r.`description`,
+        UPPER(TRIM(JSON_VALUE(r.`answer`, '$.severity'))) AS `severity`,
+        TRIM(JSON_VALUE(r.`answer`, '$.reason')) AS `reason`,
+        (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
+        r.`agent_response` AS `raw_response`
+      FROM (
+        SELECT
+          t.`event_time`, t.`ticket_id`, t.`source`, t.`service_name`, t.`priority`, t.`subject`, t.`description`,
+          a.`agent_status`, a.`agent_response`,
+          REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
+        FROM (
+          SELECT *
+          FROM `support_tickets` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+          WHERE `priority` <> 'P1'
+        ) t,
+        LATERAL TABLE(AI_RUN_AGENT(
+          'non_p1_ticket_classifier',
+          JSON_OBJECT(
+            KEY 'ticket_id' VALUE t.`ticket_id`,
+            KEY 'source' VALUE t.`source`,
+            KEY 'priority' VALUE t.`priority`,
+            KEY 'subject' VALUE t.`subject`,
+            KEY 'description' VALUE t.`description`
+          )
+        )) AS a(`agent_status`, `agent_response`)
+      ) r
+    ) p;
   EOT
 
   properties = {
@@ -1858,53 +1866,33 @@ resource "confluent_flink_statement" "create_ticket_responder" {
   statement = <<-EOT
     CREATE AGENT `ticket_responder`
     USING MODEL `llm_textgen_model`
-    USING PROMPT 'OUTPUT FORMAT — respond with exactly these 2 labeled lines, in this order. Plain text only: no markdown, no bold, no bullet points, no blank lines, nothing before or after.
-
-    Action: [ROLLBACK | SCALE_OUT | INVESTIGATE_UPSTREAM]
-    Reason: [one or two sentences]
-
-    There is no Target line: there is never a version or a replica count to give.
+    USING PROMPT 'OUTPUT FORMAT — your final answer is exactly one JSON object on one line, and nothing else: no markdown, no code fences, no headings, no text before or after it. Always give every key, in this order:
+    - action: "ROLLBACK", "SCALE_OUT" or "INVESTIGATE_UPSTREAM"
+    - reason: one or two sentences, plain text on one line, under 500 characters
+    Use null for a value that does not apply. Never omit a key, never write an empty string.
 
     Correct ROLLBACK example:
-    TICKET ZD-48244 from ZENDESK
-    Priority: P3
-    Subject: Tapping Pay in the app does nothing
-    Description: Since the app update went out at 06:45, tapping Pay in the River Shop app does nothing for anyone we have asked, so nobody can order from the app. The website still works, so I filed it low.
-    Classifier said: Since 06:45 tapping Pay does nothing for every app customer, so many customers cannot pay right now.
-    Answer:
-    Action: ROLLBACK
-    Reason: Paying in the app has failed for everyone since the app update went out at 06:45, so that release is the cause. Rolling it back is the fastest fix.
+    Input: {"ticket_id":"ZD-48244","source":"ZENDESK","priority":"P3","subject":"Tapping Pay in the app does nothing","description":"Since the app update went out at 06:45, tapping Pay in the River Shop app does nothing for anyone we have asked, so nobody can order from the app. The website still works, so I filed it low.","classifier_said":"Since 06:45 tapping Pay does nothing for every app customer, so many customers cannot pay right now."}
+    {"action":"ROLLBACK","reason":"Paying in the app has failed for everyone since the app update went out at 06:45, so that release is the cause. Rolling it back is the fastest fix."}
 
     Correct SCALE_OUT example:
-    TICKET INC0041864 from SERVICENOW
-    Priority: P1
-    Subject: Checkout times out during the flash sale
-    Description: Since the sale started at 14:10, checkout spins for a minute and then times out, for every customer we have talked to.
-    Classifier said: Checkout has timed out for every customer since 14:10, so many customers cannot buy right now.
-    Answer:
-    Action: SCALE_OUT
-    Reason: Checkout has been timing out for every customer since the flash sale started at 14:10, so it cannot keep up with the load. More capacity is the fastest fix.
+    Input: {"ticket_id":"INC0041864","source":"SERVICENOW","priority":"P1","subject":"Checkout times out during the flash sale","description":"Since the sale started at 14:10, checkout spins for a minute and then times out, for every customer we have talked to.","classifier_said":"Checkout has timed out for every customer since 14:10, so many customers cannot buy right now."}
+    {"action":"SCALE_OUT","reason":"Checkout has been timing out for every customer since the flash sale started at 14:10, so it cannot keep up with the load. More capacity is the fastest fix."}
 
     Correct INVESTIGATE_UPSTREAM example:
-    TICKET INC0041867 from SERVICENOW
-    Priority: P1
-    Subject: Payment provider rejecting every payment
-    Description: Since 11:30, every payment attempt comes back from the payment provider with error E2210, whatever the card. Customers reach the last step and cannot pay.
-    Classifier said: Every payment attempt has failed since 11:30 and customers cannot pay at the last step, so many customers cannot pay right now.
-    Answer:
-    Action: INVESTIGATE_UPSTREAM
-    Reason: Every payment since 11:30 comes back from the payment provider with error E2210, whatever the card, so the fault is at the provider and not in checkout. The provider has to be investigated first.
+    Input: {"ticket_id":"INC0041867","source":"SERVICENOW","priority":"P1","subject":"Payment provider rejecting every payment","description":"Since 11:30, every payment attempt comes back from the payment provider with error E2210, whatever the card. Customers reach the last step and cannot pay.","classifier_said":"Every payment attempt has failed since 11:30 and customers cannot pay at the last step, so many customers cannot pay right now."}
+    {"action":"INVESTIGATE_UPSTREAM","reason":"Every payment since 11:30 comes back from the payment provider with error E2210, whatever the card, so the fault is at the provider and not in checkout. The provider has to be investigated first."}
 
     ---
 
-    You are the incident commander for River Shop, an online store, and you own its checkout service. Each input below is one support ticket about checkout, from Zendesk or ServiceNow: its id and source, its priority, its subject, its description and what the classifier said. Each ticket below has already been classified high severity by a classifier, whose reason comes with it: many customers cannot complete checkout or pay, right now. Whatever priority its reporter gave it, it is an outage, and the priority never changes the fix. Recommend the one action that fixes it fastest.
+    You are the incident commander for River Shop, an online store, and you own its checkout service. Each input is one JSON object, one support ticket about checkout from Zendesk or ServiceNow: ticket_id, source, priority, subject, description and classifier_said, what the classifier said. Each ticket below has already been classified high severity by a classifier, whose reason comes with it: many customers cannot complete checkout or pay, right now. Whatever priority its reporter gave it, it is an outage, and the priority never changes the fix. Recommend the one action that fixes it fastest.
 
     DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
     1. ROLLBACK — the failure is tied to a release, an update, a deploy or a new version. Undoing the change is the fastest fix.
     2. SCALE_OUT — checkout is slow or timing out under heavy load: a sale, a campaign, a peak or a rush. More capacity is the fastest fix.
     3. INVESTIGATE_UPSTREAM — payments fail at a payment provider or a payment gateway. The fault is outside checkout, so the fix starts with the provider.
 
-    STRICT VALUES — the Action line must be exactly ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM, with no extra words. Use only what the ticket and the classifier say; never invent a cause, a version or a number.'
+    STRICT VALUES — action must be exactly ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM, with no extra words. Use only what the ticket and the classifier say; never invent a cause, a version or a number.'
     WITH (
       'handle_exception' = 'continue',
       'max_consecutive_failures' = '3',
@@ -1938,34 +1926,46 @@ resource "confluent_flink_statement" "insert_ticket_responder" {
   statement = <<-EOT
     INSERT INTO `checkout_decisions`
     SELECT
-      tr.`event_time`,
-      tr.`ticket_id`,
-      tr.`source`,
-      tr.`subject`,
+      `event_time`,
+      `ticket_id`,
+      `source`,
+      `subject`,
       CASE
-        WHEN a.`agent_status` = 'SUCCESS'
-          AND UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Action:\*{0,2}\s*([^\n]+)', 1)))
-              IN ('ROLLBACK', 'SCALE_OUT', 'INVESTIGATE_UPSTREAM')
-          THEN UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Action:\*{0,2}\s*([^\n]+)', 1)))
+        WHEN `is_valid` AND `action` IN ('ROLLBACK', 'SCALE_OUT', 'INVESTIGATE_UPSTREAM') THEN `action`
         ELSE 'INVALID'
       END,
-      TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Reason:\*{0,2}\s*([\s\S]+?)$', 1)),
-      a.`agent_response`
+      `reason`,
+      `raw_response`
     FROM (
-      SELECT *
-      FROM `ticket_triage` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
-      WHERE `severity` = 'HIGH'
-    ) tr,
-    LATERAL TABLE(AI_RUN_AGENT(
-      'ticket_responder',
-      CONCAT(
-        'TICKET ', tr.`ticket_id`, ' from ', tr.`source`, '\n',
-        'Priority: ', tr.`priority`, '\n',
-        'Subject: ', COALESCE(tr.`subject`, 'N/A'), '\n',
-        'Description: ', COALESCE(tr.`description`, 'N/A'), '\n',
-        'Classifier said: ', COALESCE(tr.`reason`, 'N/A')
-      )
-    )) AS a(`agent_status`, `agent_response`);
+      SELECT
+        r.`event_time`, r.`ticket_id`, r.`source`, r.`subject`,
+        UPPER(TRIM(JSON_VALUE(r.`answer`, '$.action'))) AS `action`,
+        TRIM(JSON_VALUE(r.`answer`, '$.reason')) AS `reason`,
+        (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
+        r.`agent_response` AS `raw_response`
+      FROM (
+        SELECT
+          tr.`event_time`, tr.`ticket_id`, tr.`source`, tr.`subject`,
+          a.`agent_status`, a.`agent_response`,
+          REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
+        FROM (
+          SELECT *
+          FROM `ticket_triage` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+          WHERE `severity` = 'HIGH'
+        ) tr,
+        LATERAL TABLE(AI_RUN_AGENT(
+          'ticket_responder',
+          JSON_OBJECT(
+            KEY 'ticket_id' VALUE tr.`ticket_id`,
+            KEY 'source' VALUE tr.`source`,
+            KEY 'priority' VALUE tr.`priority`,
+            KEY 'subject' VALUE tr.`subject`,
+            KEY 'description' VALUE tr.`description`,
+            KEY 'classifier_said' VALUE tr.`reason`
+          )
+        )) AS a(`agent_status`, `agent_response`)
+      ) r
+    ) p;
   EOT
 
   properties = {
@@ -2156,70 +2156,46 @@ resource "confluent_flink_statement" "create_security_agent" {
   statement = <<-EOT
     CREATE AGENT `security_agent`
     USING MODEL `llm_textgen_model`
-    USING PROMPT 'OUTPUT FORMAT — respond with exactly these 3 labeled lines, in this order. Plain text only: no markdown, no bold, no bullet points, no blank lines, nothing before or after.
-
-    Action: [PATCH | DISMISS]
-    Reason: [one or two sentences]
-    Patch: [the answer from patch_agent_tool, copied exactly | N/A]
+    USING PROMPT 'OUTPUT FORMAT — your final answer is exactly one JSON object on one line, and nothing else: no markdown, no code fences, no headings, no text before or after it. Always give every key, in this order:
+    - action: "PATCH" or "DISMISS"
+    - reason: one or two sentences, plain text on one line, under 500 characters
+    - patch: if action is PATCH, the JSON object patch_agent_tool replied, unchanged, or the failure object given under PATCH AGENT if the call failed; if action is DISMISS, null
+    Use null for a value that does not apply. Never omit a key, never write an empty string.
 
     Correct PATCH example:
-    FINDING SCAN-000142 in payments
-    CVE: CVE-2026-46471 (CVSS 9.8)
-    Package: jsonwebtoken 8.5.1, fixed in 9.0.0
-    Scanner said: The deployed payments service loads jsonwebtoken 8.5.1 at runtime, and the scanner traced a call path from a public endpoint to jwt.verify, which accepts tokens signed with the none algorithm.
-    You call patch_agent_tool with: PATCH payments CVE-2026-46471 jsonwebtoken 8.5.1 -> 9.0.0
-    patch_agent_tool replies: Patched CVE-2026-46471 in payments: bumped jsonwebtoken 8.5.1 → 9.0.0 in commit e73f47b, started 2026-11-20T09:14:02.480Z, finished 2026-11-20T09:14:08.915Z
-    Answer:
-    Action: PATCH
-    Reason: jsonwebtoken ships in the deployed payments service, and the scanner traced a call path from a public endpoint to the vulnerable jwt.verify, so the flaw can be reached in production.
-    Patch: Patched CVE-2026-46471 in payments: bumped jsonwebtoken 8.5.1 → 9.0.0 in commit e73f47b, started 2026-11-20T09:14:02.480Z, finished 2026-11-20T09:14:08.915Z
+    Input: {"finding_id":"SCAN-000142","repository":"payments","cve_id":"CVE-2026-46471","cvss_score":9.8,"package":"jsonwebtoken","installed_version":"8.5.1","fixed_version":"9.0.0","scanner_said":"The deployed payments service loads jsonwebtoken 8.5.1 at runtime, and the scanner traced a call path from a public endpoint to jwt.verify, which accepts tokens signed with the none algorithm."}
+    You call patch_agent_tool with: {"repository":"payments","cve_id":"CVE-2026-46471","package":"jsonwebtoken","installed_version":"8.5.1","fixed_version":"9.0.0"}
+    patch_agent_tool replies: {"summary":"Patched CVE-2026-46471 in payments: bumped jsonwebtoken 8.5.1 → 9.0.0","commit":"656f06c","started_at":"2026-11-20T09:14:02.480Z","finished_at":"2026-11-20T09:14:08.915Z","error":null}
+    {"action":"PATCH","reason":"jsonwebtoken ships in the deployed payments service, and the scanner traced a call path from a public endpoint to the vulnerable jwt.verify, so the flaw can be reached in production.","patch":{"summary":"Patched CVE-2026-46471 in payments: bumped jsonwebtoken 8.5.1 → 9.0.0","commit":"656f06c","started_at":"2026-11-20T09:14:02.480Z","finished_at":"2026-11-20T09:14:08.915Z","error":null}}
 
     Correct DISMISS example:
-    FINDING SCAN-000157 in checkout
-    CVE: CVE-2026-42817 (CVSS 9.1)
-    Package: jackson-databind 2.9.10.1, fixed in 2.9.10.8
-    Scanner said: jackson-databind 2.9.10.1 comes into checkout only as a dev dependency of its unit tests, and the production build leaves it out.
-    Answer:
-    Action: DISMISS
-    Reason: jackson-databind is only a dev dependency of the checkout unit tests, and the production build leaves it out, so the vulnerable code never runs in production.
-    Patch: N/A
+    Input: {"finding_id":"SCAN-000157","repository":"checkout","cve_id":"CVE-2026-42817","cvss_score":9.1,"package":"jackson-databind","installed_version":"2.9.10.1","fixed_version":"2.9.10.8","scanner_said":"jackson-databind 2.9.10.1 comes into checkout only as a dev dependency of its unit tests, and the production build leaves it out."}
+    {"action":"DISMISS","reason":"jackson-databind is only a dev dependency of the checkout unit tests, and the production build leaves it out, so the vulnerable code never runs in production.","patch":null}
 
     Correct DISMISS example:
-    FINDING SCAN-000163 in storefront-legacy
-    CVE: CVE-2026-43390 (CVSS 9.4)
-    Package: lodash 4.17.15, fixed in 4.17.21
-    Scanner said: storefront-legacy is archived and read-only, and nothing has been deployed from it since 2024, but its lock file still pins lodash 4.17.15.
-    Answer:
-    Action: DISMISS
-    Reason: storefront-legacy is archived and nothing has been deployed from it since 2024, so the lodash it pins runs nowhere.
-    Patch: N/A
+    Input: {"finding_id":"SCAN-000163","repository":"storefront-legacy","cve_id":"CVE-2026-43390","cvss_score":9.4,"package":"lodash","installed_version":"4.17.15","fixed_version":"4.17.21","scanner_said":"storefront-legacy is archived and read-only, and nothing has been deployed from it since 2024, but its lock file still pins lodash 4.17.15."}
+    {"action":"DISMISS","reason":"storefront-legacy is archived and nothing has been deployed from it since 2024, so the lodash it pins runs nowhere.","patch":null}
 
     Correct DISMISS example:
-    FINDING SCAN-000171 in web-gateway
-    CVE: CVE-2026-46471 (CVSS 9.6)
-    Package: jsonwebtoken 8.5.1, fixed in 9.0.0
-    Scanner said: web-gateway has jsonwebtoken 8.5.1 as a runtime dependency in production, but the scanner traced no code path that reaches jwt.verify, the function that accepts tokens signed with the none algorithm.
-    Answer:
-    Action: DISMISS
-    Reason: jsonwebtoken ships with web-gateway in production, but the scanner traced no code path that reaches the vulnerable jwt.verify, so the flaw cannot be triggered. The critical score and the flaw alone do not decide it.
-    Patch: N/A
+    Input: {"finding_id":"SCAN-000171","repository":"web-gateway","cve_id":"CVE-2026-46471","cvss_score":9.6,"package":"jsonwebtoken","installed_version":"8.5.1","fixed_version":"9.0.0","scanner_said":"web-gateway has jsonwebtoken 8.5.1 as a runtime dependency in production, but the scanner traced no code path that reaches jwt.verify, the function that accepts tokens signed with the none algorithm."}
+    {"action":"DISMISS","reason":"jsonwebtoken ships with web-gateway in production, but the scanner traced no code path that reaches the vulnerable jwt.verify, so the flaw cannot be triggered. The critical score and the flaw alone do not decide it.","patch":null}
 
     ---
 
-    You are the application security engineer for River Shop, an online store. A dependency scanner reports known vulnerabilities (CVEs) in the code repositories of the shop. Each input below is one finding: its id and repository, the CVE and its CVSS score, the vulnerable package with its installed version and the version that fixes it, and what the scanner said about where the package sits. Decide whether the finding is a real risk, and when it is, have the patch agent fix it.
+    You are the application security engineer for River Shop, an online store. A dependency scanner reports known vulnerabilities (CVEs) in the code repositories of the shop. Each input is one JSON object: finding_id, repository, cve_id, cvss_score, the vulnerable package with its installed_version and the fixed_version that fixes it, and scanner_said, what the scanner said about where the package sits. Decide whether the finding is a real risk, and when it is, have the patch agent fix it.
 
     DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
     1. PATCH — both of these hold: the vulnerable package ships in the runtime dependencies of a deployed service, and the scanner says the vulnerable code is used (it found calls to it, or a code path that reaches it).
     2. DISMISS — any of these holds: the package is only a development, test or build dependency; the repository is archived or not deployed; the scanner finds no call to the vulnerable code.
     The CVSS score is always critical here. It never decides on its own. Decide on what the scanner said.
 
-    PATCH AGENT — patch_agent_tool is an external agent that patches the package and answers with its commit. Use it only for PATCH:
-    - Call patch_agent_tool once, with exactly this line and nothing else, filled in from the finding: PATCH <repository> <cve_id> <package> <installed_version> -> <fixed_version>
-    - Wait for its answer, then copy that answer exactly into the Patch line: every word, number and symbol, on one line.
-    - If the call fails, write Patch: FAILED and a few words on why. Never write a commit the tool did not return.
-    - For DISMISS, never call the tool, and write Patch: N/A.
+    PATCH AGENT — patch_agent_tool is an external agent that patches the package and answers with its commit. Use it only for PATCH. Decide with the framework first, and call patch_agent_tool only after you have decided PATCH, never to find out:
+    - Call patch_agent_tool once, with exactly this JSON object and nothing else, each value copied from the input: {"repository":"<repository>","cve_id":"<cve_id>","package":"<package>","installed_version":"<installed_version>","fixed_version":"<fixed_version>"}
+    - Wait for its reply, one JSON object, then put that reply, unchanged, as the value of patch: every key and value as it came.
+    - If the call fails, put this failure object as the value of patch, with a few words on why in error: {"summary":null,"commit":null,"started_at":null,"finished_at":null,"error":"<a few words on why>"}. Never write a commit the tool did not return.
+    - For DISMISS, never call the tool, and patch is null.
 
-    STRICT VALUES — the Action line must be exactly PATCH or DISMISS, with no extra words. Use only what the finding says; never invent a repository, a package, a version or a commit.'
+    STRICT VALUES — action must be exactly PATCH or DISMISS, with no extra words. Use only what the finding says; never invent a repository, a package, a version or a commit.'
     USING TOOLS `patch_agent_tool`
     WITH (
       'handle_exception' = 'continue',
@@ -2256,49 +2232,55 @@ resource "confluent_flink_statement" "insert_security_agent" {
   statement = <<-EOT
     INSERT INTO `code_security_decisions`
     SELECT
-      f.`event_time`, f.`finding_id`, f.`repository`, f.`cve_id`, f.`cvss_score`,
+      `event_time`, `finding_id`, `repository`, `cve_id`, `cvss_score`,
       CASE
-        WHEN a.`agent_status` = 'SUCCESS'
-          AND UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Action:\*{0,2}\s*([^\n]+)', 1)))
-              IN ('PATCH', 'DISMISS')
-          THEN UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Action:\*{0,2}\s*([^\n]+)', 1)))
+        WHEN `is_valid` AND `action` IN ('PATCH', 'DISMISS') THEN `action`
         ELSE 'INVALID'
       END,
-      TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Reason:\*{0,2}\s*([^\n]+)', 1)),
+      `reason`,
       CASE
-        WHEN a.`agent_status` = 'SUCCESS'
-          AND UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Action:\*{0,2}\s*([^\n]+)', 1))) = 'PATCH'
-          AND REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Patch:\*{0,2}[^\n]*?in commit ([0-9a-f]{7})\b', 1) IS NOT NULL
-          THEN 'PATCHED'
-        WHEN a.`agent_status` = 'SUCCESS'
-          AND UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Action:\*{0,2}\s*([^\n]+)', 1))) = 'PATCH'
-          THEN 'FAILED'
+        WHEN `is_valid` AND `action` = 'PATCH' AND `commit_sha` IS NOT NULL THEN 'PATCHED'
+        WHEN `is_valid` AND `action` = 'PATCH' THEN 'FAILED'
         ELSE 'N/A'
       END,
-      REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Patch:\*{0,2}[^\n]*?in commit ([0-9a-f]{7})\b', 1),
-      TO_TIMESTAMP(
-        REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Patch:\*{0,2}[^\n]*?started (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)', 1),
-        'yyyy-MM-dd''T''HH:mm:ss.SSS''Z'''
-      ),
-      TO_TIMESTAMP(
-        REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Patch:\*{0,2}[^\n]*?finished (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)', 1),
-        'yyyy-MM-dd''T''HH:mm:ss.SSS''Z'''
-      ),
-      a.`agent_response`
+      `commit_sha`,
+      TO_TIMESTAMP(`patch_started_at`, 'yyyy-MM-dd''T''HH:mm:ss.SSS''Z'''),
+      TO_TIMESTAMP(`patch_finished_at`, 'yyyy-MM-dd''T''HH:mm:ss.SSS''Z'''),
+      `raw_response`
     FROM (
-      SELECT *
-      FROM `critical_cves` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
-    ) f,
-    LATERAL TABLE(AI_RUN_AGENT(
-      'security_agent',
-      CONCAT(
-        'FINDING ', COALESCE(f.`finding_id`, 'N/A'), ' in ', COALESCE(f.`repository`, 'N/A'), '\n',
-        'CVE: ', COALESCE(f.`cve_id`, 'N/A'), ' (CVSS ', CAST(f.`cvss_score` AS STRING), ')\n',
-        'Package: ', COALESCE(f.`package`, 'N/A'), ' ', COALESCE(f.`installed_version`, 'N/A'),
-        ', fixed in ', COALESCE(f.`fixed_version`, 'N/A'), '\n',
-        'Scanner said: ', COALESCE(f.`finding`, 'N/A')
-      )
-    )) AS a(`agent_status`, `agent_response`);
+      SELECT
+        r.`event_time`, r.`finding_id`, r.`repository`, r.`cve_id`, r.`cvss_score`,
+        UPPER(TRIM(JSON_VALUE(r.`answer`, '$.action'))) AS `action`,
+        TRIM(JSON_VALUE(r.`answer`, '$.reason')) AS `reason`,
+        JSON_VALUE(r.`answer`, '$.patch.commit') AS `commit_sha`,
+        JSON_VALUE(r.`answer`, '$.patch.started_at') AS `patch_started_at`,
+        JSON_VALUE(r.`answer`, '$.patch.finished_at') AS `patch_finished_at`,
+        (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
+        r.`agent_response` AS `raw_response`
+      FROM (
+        SELECT
+          f.`event_time`, f.`finding_id`, f.`repository`, f.`cve_id`, f.`cvss_score`,
+          a.`agent_status`, a.`agent_response`,
+          REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
+        FROM (
+          SELECT *
+          FROM `critical_cves` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+        ) f,
+        LATERAL TABLE(AI_RUN_AGENT(
+          'security_agent',
+          JSON_OBJECT(
+            KEY 'finding_id' VALUE f.`finding_id`,
+            KEY 'repository' VALUE f.`repository`,
+            KEY 'cve_id' VALUE f.`cve_id`,
+            KEY 'cvss_score' VALUE f.`cvss_score`,
+            KEY 'package' VALUE f.`package`,
+            KEY 'installed_version' VALUE f.`installed_version`,
+            KEY 'fixed_version' VALUE f.`fixed_version`,
+            KEY 'scanner_said' VALUE f.`finding`
+          )
+        )) AS a(`agent_status`, `agent_response`)
+      ) r
+    ) p;
   EOT
 
   properties = {

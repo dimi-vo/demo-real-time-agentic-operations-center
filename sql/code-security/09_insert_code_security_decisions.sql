@@ -16,20 +16,30 @@
 -- Every critical finding is written, DISMISS ones included, so the ops wall sees each
 -- decision. The finding's time, id, repository, CVE and score are copied as they came.
 --
--- The answer is parsed as in the 4.3 INSERTs (see web-gateway/05_insert_web_gateway_decisions.sql):
--- action is the Action line when the call succeeded and that line says PATCH or DISMISS, and
--- INVALID otherwise, so it is never null. The Reason line is not the last line here, so it is read
--- to the end of its line. The commit and the patch's start and finish are read out of the Patch
--- line, where the agent copies the patch agent's reply ("... in commit 3f9c2ab, started
--- 2026-12-08T11:42:03.120Z, finished 2026-12-08T11:42:09.870Z"), each with the pattern that
--- scripts/patchagent/reply.py defines for the reply, and each is null when it does not parse.
--- raw_response always keeps the full answer.
+-- The agent reads the finding as one JSON object, built with JSON_OBJECT (D-092): each column
+-- under its own name, except the scanner's sentence, finding, which goes in as scanner_said. A
+-- null column goes in as JSON null (JSON_OBJECT's default, NULL ON NULL), so the agent always
+-- gets a finding, and the score as a JSON number: 6.1 copies only scores of 9.0 and above, never
+-- a null one.
 --
--- patch_status is worked out here, not by the agent: PATCHED for a PATCH whose Patch line
--- holds a commit, FAILED for a PATCH without one (the agent wrote Patch: FAILED, or copied the
--- reply wrong), and N/A otherwise. So the agent is never asked whether the patch worked, and
--- never has to invent a commit. When patch-agent is stopped, the call fails at its agent card
--- and the answer is Flink's error, with no Action line: INVALID, and N/A.
+-- The agent answers one JSON object too (D-092), and the inner SELECT parses it once: each field
+-- read with JSON_VALUE straight on the answer, the action upper-cased and trimmed, the reason
+-- trimmed, and the commit and the patch's start and finish from patch, where the agent puts the
+-- patch agent's reply unchanged ({"summary":"...","commit":"3f9c2ab",
+-- "started_at":"2026-12-08T11:42:03.120Z","finished_at":"2026-12-08T11:42:09.870Z","error":null}).
+-- A path that is not there reads as null. The innermost SELECT first strips a ```json code fence,
+-- which the model sometimes adds despite the prompt, with two REPLACEs (no regex), as the 4.3
+-- INSERTs do. is_valid says the call succeeded and the stripped answer is one JSON object and
+-- nothing else: an answer with any other text around the object is not, and goes the way of a
+-- failed call. The outer SELECT only decides and converts: action is
+-- the parsed action when is_valid and it is PATCH or DISMISS, and INVALID otherwise, so it is
+-- never null. raw_response always keeps the full answer.
+--
+-- patch_status is worked out here, not by the agent: PATCHED for a valid PATCH whose patch holds
+-- a commit, FAILED for any other valid PATCH (the call failed and patch says why in its error, or
+-- the reply was not copied whole), and N/A otherwise. So the agent is never asked whether the
+-- patch worked, and never has to invent a commit. When patch-agent is stopped, the call fails at
+-- its agent card and the answer is Flink's error, which is no JSON: INVALID, and N/A.
 --
 -- Time zones: event_time is a TIMESTAMP(3), a date and time with no zone. ops-sim writes it as
 -- epoch milliseconds, so it holds the UTC time, and the ops wall reads it as UTC. The patch
@@ -40,10 +50,6 @@
 -- TIMESTAMP(3) would use the workspace's time zone, D-054.) The format quotes T and Z as
 -- letters to match, each quote doubled inside the SQL string.
 --
--- CONCAT returns null when any argument is null, and the agent would get no finding to read,
--- so each text column falls back to N/A, as in 5.1. The score needs none: 6.1 copies only
--- scores of 9.0 and above, never a null one.
---
 -- Running it twice calls the agent, and the patch agent, twice for every finding, but a second
 -- run overwrites each decision instead of writing it twice: code_security_decisions is an upsert
 -- table keyed by the finding's event_time and finding_id (D-076). To start clean, run
@@ -51,46 +57,52 @@
 -- tool and the connection; then run 6.1, 6.2, 6.3 and this INSERT again.
 INSERT INTO `code_security_decisions`
 SELECT
-  f.`event_time`, f.`finding_id`, f.`repository`, f.`cve_id`, f.`cvss_score`,
+  `event_time`, `finding_id`, `repository`, `cve_id`, `cvss_score`,
   CASE
-    WHEN a.`agent_status` = 'SUCCESS'
-      AND UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Action:\*{0,2}\s*([^\n]+)', 1)))
-          IN ('PATCH', 'DISMISS')
-      THEN UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Action:\*{0,2}\s*([^\n]+)', 1)))
+    WHEN `is_valid` AND `action` IN ('PATCH', 'DISMISS') THEN `action`
     ELSE 'INVALID'
   END,
-  TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Reason:\*{0,2}\s*([^\n]+)', 1)),
+  `reason`,
   CASE
-    WHEN a.`agent_status` = 'SUCCESS'
-      AND UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Action:\*{0,2}\s*([^\n]+)', 1))) = 'PATCH'
-      AND REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Patch:\*{0,2}[^\n]*?in commit ([0-9a-f]{7})\b', 1) IS NOT NULL
-      THEN 'PATCHED'
-    WHEN a.`agent_status` = 'SUCCESS'
-      AND UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Action:\*{0,2}\s*([^\n]+)', 1))) = 'PATCH'
-      THEN 'FAILED'
+    WHEN `is_valid` AND `action` = 'PATCH' AND `commit_sha` IS NOT NULL THEN 'PATCHED'
+    WHEN `is_valid` AND `action` = 'PATCH' THEN 'FAILED'
     ELSE 'N/A'
   END,
-  REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Patch:\*{0,2}[^\n]*?in commit ([0-9a-f]{7})\b', 1),
-  TO_TIMESTAMP(
-    REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Patch:\*{0,2}[^\n]*?started (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)', 1),
-    'yyyy-MM-dd''T''HH:mm:ss.SSS''Z'''
-  ),
-  TO_TIMESTAMP(
-    REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Patch:\*{0,2}[^\n]*?finished (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)', 1),
-    'yyyy-MM-dd''T''HH:mm:ss.SSS''Z'''
-  ),
-  a.`agent_response`
+  `commit_sha`,
+  TO_TIMESTAMP(`patch_started_at`, 'yyyy-MM-dd''T''HH:mm:ss.SSS''Z'''),
+  TO_TIMESTAMP(`patch_finished_at`, 'yyyy-MM-dd''T''HH:mm:ss.SSS''Z'''),
+  `raw_response`
 FROM (
-  SELECT *
-  FROM `critical_cves` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
-) f,
-LATERAL TABLE(AI_RUN_AGENT(
-  'security_agent',
-  CONCAT(
-    'FINDING ', COALESCE(f.`finding_id`, 'N/A'), ' in ', COALESCE(f.`repository`, 'N/A'), '\n',
-    'CVE: ', COALESCE(f.`cve_id`, 'N/A'), ' (CVSS ', CAST(f.`cvss_score` AS STRING), ')\n',
-    'Package: ', COALESCE(f.`package`, 'N/A'), ' ', COALESCE(f.`installed_version`, 'N/A'),
-    ', fixed in ', COALESCE(f.`fixed_version`, 'N/A'), '\n',
-    'Scanner said: ', COALESCE(f.`finding`, 'N/A')
-  )
-)) AS a(`agent_status`, `agent_response`);
+  SELECT
+    r.`event_time`, r.`finding_id`, r.`repository`, r.`cve_id`, r.`cvss_score`,
+    UPPER(TRIM(JSON_VALUE(r.`answer`, '$.action'))) AS `action`,
+    TRIM(JSON_VALUE(r.`answer`, '$.reason')) AS `reason`,
+    JSON_VALUE(r.`answer`, '$.patch.commit') AS `commit_sha`,
+    JSON_VALUE(r.`answer`, '$.patch.started_at') AS `patch_started_at`,
+    JSON_VALUE(r.`answer`, '$.patch.finished_at') AS `patch_finished_at`,
+    (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
+    r.`agent_response` AS `raw_response`
+  FROM (
+    SELECT
+      f.`event_time`, f.`finding_id`, f.`repository`, f.`cve_id`, f.`cvss_score`,
+      a.`agent_status`, a.`agent_response`,
+      REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
+    FROM (
+      SELECT *
+      FROM `critical_cves` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+    ) f,
+    LATERAL TABLE(AI_RUN_AGENT(
+      'security_agent',
+      JSON_OBJECT(
+        KEY 'finding_id' VALUE f.`finding_id`,
+        KEY 'repository' VALUE f.`repository`,
+        KEY 'cve_id' VALUE f.`cve_id`,
+        KEY 'cvss_score' VALUE f.`cvss_score`,
+        KEY 'package' VALUE f.`package`,
+        KEY 'installed_version' VALUE f.`installed_version`,
+        KEY 'fixed_version' VALUE f.`fixed_version`,
+        KEY 'scanner_said' VALUE f.`finding`
+      )
+    )) AS a(`agent_status`, `agent_response`)
+  ) r
+) p;

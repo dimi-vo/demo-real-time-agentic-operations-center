@@ -396,7 +396,7 @@ CODE_SECURITY_DECISIONS_SCHEMA = _flink_schema([
 
 def test_a_record_from_each_finding_topic_reaches_the_security_row(registry):
     from opsgen.simulation import Simulation
-    from scripts.patchagent.reply import commit_for, format_reply
+    from scripts.patchagent.reply import REQUEST_KEYS, commit_for, format_reply
 
     registry.register_schema("cve_scans-value", Schema((ROOT / "schemas/cve_scans.avsc").read_text(), "AVRO"))
     registry.register_schema("critical_cves-value", CRITICAL_CVES_SCHEMA)
@@ -422,15 +422,17 @@ def test_a_record_from_each_finding_topic_reaches_the_security_row(registry):
     # what labs 6.1 and 6.4 write, with each record's Kafka timestamp
     st.apply_critical_cve(through("critical_cves", scan), kafka_ts=reported + 1)
     f = new.scan
-    request = f"PATCH {f['repository']} {f['cve_id']} {f['package']} {f['installed_version']} -> {f['fixed_version']}"
+    # the security agent's request and answer, and the patch agent's reply, each one JSON object (D-092)
+    request = json.dumps({k: f[k] for k in REQUEST_KEYS}, separators=(",", ":"))
     began, ended = reported + 4, reported + 10
-    reply = format_reply(request, datetime.fromtimestamp(began, tz=timezone.utc),
-                         datetime.fromtimestamp(ended, tz=timezone.utc))
+    reply = json.loads(format_reply(request, datetime.fromtimestamp(began, tz=timezone.utc),
+                                    datetime.fromtimestamp(ended, tz=timezone.utc)))
+    answer = {"action": "PATCH", "reason": "It ships and the code is called.", "patch": reply}
     st.apply_patch_decision(through("code_security_decisions", {
         **{k: scan[k] for k in ("event_time", "finding_id", "repository", "cve_id", "cvss_score")},
         "action": "PATCH", "reason": "It ships and the code is called.", "patch_status": "PATCHED",
         "commit_sha": commit_for(request), "patch_started_at": _naive(began), "patch_finished_at": _naive(ended),
-        "raw_response": f"Action: PATCH\nReason: It ships and the code is called.\nPatch: {reply}"}),
+        "raw_response": json.dumps(answer, ensure_ascii=False, separators=(",", ":"))}),
         kafka_ts=reported + 13)
 
     row = next(s for s in st.snapshot(now=reported + 30)["services"] if s["row"] == "security")
@@ -439,7 +441,7 @@ def test_a_record_from_each_finding_topic_reaches_the_security_row(registry):
         "critical": True, "eventTime": pytest.approx(reported)}]
     security, external = row["runs"]
     assert (security["label"], security["commit"]) == ("Patched in 12s", commit_for(request))
-    assert (external["label"], external["reply"]) == (f"{commit_for(request)} in 6s", reply)
+    assert (external["label"], external["reply"]) == (f"{commit_for(request)} in 6s", reply["summary"])
     assert (external["startedAt"], external["finishedAt"]) == (pytest.approx(began), pytest.approx(ended))
     score = next(r for r in st.snapshot(now=reported + 30)["score"]["rows"] if r["name"] == row["name"])
     assert (score["medianTimeToDetect"], score["medianTimeToRemediate"]) == (pytest.approx(13.0), pytest.approx(10.0))

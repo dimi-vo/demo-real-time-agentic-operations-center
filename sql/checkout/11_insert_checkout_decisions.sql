@@ -24,42 +24,60 @@
 -- resolves its incident (D-065), but a ticket is about checkout, which never has an incident,
 -- so nothing the responder answers changes the simulation.
 --
--- The answer is parsed as in the 4.3 INSERTs (see web-gateway/05_insert_web_gateway_decisions.sql):
--- action is the Action line when the call succeeded and that line is one of the three actions, and
--- INVALID otherwise, so it is never null. raw_response always keeps the full answer.
--- The input ends with the classifier's reason, so the responder starts from why the ticket was
--- called HIGH. Its label, "Classifier said:", holds no "Reason:": the Reason regex takes the first
--- match, so if the model echoed its input, a label with "Reason:" in it would be parsed instead of
--- its own Reason line. That reason is null when the classifier's answer had no Reason line, and
--- CONCAT returns null when any argument is null, so it falls back to N/A, as the subject and the
--- description do in 5.1's two INSERTs.
+-- The agent reads the ticket as one JSON object, built with JSON_OBJECT (D-092), as the
+-- classifiers read it in 5.1: ticket_id, source, priority, subject and description, each under
+-- its column's name, then the classifier's reason, so the responder starts from why the ticket
+-- was called HIGH. That reason goes in as classifier_said, not reason, which is the key of the
+-- responder's own answer: the input and the answer share no key, so the agent is never handed a
+-- reason it could take for its own. A null column, such as the reason of a classifier answer that
+-- had none, goes in as JSON null (JSON_OBJECT's default, NULL ON NULL).
+--
+-- The agent answers one JSON object too (D-092), and the inner SELECT parses it once, as the 4.3
+-- INSERTs do (see web-gateway/05_insert_web_gateway_decisions.sql): action and reason read with
+-- JSON_VALUE, after the innermost SELECT has stripped a ```json code fence once, the action
+-- upper-cased and trimmed, the reason trimmed, and is_valid, which says the call succeeded and the
+-- answer is one JSON object and nothing else. The outer SELECT only decides: action is the parsed
+-- action when is_valid and it is one of the three actions, and INVALID otherwise (a failed call,
+-- or an answer with any other text around the object), so it is never null. raw_response always keeps the full answer.
 INSERT INTO `checkout_decisions`
 SELECT
-  tr.`event_time`,
-  tr.`ticket_id`,
-  tr.`source`,
-  tr.`subject`,
+  `event_time`,
+  `ticket_id`,
+  `source`,
+  `subject`,
   CASE
-    WHEN a.`agent_status` = 'SUCCESS'
-      AND UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Action:\*{0,2}\s*([^\n]+)', 1)))
-          IN ('ROLLBACK', 'SCALE_OUT', 'INVESTIGATE_UPSTREAM')
-      THEN UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Action:\*{0,2}\s*([^\n]+)', 1)))
+    WHEN `is_valid` AND `action` IN ('ROLLBACK', 'SCALE_OUT', 'INVESTIGATE_UPSTREAM') THEN `action`
     ELSE 'INVALID'
   END,
-  TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Reason:\*{0,2}\s*([\s\S]+?)$', 1)),
-  a.`agent_response`
+  `reason`,
+  `raw_response`
 FROM (
-  SELECT *
-  FROM `ticket_triage` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
-  WHERE `severity` = 'HIGH'
-) tr,
-LATERAL TABLE(AI_RUN_AGENT(
-  'ticket_responder',
-  CONCAT(
-    'TICKET ', tr.`ticket_id`, ' from ', tr.`source`, '\n',
-    'Priority: ', tr.`priority`, '\n',
-    'Subject: ', COALESCE(tr.`subject`, 'N/A'), '\n',
-    'Description: ', COALESCE(tr.`description`, 'N/A'), '\n',
-    'Classifier said: ', COALESCE(tr.`reason`, 'N/A')
-  )
-)) AS a(`agent_status`, `agent_response`);
+  SELECT
+    r.`event_time`, r.`ticket_id`, r.`source`, r.`subject`,
+    UPPER(TRIM(JSON_VALUE(r.`answer`, '$.action'))) AS `action`,
+    TRIM(JSON_VALUE(r.`answer`, '$.reason')) AS `reason`,
+    (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
+    r.`agent_response` AS `raw_response`
+  FROM (
+    SELECT
+      tr.`event_time`, tr.`ticket_id`, tr.`source`, tr.`subject`,
+      a.`agent_status`, a.`agent_response`,
+      REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
+    FROM (
+      SELECT *
+      FROM `ticket_triage` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+      WHERE `severity` = 'HIGH'
+    ) tr,
+    LATERAL TABLE(AI_RUN_AGENT(
+      'ticket_responder',
+      JSON_OBJECT(
+        KEY 'ticket_id' VALUE tr.`ticket_id`,
+        KEY 'source' VALUE tr.`source`,
+        KEY 'priority' VALUE tr.`priority`,
+        KEY 'subject' VALUE tr.`subject`,
+        KEY 'description' VALUE tr.`description`,
+        KEY 'classifier_said' VALUE tr.`reason`
+      )
+    )) AS a(`agent_status`, `agent_response`)
+  ) r
+) p;

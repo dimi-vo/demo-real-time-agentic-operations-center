@@ -3,8 +3,9 @@
 Confluent Cloud reaches it through a tunnel the participant opens, whose URL is
 ``--public-url``. That URL goes first in the agent card and into lab 6.2's connection, which
 this prints at start-up, ready to paste, followed by lab 6.2's tool. Each call prints a block: the time, the request,
-"patching… 6 s", the reply. ``--verbose`` adds every HTTP request's method, path, JSON-RPC
-method and kind of credentials, for the smoke test (issue 02). Stop with Ctrl-C.
+"patching… 6 s", the reply; the request and the reply each the one line of JSON that was sent (D-092).
+``--verbose`` adds every HTTP request's method, path, JSON-RPC method and kind of credentials, for the
+smoke test (issue 02). Stop with Ctrl-C.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from scripts.common.paths import get_project_root
 from scripts.patchagent.executor import PatchAgentExecutor
 from scripts.patchagent.graph import DEFAULT_MAX_DELAY, DEFAULT_MIN_DELAY, build_graph
+from scripts.patchagent.reply import REQUEST_KEYS
 
 # Lab 6.2, one statement per file, in the order to run them: the connection, then the tool.
 LAB_PATHS = (
@@ -39,6 +41,11 @@ LAB_PATHS = (
 LAB_FILES = tuple(get_project_root() / path for path in LAB_PATHS)
 PLACEHOLDER = "<your patch-agent URL>"  # the connection's endpoint in lab 6.2
 TEXT = ["text/plain"]
+# The agent card's example: a request as the security agent sends one (D-092).
+EXAMPLE_REQUEST = json.dumps(
+    dict(zip(REQUEST_KEYS, ("checkout", "CVE-2026-41234", "urllib3", "1.26.4", "1.26.18"), strict=True)),
+    separators=(",", ":"),
+)
 
 
 def agent_card(host: str, port: int, public_url: str | None) -> AgentCard:
@@ -69,11 +76,12 @@ def agent_card(host: str, port: int, public_url: str | None) -> AgentCard:
                 id="patch_dependency",
                 name="Patch a vulnerable dependency",
                 description=(
-                    "Send exactly one line: PATCH <repository> <cve_id> <package> <installed_version> -> "
-                    "<fixed_version>. The answer names the commit, and when the patch started and finished."
+                    "Send exactly one JSON object with the keys repository, cve_id, package, installed_version "
+                    "and fixed_version, each a string. The answer is one JSON object on one line: summary, "
+                    "commit, started_at, finished_at and error (always null)."
                 ),
                 tags=["security", "cve", "patch"],
-                examples=["PATCH checkout CVE-2026-41234 urllib3 1.26.4 -> 1.26.18"],
+                examples=[EXAMPLE_REQUEST],
                 input_modes=TEXT,
                 output_modes=TEXT,
             )

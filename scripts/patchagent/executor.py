@@ -33,7 +33,7 @@ class PatchAgentExecutor(AgentExecutor):
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         request = context.get_user_input()
         if not request.strip():
-            raise InvalidParamsError(message="Send one line of text: the request to patch.")
+            raise InvalidParamsError(message="Send the request to patch: one JSON object.")
 
         await event_queue.enqueue_event(new_task(context.task_id, context.context_id, TaskState.TASK_STATE_SUBMITTED))
         updater = TaskUpdater(event_queue, context.task_id, context.context_id)

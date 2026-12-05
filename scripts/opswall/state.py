@@ -177,7 +177,7 @@ axis-relative seconds the page draws with: ``t - (now - CHART_SECONDS)``, clippe
 from __future__ import annotations
 
 import bisect
-import re
+import json
 import statistics
 import threading
 import time
@@ -355,7 +355,7 @@ class Finding:
     commit_sha: str | None = None
     patch_started_at: float | None = None  # the patch's start and finish, from the patch agent's reply
     patch_finished_at: float | None = None
-    reply: str | None = None               # the answer's Patch line: the patch agent's reply, as copied
+    reply: str | None = None               # the patch agent's reply's summary, or FAILED: and why (D-092)
     card_failed: bool = False              # the answer is Flink's error for the patch agent's card (issue 02)
     decided_at: float | None = None        # the code_security_decisions record's Kafka timestamp
 
@@ -708,7 +708,7 @@ class OpsWallState:
                 finding.commit_sha = record.get("commit_sha")
                 finding.patch_started_at = _to_seconds(record.get("patch_started_at"))
                 finding.patch_finished_at = _to_seconds(record.get("patch_finished_at"))
-                finding.reply = _patch_line(record.get("raw_response"))
+                finding.reply = _patch_reply(record.get("raw_response"))
                 finding.card_failed = str(record.get("raw_response") or "").startswith(CARD_FAILED_ANSWER)
                 finding.decided_at = _earliest(finding.decided_at, _written(kafka_ts, finding))
 
@@ -1419,9 +1419,6 @@ PATCHED, FAILED = "PATCHED", "FAILED"  # lab 6.4's patch_status, besides N/A
 # How Flink's answer starts when it can't fetch the patch agent's card: the whole agent call
 # fails before the model answers, so lab 6.4 writes INVALID (issue 02's step 5, a stopped patch agent).
 CARD_FAILED_ANSWER = "Exception while initializing A2A client"
-# The answer's Patch line, as lab 6.4 finds it (a markdown bold label allowed): what the patch
-# agent replied, which the security agent copies there.
-PATCH_LINE = re.compile(r"\*{0,2}Patch:\*{0,2}[ \t]*([^\n]+)")
 
 
 def _security_row(findings: list[Finding], now: float) -> dict:
@@ -1654,10 +1651,21 @@ def _finding_times(findings: list[Finding], now: float) -> Times:
     )
 
 
-def _patch_line(answer) -> str | None:
-    """The answer's Patch line without its label, or None."""
-    m = PATCH_LINE.search(answer) if isinstance(answer, str) else None
-    return (m.group(1).strip() or None) if m else None
+def _patch_reply(answer) -> str | None:
+    """What the patch agent replied, from the security agent's JSON answer (D-092): its patch's
+    summary, or "FAILED: <error>" when the summary is null and the agent put why the call failed
+    in error, or None (DISMISS's null patch, an answer that is no JSON object, Flink's error).
+    A ```json code fence around the answer is stripped first, as lab 6.4 strips it."""
+    try:
+        answer = answer.replace("```json", "").replace("```", "") if isinstance(answer, str) else None
+        patch = json.loads(answer).get("patch") if answer is not None else None
+    except (ValueError, AttributeError):  # no JSON, or JSON that is no object
+        return None
+    if not isinstance(patch, dict):
+        return None
+    if patch.get("summary") is not None:
+        return str(patch["summary"])
+    return f"FAILED: {patch['error']}" if patch.get("error") is not None else None
 
 
 # ---- the score table (D-076) ----------------------------------------------------------

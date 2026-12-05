@@ -11,14 +11,15 @@
 --
 -- The finding comes first, copied from critical_cves: enough to say which finding in which
 -- repository, without a join. Then the decision: action is PATCH or DISMISS when the call
--- succeeded and the answer parsed to one of them, and INVALID otherwise (never null, like
--- ticket_triage.severity); reason is the security agent's explanation. Then the patch:
--- patch_status is PATCHED for a PATCH whose Patch: line holds a commit, FAILED for a PATCH
--- without one, and N/A otherwise (never null; lab 6.4 works it out, so the agent is never
--- asked to invent a commit). commit_sha and the patch's start and finish are parsed out of
--- the patch agent's reply, which the security agent copies into its Patch: line, and are
--- null unless they parse. raw_response keeps the full answer. Nothing here says what the
--- finding really called for: that is in answer_key (D-076), which no agent reads.
+-- succeeded and the answer, one JSON object (D-092), says one of them, and INVALID otherwise
+-- (never null, like ticket_triage.severity); reason is the security agent's explanation. Then
+-- the patch: patch_status is PATCHED for a PATCH whose patch holds a commit, FAILED for a
+-- PATCH without one, and N/A otherwise (never null; lab 6.4 works it out, so the agent is
+-- never asked to invent a commit). commit_sha and the patch's start and finish are read out
+-- of the patch agent's JSON reply, which the security agent puts unchanged as the patch of
+-- its answer, and are null unless they are there and parse. raw_response keeps the full
+-- answer. Nothing here says what the finding really called for: that is in answer_key
+-- (D-076), which no agent reads.
 --
 -- An upsert table, keyed by its two leading columns, event_time and finding_id (D-076): one
 -- decision per finding, and the finding's own event_time never changes, so running lab 6.4 a

@@ -1,13 +1,14 @@
 """`uv run patch-agent`, the external agent of section 6 (D-070), and lab 6.2's SQL.
 
 The patch agent runs on the participant's laptop. Confluent Cloud calls it over A2A through
-lab 6.2's connection and tool, and the security agent (lab 6.3) copies its reply into a
-`Patch:` line that lab 6.4 parses. So the reply's format is one shared definition
-(`scripts/patchagent/reply.py`): these tests pin it, and issue 07 tests lab 6.4's patterns
-against the same regexes. The server is tested in-process with Starlette's test client and
-the delays at 0, on both JSON-RPC routes (A2A 1.0's `SendMessage` and 0.3's `message/send`),
-since which one Flink speaks is for the smoke test (issue 02) to find out. Offline: no
-tunnel, no Confluent Cloud.
+lab 6.2's connection and tool. The security agent (lab 6.3) sends it one JSON object, and puts
+its JSON reply, unchanged, as the patch of its own JSON answer, which lab 6.4 reads with
+JSON_VALUE (D-092). So the request and the reply are one shared definition
+(`scripts/patchagent/reply.py`): these tests pin it, and tests/test_agent_sql.py checks the
+reply's keys against the security agent's contract. The server is tested in-process with
+Starlette's test client and the delays at 0, on both JSON-RPC routes (A2A 1.0's `SendMessage`
+and 0.3's `message/send`), since which one Flink speaks is for the smoke test (issue 02) to
+find out. Offline: no tunnel, no Confluent Cloud.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
+import json
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -25,14 +27,7 @@ from starlette.testclient import TestClient
 
 from scripts.patchagent.app import PLACEHOLDER, agent_card, create_app, lab_sql, parse_args, print_start
 from scripts.patchagent.graph import DEFAULT_MAX_DELAY, DEFAULT_MIN_DELAY, build_graph
-from scripts.patchagent.reply import (
-    REPLY_COMMIT,
-    REPLY_FINISHED,
-    REPLY_STARTED,
-    REQUEST,
-    commit_for,
-    format_reply,
-)
+from scripts.patchagent.reply import REQUEST_KEYS, commit_for, format_reply, parse_request
 
 # Lab 6.2, one statement per file: the connection, then the tool.
 CODE_SECURITY = Path(__file__).resolve().parents[1] / "sql" / "code-security"
@@ -40,7 +35,16 @@ LAB_62 = (
     CODE_SECURITY / "05_create_connection_patch_agent_connection.sql",
     CODE_SECURITY / "06_create_tool_patch_agent_tool.sql",
 )
-LINE = "PATCH checkout CVE-2026-41234 urllib3 1.26.4 -> 1.26.18"
+FIELDS = {
+    "repository": "checkout",
+    "cve_id": "CVE-2026-41234",
+    "package": "urllib3",
+    "installed_version": "1.26.4",
+    "fixed_version": "1.26.18",
+}
+# The request as the security agent sends it: one compact JSON object (D-092).
+REQUEST = json.dumps(FIELDS, separators=(",", ":"))
+SUMMARY = "Patched CVE-2026-41234 in checkout: bumped urllib3 1.26.4 → 1.26.18"
 PUBLIC_URL = "https://patch-demo.example.dev"
 STARTED = datetime(2026, 12, 8, 11, 42, 3, 120_000, tzinfo=timezone.utc)
 FINISHED = datetime(2026, 12, 8, 11, 42, 9, 870_000, tzinfo=timezone.utc)
@@ -50,109 +54,111 @@ def _utc(text: str) -> datetime:
     return datetime.strptime(text, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc)
 
 
-# --- the request line ---------------------------------------------------------------
+def _took(reply: str) -> timedelta:
+    """How long a reply says the patch took."""
+    reply = json.loads(reply)
+    return _utc(reply["finished_at"]) - _utc(reply["started_at"])
 
 
-def test_request_pulls_out_the_five_fields():
-    m = REQUEST.fullmatch(LINE)
-    assert m is not None
-    assert m.groupdict() == {
-        "repository": "checkout",
-        "cve_id": "CVE-2026-41234",
-        "package": "urllib3",
-        "installed_version": "1.26.4",
-        "fixed_version": "1.26.18",
-    }
+# --- the request --------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("text", [f"  {LINE}\n", f"{LINE}.", f" {LINE}. "])
-def test_request_tolerates_surrounding_whitespace_and_a_trailing_full_stop(text):
-    m = REQUEST.fullmatch(text)
-    assert m is not None
-    assert m["fixed_version"] == "1.26.18"
-    assert m["repository"] == "checkout"
+def test_a_request_is_one_json_object_with_the_five_fields():
+    assert REQUEST == (
+        '{"repository":"checkout","cve_id":"CVE-2026-41234","package":"urllib3",'
+        '"installed_version":"1.26.4","fixed_version":"1.26.18"}'
+    )
+    assert parse_request(REQUEST) == FIELDS
+    assert list(parse_request(REQUEST)) == list(REQUEST_KEYS) == list(FIELDS)
 
 
 @pytest.mark.parametrize(
     "text",
     [
-        "Please patch urllib3 in checkout, it is vulnerable.",
-        "PATCH checkout urllib3 1.26.4 -> 1.26.18",  # no CVE id
-        "PATCH checkout CVE-2026-41234 urllib3 1.26.4 1.26.18",  # no arrow
-        "patch checkout CVE-2026-41234 urllib3 1.26.4 -> 1.26.18",  # not the keyword
-        f"Sure, here is the call: {LINE}",
+        f"  {REQUEST}\n",
+        json.dumps(FIELDS, indent=2),  # spaces and line breaks inside the object
+        json.dumps(dict(reversed(FIELDS.items()))),  # any key order
+    ],
+)
+def test_a_request_may_have_whitespace_and_its_keys_in_any_order(text):
+    assert parse_request(text) == FIELDS
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "PATCH checkout CVE-2026-41234 urllib3 1.26.4 -> 1.26.18",  # the request line before D-092
+        f"```json\n{REQUEST}\n```",  # in a code fence
+        f"Sure, here is the call: {REQUEST}",
+        f"{REQUEST}.",
+        json.dumps({k: v for k, v in FIELDS.items() if k != "cve_id"}),  # a key missing
+        json.dumps(FIELDS | {"cvss_score": "9.8"}),  # a key too many
+        json.dumps(FIELDS | {"cvss_score": 9.8}),
+        json.dumps(FIELDS | {"fixed_version": 2}),  # not a string
+        json.dumps(FIELDS | {"fixed_version": None}),
+        json.dumps([FIELDS]),  # no object
+        '"please fix urllib3 in checkout"',
+        "null",
         "",
     ],
 )
-def test_request_rejects_anything_else(text):
-    assert REQUEST.fullmatch(text) is None
+def test_anything_else_is_not_a_request(text):
+    assert parse_request(text) is None
 
 
 # --- the commit ---------------------------------------------------------------------
 
 
 def test_commit_is_seven_lowercase_hex_digits_of_the_requests_sha1():
-    commit = commit_for(LINE)
+    commit = commit_for(REQUEST)
     assert re.fullmatch(r"[0-9a-f]{7}", commit)
-    assert commit == commit_for(LINE)
-    assert commit != commit_for(LINE.replace("checkout", "payments"))
+    assert commit == commit_for(REQUEST)
+    assert commit != commit_for(REQUEST.replace("checkout", "payments"))
 
 
 # --- the reply ----------------------------------------------------------------------
 
 
-def test_reply_to_a_request_names_the_cve_repository_package_and_both_versions():
-    assert format_reply(LINE, STARTED, FINISHED) == (
-        f"Patched CVE-2026-41234 in checkout: bumped urllib3 1.26.4 → 1.26.18 in commit {commit_for(LINE)}, "
-        "started 2026-12-08T11:42:03.120Z, finished 2026-12-08T11:42:09.870Z"
+def test_the_reply_is_one_compact_json_line_with_the_five_keys_in_order():
+    """D-092: summary, commit, started_at, finished_at and error, which is always null, so the
+    security agent's patch has the same keys after a failed call. One line, no spaces between
+    the tokens, and the arrow as itself, not escaped."""
+    assert format_reply(REQUEST, STARTED, FINISHED) == (
+        f'{{"summary":"{SUMMARY}","commit":"{commit_for(REQUEST)}",'
+        '"started_at":"2026-12-08T11:42:03.120Z","finished_at":"2026-12-08T11:42:09.870Z","error":null}'
     )
 
 
-def test_reply_to_text_that_is_not_a_request_echoes_it():
+def test_a_reply_names_the_cve_repository_package_and_both_versions():
+    reply = json.loads(format_reply(REQUEST, STARTED, FINISHED))
+    assert list(reply) == ["summary", "commit", "started_at", "finished_at", "error"]
+    assert (reply["summary"], reply["commit"], reply["error"]) == (SUMMARY, commit_for(REQUEST), None)
+
+
+def test_a_reply_to_text_that_is_not_a_request_echoes_it():
     text = "please fix urllib3 in checkout"
-    assert format_reply(text, STARTED, FINISHED) == (
-        f"Patched (please fix urllib3 in checkout) in commit {commit_for(text)}, "
-        "started 2026-12-08T11:42:03.120Z, finished 2026-12-08T11:42:09.870Z"
-    )
+    reply = json.loads(format_reply(text, STARTED, FINISHED))
+    assert reply == {
+        "summary": "Patched (please fix urllib3 in checkout)",
+        "commit": commit_for(text),
+        "started_at": "2026-12-08T11:42:03.120Z",
+        "finished_at": "2026-12-08T11:42:09.870Z",
+        "error": None,
+    }
 
 
-def test_an_echo_stays_on_one_line():
-    reply = format_reply("  fix urllib3\nin checkout  ", STARTED, FINISHED)
-    assert reply.startswith("Patched (fix urllib3 in checkout) in commit ")
+def test_an_echo_stays_on_one_line_and_its_quotes_stay_json():
+    text = '  fix "urllib3"\nin checkout  '
+    reply = format_reply(text, STARTED, FINISHED)
     assert "\n" not in reply
+    assert json.loads(reply)["summary"] == 'Patched (fix "urllib3" in checkout)'
 
 
 def test_reply_times_are_utc_with_milliseconds_and_z():
     cet = timezone(timedelta(hours=1))
-    reply = format_reply(LINE, STARTED.astimezone(cet), FINISHED.astimezone(cet))
-    assert "started 2026-12-08T11:42:03.120Z, finished 2026-12-08T11:42:09.870Z" in reply
-
-
-@pytest.mark.parametrize("request_text", [LINE, f"{LINE}.", "please fix urllib3 in checkout"])
-def test_the_reply_regexes_read_back_the_commit_start_and_finish(request_text):
-    started = datetime(2026, 12, 8, 23, 59, 58, 999_000, tzinfo=timezone.utc)
-    finished = started + timedelta(seconds=6, milliseconds=750)
-    reply = format_reply(request_text, started, finished)
-
-    assert REPLY_COMMIT.search(reply).group(1) == commit_for(request_text)
-    read_started = _utc(REPLY_STARTED.search(reply).group(1))
-    read_finished = _utc(REPLY_FINISHED.search(reply).group(1))
-    assert (read_started, read_finished) == (started, finished)
-    assert read_finished >= read_started
-
-
-def test_the_reply_regexes_find_nothing_in_a_reply_without_a_patch():
-    for pattern in (REPLY_COMMIT, REPLY_STARTED, REPLY_FINISHED):
-        assert pattern.search("N/A") is None
-        assert pattern.search("The patch agent call failed: request timed out.") is None
-
-
-def test_the_reply_regexes_are_plain_enough_for_flink():
-    """Lab 6.4 runs them in REGEXP_EXTRACT (Java regex): one numbered group, no Python-only syntax."""
-    for pattern in (REPLY_COMMIT, REPLY_STARTED, REPLY_FINISHED):
-        assert pattern.groups == 1
-        assert "(?P" not in pattern.pattern
-        assert pattern.flags & ~re.UNICODE == 0
+    reply = json.loads(format_reply(REQUEST, STARTED.astimezone(cet), FINISHED.astimezone(cet)))
+    assert (reply["started_at"], reply["finished_at"]) == ("2026-12-08T11:42:03.120Z", "2026-12-08T11:42:09.870Z")
+    assert (_utc(reply["started_at"]), _utc(reply["finished_at"])) == (STARTED, FINISHED)
 
 
 # --- the graph ----------------------------------------------------------------------
@@ -174,19 +180,17 @@ def _run(graph, request_text: str) -> tuple[list[dict], dict]:
 
 
 def test_the_graph_answers_a_request_with_its_reply():
-    state = asyncio.run(build_graph(min_delay=0, max_delay=0).ainvoke({"request": LINE}))
-    reply = state["reply"]
-    assert reply.startswith(
-        f"Patched CVE-2026-41234 in checkout: bumped urllib3 1.26.4 → 1.26.18 in commit {commit_for(LINE)}, "
-    )
-    assert _utc(REPLY_FINISHED.search(reply).group(1)) >= _utc(REPLY_STARTED.search(reply).group(1))
+    state = asyncio.run(build_graph(min_delay=0, max_delay=0).ainvoke({"request": REQUEST}))
+    reply = json.loads(state["reply"])
+    assert (reply["summary"], reply["commit"], reply["error"]) == (SUMMARY, commit_for(REQUEST), None)
+    assert _took(state["reply"]) >= timedelta(0)
 
 
 def test_the_graph_waits_a_random_delay_between_its_bounds_and_says_so_first():
-    events, state = _run(build_graph(min_delay=0.02, max_delay=0.05), LINE)
+    events, state = _run(build_graph(min_delay=0.02, max_delay=0.05), REQUEST)
     [event] = events
     assert 0.02 <= event["delay"] <= 0.05
-    took = _utc(REPLY_FINISHED.search(state["reply"]).group(1)) - _utc(REPLY_STARTED.search(state["reply"]).group(1))
+    took = _took(state["reply"])
     assert took >= timedelta(seconds=event["delay"]) - timedelta(milliseconds=1)  # times are cut to ms
 
 
@@ -198,9 +202,10 @@ def test_the_default_delay_is_four_to_ten_seconds():
 
 
 def _server(public_url: str | None = PUBLIC_URL, verbose: bool = False) -> tuple[TestClient, io.StringIO]:
-    """The app in-process, with the delays at 0, and what it prints."""
+    """The app in-process, with the delays at 0, and what it prints, a long line kept whole as
+    `main` keeps it (soft wrap)."""
     out = io.StringIO()
-    console = Console(file=out, width=200, color_system=None)
+    console = Console(file=out, width=200, color_system=None, soft_wrap=True)
     app = create_app(agent_card("localhost", 8001, public_url), build_graph(0, 0), console, verbose=verbose)
     return TestClient(app), out
 
@@ -210,12 +215,12 @@ SEND_MESSAGE = {
     "1.0": (
         {"A2A-Version": "1.0"},
         "SendMessage",
-        {"role": "ROLE_USER", "messageId": "m-1", "parts": [{"text": LINE}]},
+        {"role": "ROLE_USER", "messageId": "m-1", "parts": [{"text": REQUEST}]},
     ),
     "0.3": (
         {},
         "message/send",
-        {"kind": "message", "role": "user", "messageId": "m-1", "parts": [{"kind": "text", "text": LINE}]},
+        {"kind": "message", "role": "user", "messageId": "m-1", "parts": [{"kind": "text", "text": REQUEST}]},
     ),
 }
 
@@ -244,6 +249,19 @@ def test_the_agent_card_lists_the_public_url_first():
     assert card["defaultInputModes"] == card["defaultOutputModes"] == ["text/plain"]
 
 
+def test_the_card_asks_for_one_json_request_and_shows_one():
+    """D-092: the skill says what to send and what comes back, and its example is a request the
+    agent reads. Input and output stay text: the JSON travels as one text part."""
+    client, _ = _server()
+    [skill] = client.get("/.well-known/agent-card.json").json()["skills"]
+    assert "one JSON object" in skill["description"]
+    for key in (*REQUEST_KEYS, "summary", "commit", "started_at", "finished_at", "error"):
+        assert key in skill["description"], key
+    [example] = skill["examples"]
+    assert parse_request(example) == FIELDS
+    assert skill["inputModes"] == skill["outputModes"] == ["text/plain"]
+
+
 def test_without_a_public_url_the_card_lists_localhost_only():
     client, _ = _server(public_url=None)
     card = client.get("/.well-known/agent-card.json").json()
@@ -256,10 +274,9 @@ def test_a_send_message_call_completes_with_the_reply_as_its_artifact(version):
     state, name, text = _send(client, version)
     assert state == {"1.0": "TASK_STATE_COMPLETED", "0.3": "completed"}[version]
     assert name == "result"
-    assert text.startswith(
-        f"Patched CVE-2026-41234 in checkout: bumped urllib3 1.26.4 → 1.26.18 in commit {commit_for(LINE)}, started "
-    )
-    assert REPLY_FINISHED.search(text)
+    reply = json.loads(text)
+    assert (reply["summary"], reply["commit"], reply["error"]) == (SUMMARY, commit_for(REQUEST), None)
+    assert "\n" not in text and _took(text) >= timedelta(0)
 
 
 def test_an_empty_request_is_refused_as_invalid_params():
@@ -282,10 +299,10 @@ def test_each_call_prints_the_request_the_wait_and_the_reply():
     client, out = _server()
     _, _, reply = _send(client)
     printed = out.getvalue()
-    assert re.search(rf"\d\d:\d\d:\d\d .*{re.escape(LINE)}", printed)
+    assert re.search(rf"\d\d:\d\d:\d\d +← {re.escape(REQUEST)}$", printed, re.MULTILINE)  # as it was sent
     assert "patching… 0 s" in printed
-    assert reply in printed
-    assert printed.index(LINE) < printed.index("patching…") < printed.index(reply)
+    assert re.search(rf"\d\d:\d\d:\d\d +→ {re.escape(reply)}$", printed, re.MULTILINE)  # the JSON, on one line
+    assert printed.index(REQUEST) < printed.index("patching…") < printed.index(reply)
 
 
 def test_verbose_prints_each_requests_method_path_and_jsonrpc_method():

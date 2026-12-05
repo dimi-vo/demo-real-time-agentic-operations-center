@@ -15,39 +15,57 @@
 -- verdicts to ticket_triage and the LOW ones to ticket_backlog. The seven ticket columns are
 -- copied as they came, so the router and the responder read one table without a join.
 --
--- The answer is parsed as in the 4.3 INSERTs (see web-gateway/05_insert_web_gateway_decisions.sql):
--- severity is the Severity line when the call succeeded and that line says HIGH or LOW, and INVALID
--- otherwise, so it is never null. raw_response always keeps the full answer.
--- CONCAT returns null when any argument is null, and the agent would get no ticket to read, so the
--- subject and the description fall back to N/A, as Last Change does in 4.3. The generator always
--- sets both, and the id, the source and the priority too.
+-- The agent reads the ticket as one JSON object, built with JSON_OBJECT (D-092): ticket_id,
+-- source, priority, subject and description, each under its column's name. A null column goes in
+-- as JSON null (JSON_OBJECT's default, NULL ON NULL), so the agent always gets a ticket to read.
+-- The generator always sets all five.
+--
+-- The agent answers one JSON object too (D-092), parsed as the 4.3 INSERTs parse theirs (see
+-- web-gateway/05_insert_web_gateway_decisions.sql): the innermost SELECT strips a ```json code
+-- fence once, and the SELECT above it reads severity and reason with JSON_VALUE, the severity
+-- upper-cased and trimmed, the reason trimmed, and is_valid, which says the call succeeded and the
+-- answer is one JSON object and nothing else. The outer SELECT only decides: severity is the
+-- parsed severity when is_valid and it is HIGH or LOW, and INVALID otherwise (a failed call, or
+-- an answer with any other text around the object), so it is never null. raw_response always keeps the full answer.
 --
 -- Running it twice classifies every P1 twice. To start clean, run `uv run reset`: it deletes
 -- every lab statement and drops the agents, so run 5.1.0 to 5.3.1 again in the order of their
 -- numbers, each agent before its INSERT.
 INSERT INTO `ticket_verdicts`
 SELECT
-  t.`event_time`, t.`ticket_id`, t.`source`, t.`service_name`, t.`priority`, t.`subject`, t.`description`,
+  `event_time`, `ticket_id`, `source`, `service_name`, `priority`, `subject`, `description`,
   CASE
-    WHEN a.`agent_status` = 'SUCCESS'
-      AND UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Severity:\*{0,2}\s*([^\n]+)', 1)))
-          IN ('HIGH', 'LOW')
-      THEN UPPER(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Severity:\*{0,2}\s*([^\n]+)', 1)))
+    WHEN `is_valid` AND `severity` IN ('HIGH', 'LOW') THEN `severity`
     ELSE 'INVALID'
   END,
-  TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Reason:\*{0,2}\s*([\s\S]+?)$', 1)),
-  a.`agent_response`
+  `reason`,
+  `raw_response`
 FROM (
-  SELECT *
-  FROM `support_tickets` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
-  WHERE `priority` = 'P1'
-) t,
-LATERAL TABLE(AI_RUN_AGENT(
-  'p1_ticket_classifier',
-  CONCAT(
-    'TICKET ', t.`ticket_id`, ' from ', t.`source`, '\n',
-    'Priority: ', t.`priority`, '\n',
-    'Subject: ', COALESCE(t.`subject`, 'N/A'), '\n',
-    'Description: ', COALESCE(t.`description`, 'N/A')
-  )
-)) AS a(`agent_status`, `agent_response`);
+  SELECT
+    r.`event_time`, r.`ticket_id`, r.`source`, r.`service_name`, r.`priority`, r.`subject`, r.`description`,
+    UPPER(TRIM(JSON_VALUE(r.`answer`, '$.severity'))) AS `severity`,
+    TRIM(JSON_VALUE(r.`answer`, '$.reason')) AS `reason`,
+    (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
+    r.`agent_response` AS `raw_response`
+  FROM (
+    SELECT
+      t.`event_time`, t.`ticket_id`, t.`source`, t.`service_name`, t.`priority`, t.`subject`, t.`description`,
+      a.`agent_status`, a.`agent_response`,
+      REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
+    FROM (
+      SELECT *
+      FROM `support_tickets` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+      WHERE `priority` = 'P1'
+    ) t,
+    LATERAL TABLE(AI_RUN_AGENT(
+      'p1_ticket_classifier',
+      JSON_OBJECT(
+        KEY 'ticket_id' VALUE t.`ticket_id`,
+        KEY 'source' VALUE t.`source`,
+        KEY 'priority' VALUE t.`priority`,
+        KEY 'subject' VALUE t.`subject`,
+        KEY 'description' VALUE t.`description`
+      )
+    )) AS a(`agent_status`, `agent_response`)
+  ) r
+) p;

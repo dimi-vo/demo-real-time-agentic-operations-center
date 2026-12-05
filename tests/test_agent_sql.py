@@ -5,41 +5,50 @@ error-rate breaches, the health agent every anomaly the ARIMA detector flags on 
 from one INSERT into its use case's own table, `web_gateway_decisions` or `payments_decisions`
 (D-091), the two of one shape. `uv run evaluate` reads them, so the column list, the allowed
 actions, the output format and the routing rules exist in several places at once (two prompts,
-two INSERTs, two DDLs, one scorer). These tests fail when they drift apart.
+two INSERTs, two DDLs, one scorer). These tests fail when they drift apart. Both agents answer
+one JSON object, an action, a target and a reason, and read one, which their INSERTs build with
+JSON_OBJECT and parse once with JSON_VALUE (D-092); their prompts show example answers but no
+example input.
 
 Section 5 (D-068) has two ticket classifiers, one per SLA lane (D-089), both in lab 5.1: the
-P1 classifier (5.1.0) and the non-P1 classifier (5.1.1). Each prompt answers a Severity and a Reason, with the
-same output format and the same rules. The P1 one has a HIGH, a plain LOW and a shouting LOW
-example filled in from the approved ticket templates; the non-P1 one is told that every ticket
-was filed as P2 or P3, and has a P2 or P3 HIGH, written calmly, and two LOW examples, none of
-them taken from the templates. Each INSERT reads `support_tickets` with its own priority filter
-below the LATERAL join and writes every verdict to `ticket_verdicts`, parsed the way the 4.3
-INSERTs parse an action; lab 5.2's router (tests/test_sql_pipeline.py) splits them. The ticket
-responder (5.3) answers an Action and a Reason, never a Target, with one example per action: two
-P1s filled in from the templates and a P3 written for the prompt. Its INSERT writes its own
-table, `checkout_decisions` (D-073): one decision per HIGH verdict, the ticket's time, id, source
-and subject, then the action, the reason and the raw answer. Only the 4.3 INSERTs write
-`web_gateway_decisions` and `payments_decisions`, one each. The rules each INSERT follows are
-keyed by its file, and the output lines and allowed answers by its agent.
+P1 classifier (5.1.0) and the non-P1 classifier (5.1.1). Each answers one JSON object, a severity
+and a reason, with the same output format and the same rules, and reads the ticket as one JSON
+object (D-092). The P1 one has a HIGH, a plain LOW and a shouting LOW example filled in from the
+approved ticket templates; the non-P1 one is told that every ticket was filed as P2 or P3, and has
+a P2 or P3 HIGH, written calmly, and two LOW examples, none of them taken from the templates. Each
+INSERT reads `support_tickets` with its own priority filter below the LATERAL join and writes
+every verdict to `ticket_verdicts`, parsed the way the 4.3 INSERTs parse an action; lab 5.2's
+router (tests/test_sql_pipeline.py) splits them. The ticket responder (5.3) answers an action and
+a reason, never a target, with one example per action: two P1s filled in from the templates and a
+P3 written for the prompt. It reads the ticket and the classifier's reason, as classifier_said.
+Its INSERT writes its own table, `checkout_decisions` (D-073): one decision per HIGH verdict, the
+ticket's time, id, source and subject, then the action, the reason and the raw answer. Only the
+4.3 INSERTs write `web_gateway_decisions` and `payments_decisions`, one each. The rules each
+INSERT follows are keyed by its file, and the contracts and allowed answers by its agent.
 
-Section 6 (D-070) adds the security agent (6.3), the only agent with a tool. Its prompt
-answers an Action, `PATCH` or `DISMISS`, a Reason and a Patch line. On `PATCH` it calls lab
-6.2's `patch_agent_tool` with the request line `scripts.patchagent.reply` parses and copies
-the patch agent's reply into the Patch line, which lab 6.4 parses back. Its examples are one
-`PATCH` and one `DISMISS` per reason, each an approved critical finding template filled in
-with a real advisory. Lab 6.4's INSERT shows the agent each critical finding as those examples
-show one and writes its decision to `code_security_decisions`: the action, the reason, and the commit
-and the patch's start and finish read out of the Patch line with the patch agent's own reply
-patterns, then a patch status it works out itself. Its tests run the INSERT's expressions on
-answers, with a small evaluator of the SQL it uses.
+Section 6 (D-070) adds the security agent (6.3), the only agent with a tool. It answers one
+JSON object and reads one too (D-092): an action, `PATCH` or `DISMISS`, a reason
+and a patch. On `PATCH` it calls lab 6.2's `patch_agent_tool` with the JSON request
+`scripts.patchagent.reply` parses and puts the patch agent's JSON reply, unchanged, as its
+patch. Its examples are one `PATCH` and one `DISMISS` per reason, each an approved critical
+finding template filled in with a real advisory and shown as the JSON input lab 6.4 builds
+with JSON_OBJECT. Lab 6.4's INSERT parses the answer once, with JSON_VALUE, and writes its
+decision to `code_security_decisions`: the action, the reason, and the commit and the patch's
+start and finish read out of the patch, then a patch status it works out itself.
+
+Every agent answers one JSON object and reads one (D-092), and D-092's four static checks run
+over every agent in CONTRACTS: each example answer is in its agent's contract, each INSERT reads
+only paths of that contract, the patch agent's reply has the keys of the security agent's patch,
+and each example input has the keys its INSERT's JSON_OBJECT builds.
 """
 
 import difflib
 import itertools
+import json
 import re
 import string
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -56,12 +65,10 @@ from scripts.evaluation.decisions import (
     OBSERVE,
     RELEASE_AGENT,
     ROLLBACK,
-    expected_triggers,
 )
-from scripts.evaluation.detection import HealthRow
 from scripts.evaluation.tickets import HIGH, LOW, RESPONDER_ACTIONS, SCALE_OUT, TICKET_RESPONDER
 from scripts.patchagent.graph import DEFAULT_MAX_DELAY, DEFAULT_MIN_DELAY
-from scripts.patchagent.reply import REPLY_COMMIT, REPLY_FINISHED, REPLY_STARTED, REQUEST, commit_for, format_reply
+from scripts.patchagent.reply import REQUEST_KEYS, format_reply, parse_request
 
 ROOT = Path(__file__).resolve().parents[1]
 SQL = ROOT / "sql"
@@ -105,22 +112,26 @@ FILTERED_INSERTS = (*METRIC_INSERTS, *CLASSIFIER_INSERTS, RESPONDER_INSERT)
 TABLE_FILES = {name: f"*_create_table_{table}.sql" for name, table in METRIC_TABLES.items()}
 TICKET_TABLE_FILE = "10_create_table_checkout_decisions.sql"  # lab 5.3's own table (D-073)
 
-# Each agent's answer, line by line: brief section 5.5, cut down in D-034, for the metric
-# agents; a severity and a reason for each classifier, and an action and a reason for the
-# responder, which never has a target (D-068); an action, a reason and the patch agent's reply
-# for the security agent, which lab 6.4 parses (D-070).
-OUTPUT_LINES = {
-    RELEASE_AGENT: ("Action:", "Target:", "Reason:"),
-    HEALTH_AGENT: ("Action:", "Target:", "Reason:"),
-    P1_CLASSIFIER: ("Severity:", "Reason:"),
-    NON_P1_CLASSIFIER: ("Severity:", "Reason:"),
-    TICKET_RESPONDER: ("Action:", "Reason:"),
-    SECURITY_AGENT: ("Action:", "Reason:", "Patch:"),
+# Every agent answers one JSON object and reads one (D-092), each with its answer's contract
+# (spec decision 2): its keys in order, each with None, or the keys of the object it holds. The
+# first key holds the answer, one of ALLOWED_ANSWERS. The metric agents answer brief section
+# 5.5's action, target and reason, as D-034 cut it down; each classifier a severity and a reason;
+# the responder an action and a reason, never a target (D-068). The security agent's patch is the
+# patch agent's JSON reply, copied unchanged, or after a failed call an object of the same keys,
+# all null but error (D-070, D-092).
+PATCH_KEYS = ("summary", "commit", "started_at", "finished_at", "error")
+CONTRACTS = {
+    RELEASE_AGENT: {"action": None, "target": None, "reason": None},
+    HEALTH_AGENT: {"action": None, "target": None, "reason": None},
+    P1_CLASSIFIER: {"severity": None, "reason": None},
+    NON_P1_CLASSIFIER: {"severity": None, "reason": None},
+    TICKET_RESPONDER: {"action": None, "reason": None},
+    SECURITY_AGENT: {"action": None, "reason": None, "patch": PATCH_KEYS},
 }
-# What the first line may say: a metric agent's action as the scorer accepts it (the release
-# agent's two, the health agent's three, D-072), a classifier's verdict, the responder's
-# action (its three, scored with its own table since D-073), or the security agent's action,
-# which the CVE answer key also uses.
+# What an agent's first key (D-092) may say: a metric agent's action as the scorer accepts it (the
+# release agent's two, the health agent's three, D-072), a classifier's verdict, the responder's
+# action (its three, scored with its own table since D-073), or the security agent's action, which
+# the CVE answer key also uses.
 ALLOWED_ANSWERS = {
     **ALLOWED_ACTIONS,
     P1_CLASSIFIER: (HIGH, LOW),
@@ -181,23 +192,22 @@ def _select_items(sql: str) -> list[str]:
     return [*items, item.strip()]
 
 
+def _agent_input(sql: str) -> str:
+    """The expression an INSERT hands AI_RUN_AGENT after the agent's name: what the agent reads."""
+    call = sql[sql.index("AI_RUN_AGENT(") : sql.index(")) AS a(")]
+    return call[call.index("',") + 2 :]
+
+
 @pytest.fixture(scope="module", params=METRIC_INSERTS)
 def metric_table(request) -> tuple[str, str]:
     """A 4.3 INSERT and its table's DDL: each test on the table runs on both."""
     return request.param, read(TABLE_FILES[request.param])
 
 
-@pytest.mark.parametrize("agent", sorted(AGENT_FILES))
-def test_prompt_states_its_own_output_lines_in_order(agent):
-    prompt = read(AGENT_FILES[agent])
-    lines = OUTPUT_LINES[agent]
-    positions = [prompt.index(line) for line in lines]
-    assert positions == sorted(positions), "the output format must list the lines in order"
-    assert f"respond with exactly these {len(lines)} labeled lines, in this order." in prompt
-    for line in ("Confidence:", "Summary:", "Reasoning:", "Target Version:", "Target Replicas:"):
-        assert line not in prompt, "D-034 cut the output down to three lines"
-    for other in {line for each in OUTPUT_LINES.values() for line in each} - set(lines):
-        assert other not in prompt, f"{other} is another agent's line"
+def test_every_agent_answers_one_json_object():
+    """D-092: every agent has a contract, and every INSERT calls one of them."""
+    assert sorted(CONTRACTS) == sorted(AGENT_FILES)
+    assert {agent for agent, _ in INSERTS.values()} == set(CONTRACTS)
 
 
 def _examples(prompt: str) -> list[tuple[str, str]]:
@@ -207,16 +217,198 @@ def _examples(prompt: str) -> list[tuple[str, str]]:
     return list(zip(parts[1::2], parts[2::2], strict=True))
 
 
-@pytest.mark.parametrize("agent", sorted(AGENT_FILES))
-def test_prompt_has_an_example_answer_for_every_allowed_answer_and_no_other(agent):
-    examples = _examples(read(AGENT_FILES[agent]))
-    assert {answer for answer, _ in examples} == set(ALLOWED_ANSWERS[agent])
-    for answer, text in examples:
-        assert f"{OUTPUT_LINES[agent][0]} {answer}\n" in text
+# --- the JSON agents: one object out, one object in (D-092) ------------------------------
+
+_JSON_OUTPUT_FORMAT = (
+    "OUTPUT FORMAT — your final answer is exactly one JSON object on one line, and nothing else: no markdown, "
+    "no code fences, no headings, no text before or after it. Always give every key, in this order:\n"
+)
 
 
-def _reason(text: str) -> str:
-    return text.split("Reason: ", 1)[1]
+@pytest.mark.parametrize("agent", CONTRACTS)
+def test_a_json_prompt_opens_with_its_contract(agent):
+    """Spec decisions 1 and 5: the output format comes first and is the contract, a bullet per key
+    in its order, the first naming the allowed answers and reason one or two sentences on one
+    line; null for what does not apply, never an omitted key or an empty string. Nothing is left
+    of the labeled lines the agents answered before D-092, and no example labels its answer: the
+    model copied an `Answer:` label into its own answers in the first live run (2026-12-05)."""
+    prompt = _agent_prompt(agent)
+    assert prompt.startswith(_JSON_OUTPUT_FORMAT)
+    head = prompt[: prompt.index("\n\nCorrect ")]
+    bullets = re.findall(r"^- (\w+): (.+)$", head, re.MULTILINE)
+    assert [key for key, _ in bullets] == list(CONTRACTS[agent])
+    assert set(re.findall(r'"(\w+)"', bullets[0][1])) == set(ALLOWED_ANSWERS[agent])
+    assert dict(bullets)["reason"] == "one or two sentences, plain text on one line, under 500 characters"
+    assert head.endswith("\nUse null for a value that does not apply. Never omit a key, never write an empty string.")
+    for label in ("Action:", "Target:", "Severity:", "Reason:", "Patch:", "Answer:", "labeled lines", " line must be "):
+        assert label not in prompt, label
+
+
+def _json_examples(agent: str) -> list[tuple[str, dict | None, dict]]:
+    """(answer, input, answer object) for every `Correct <ANSWER> example:` of a JSON agent: its
+    Input line read as JSON, or None when the prompt shows no input, and its answer read as JSON:
+    the one line that is a bare JSON object, with no label, as the agent must write it. Each is
+    one line holding one JSON object."""
+    found = []
+    for answer, text in _examples(_agent_prompt(agent)):
+        inputs = re.findall(r"^Input: (.*)$", text, re.MULTILINE)
+        [given] = [json.loads(line) for line in re.findall(r"^(\{.*)$", text, re.MULTILINE)]
+        assert len(inputs) <= 1 and isinstance(given, dict), text
+        shown = json.loads(inputs[0]) if inputs else None
+        assert shown is None or isinstance(shown, dict), text
+        found.append((answer, shown, given))
+    return found
+
+
+@pytest.mark.parametrize("agent", CONTRACTS)
+def test_every_example_answer_is_one_json_object_in_its_agents_contract(agent):
+    """D-092's first check: one example per allowed answer, and each answer one JSON object with
+    exactly its contract's keys, in order. The first holds the example's answer; reason is one
+    line under 500 characters; a key that holds an object has that object's keys or is null; and
+    no value is an empty string."""
+    contract = CONTRACTS[agent]
+    first = next(iter(contract))
+    examples = _json_examples(agent)
+    assert {answer for answer, _, _ in examples} == set(ALLOWED_ANSWERS[agent])
+    for answer, _, given in examples:
+        assert list(given) == list(contract), answer
+        assert given[first] == answer, answer
+        reason = given["reason"]
+        assert isinstance(reason, str) and 0 < len(reason) < 500 and "\n" not in reason, answer
+        for key, keys in contract.items():
+            assert given[key] != "", (answer, key)
+            if keys is not None:
+                assert given[key] is None or list(given[key]) == list(keys), (answer, key)
+
+
+def _contract_paths(agent: str) -> set[str]:
+    """Every $.path an agent's answer has: each key, or each key of the object a key holds."""
+    paths = set()
+    for key, keys in CONTRACTS[agent].items():
+        paths |= {f"$.{key}.{inner}" for inner in keys} if keys else {f"$.{key}"}
+    return paths
+
+
+@pytest.mark.parametrize("name", INSERTS)
+def test_every_json_insert_reads_only_paths_of_its_agents_contract(name):
+    """D-092's second check: JSON_VALUE only ever on the answer stripped of its code fence, each
+    path read once,
+    and every path one the agent's contract has, so a renamed key cannot read null for ever."""
+    agent, _ = INSERTS[name]
+    sql = read(name)
+    paths = re.findall(r"JSON_VALUE\(r\.`answer`, '([^']+)'\)", sql)
+    assert paths, name
+    assert sql.count("JSON_VALUE(") == len(paths) == len(set(paths)), name
+    assert set(paths) <= _contract_paths(agent), set(paths) - _contract_paths(agent)
+
+
+def test_the_patch_agent_replies_exactly_the_keys_of_the_security_agents_patch():
+    """D-092's third check: patch-agent's reply, to a request it reads and to one it echoes, has
+    the keys the security agent's contract has under patch, in order, and so does the failure
+    object the prompt gives for a failed call, all null but error. So every $.patch path lab 6.4
+    reads is in every patch the agent copies or writes."""
+    keys = list(CONTRACTS[SECURITY_AGENT]["patch"])
+    started = datetime(2026, 12, 8, 11, 42, 3, 120_000, tzinfo=timezone.utc)
+    finished = datetime(2026, 12, 8, 11, 42, 9, 870_000, tzinfo=timezone.utc)
+    request = json.dumps(dict.fromkeys(REQUEST_KEYS, "x"))
+    for request_text in (request, "please bump urllib3 in checkout to 1.26.18"):
+        assert list(json.loads(format_reply(request_text, started, finished))) == keys, request_text
+    [failure] = re.findall(r'\{"summary":null[^\n}]*\}', _agent_prompt(SECURITY_AGENT))
+    failure = json.loads(failure)
+    assert list(failure) == keys
+    assert [key for key, value in failure.items() if value is not None] == ["error"]
+
+
+def _built_keys(sql: str) -> list[tuple[str, str]]:
+    """(key, value) for each pair of the JSON_OBJECT a JSON INSERT hands its agent, in order."""
+    return re.findall(r"^\s+KEY '(\w+)' VALUE (.+?),?$", _agent_input(sql), re.MULTILINE)
+
+
+@pytest.mark.parametrize("name", INSERTS)
+def test_every_example_input_has_the_keys_its_insert_builds(name):
+    """D-092's fourth check: an example shows the agent its input as the INSERT's JSON_OBJECT
+    builds it, key for key, in order. A prompt that shows no input has nothing to compare."""
+    agent, _ = INSERTS[name]
+    built = [key for key, _ in _built_keys(read(name))]
+    assert built, name
+    for answer, shown, _ in _json_examples(agent):
+        if shown is not None:
+            assert list(shown) == built, answer
+
+
+FENCE_STRIP = "REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`"
+
+
+@pytest.mark.parametrize("name", INSERTS)
+def test_a_json_insert_strips_a_code_fence_once_before_it_parses(name):
+    """D-092, amended on 2026-12-05: the model wraps its JSON in a ```json fence despite the
+    prompt, so the innermost SELECT, the one that calls the agent, strips it once with two
+    REPLACEs and no regex, and the parse level reads answer and never the raw response, which it
+    only passes on as raw_response."""
+    sql = read(name)
+    assert sql.count("REPLACE(") == 2 and f"\n      a.`agent_status`, a.`agent_response`,\n      {FENCE_STRIP}\n" in sql
+    assert "a.`agent_response`" not in _parse_level(sql)
+    assert _parse_level(sql).count("r.`agent_response`") == 1
+    assert sql.rstrip().endswith("\n  ) r\n) p;")
+
+
+@pytest.mark.parametrize("name", INSERTS)
+def test_a_json_insert_parses_once_and_its_outer_select_only_decides(name):
+    """Spec decision 6: no regex, no CONCAT and no COALESCE to N/A anywhere in the statement. The
+    response is read at the parse level only, with is_valid there (the call succeeded and the
+    response is one JSON object and nothing else), and the outer SELECT holds only CASEs on
+    is_valid, TO_TIMESTAMPs, literals and the parsed names."""
+    sql = read(name)
+    body = sql[sql.index("INSERT INTO") :]
+    for gone in ("REGEXP", "CONCAT", "COALESCE"):
+        assert gone not in body, gone
+    assert "(r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`" in body
+    for item in _select_items(sql):
+        assert "agent_response" not in item and "JSON_VALUE" not in item, item
+        assert re.fullmatch(r"`\w+`|'[^']*'|(?:CASE\b|TO_TIMESTAMP\(`\w+`, ).*", item, re.DOTALL), item
+        assert not item.startswith("CASE") or "WHEN `is_valid` AND " in item, item
+
+
+# --- lab 4.2: the release agent and the health agent (D-072, D-092) -------------------------
+
+
+def _answers(agent: str) -> list[tuple[str, dict]]:
+    """(answer, the answer object) for every example of a JSON agent, in the prompt's order."""
+    return [(answer, given) for answer, _, given in _json_examples(agent)]
+
+
+@pytest.mark.parametrize("agent", (RELEASE_AGENT, HEALTH_AGENT))
+def test_a_metric_agent_file_spells_out_its_contract(agent):
+    """Spec decision 2 (D-092): a comment block just above CREATE AGENT gives the answer's
+    contract, its actions as the scorer accepts them, and when target is null. The prompt shows
+    no example input, only example answers: the INSERT builds the input (checked below)."""
+    sql = read(AGENT_FILES[agent])
+    block = sql[sql.index("-- The answer's contract (D-092)") : sql.index("\nCREATE AGENT ")]
+    actions = "|".join(f'"{action}"' for action in ALLOWED_ANSWERS[agent])
+    assert f'{{"action":{actions},"target":"<version>"|null,"reason":"<one or two sentences>"}}' in block
+    assert "copied from previous_version, for ROLLBACK, and\n-- null for " in block
+    for answer, shown, _ in _json_examples(agent):
+        assert shown is None, answer
+    target = "the version to roll back to, copied from previous_version, if action is ROLLBACK; otherwise null"
+    assert f"\n- target: {target}\n" in _agent_prompt(agent)
+
+
+@pytest.mark.parametrize("agent", (RELEASE_AGENT, HEALTH_AGENT))
+def test_a_metric_agent_rules_name_keys_its_insert_builds(agent):
+    """Spec decision 5 (D-092): the rules name the input's keys, not labels: last_change,
+    seconds_since_deploy and previous_version (not null, copied into target), and the trigger
+    (checked per agent). Every key the prompt names is one its INSERT builds, so a renamed key
+    cannot leave a rule about nothing."""
+    [insert] = [name for name, (a, _) in INSERTS.items() if a == agent]
+    built = {key for key, _ in _built_keys(read(insert))}
+    prompt = _agent_prompt(agent)
+    named = set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", prompt))
+    assert {"last_change", "seconds_since_deploy", "previous_version"} <= named <= built, named - built
+    assert "trigger" in built
+    assert "Each input is one JSON object for one 10-second window of " in prompt
+    for label in ("Last Change", "Seconds Since Deploy", "Previous Version", "Trigger", "N/A", "Target line",
+                  "Action line"):  # fmt: skip
+        assert label not in prompt, label
 
 
 def test_the_release_agent_answers_web_gateway_error_rate_breaches_alone():
@@ -226,11 +418,15 @@ def test_the_release_agent_answers_web_gateway_error_rate_breaches_alone():
     the ARIMA detector, which are the health agent's."""
     prompt = _agent_prompt(RELEASE_AGENT)
     assert "The service you watch is web-gateway." in prompt
-    assert "(Trigger: ERROR_RATE_HIGH)" in prompt and "at least 25 percent of its requests" in prompt
-    rollback, observe = (prompt.index(s) for s in ("1. ROLLBACK — only when ALL THREE hold: ", "2. OBSERVE — "))
-    assert rollback < observe
-    for condition in ("Last Change is DEPLOY", "Seconds Since Deploy is less than 600", "Previous Version is not N/A"):
+    assert "(trigger is ERROR_RATE_HIGH)" in prompt and "at least 25 percent of its requests" in prompt
+    rollback, observe, strict = (
+        prompt.index(s) for s in ("1. ROLLBACK — only when ALL THREE hold: ", "2. OBSERVE — ", "STRICT VALUES")
+    )
+    assert rollback < observe < strict
+    for condition in ("last_change is DEPLOY", "seconds_since_deploy is less than 600", "previous_version is not null",
+                      "Copy previous_version into target exactly as given."):  # fmt: skip
         assert condition in prompt[rollback:observe], condition
+    assert "target is null unless action is ROLLBACK." in prompt[strict:]
     for gone in ("payments", "latency", "ML_DETECT_ANOMALIES", "TRAFFIC_"):
         assert gone.lower() not in prompt.lower(), gone
 
@@ -240,29 +436,29 @@ def test_the_release_agent_rolls_back_a_fresh_deploy_and_observes_an_old_one():
     last deploy went live 41 minutes ago, so there is no recent release to blame. Each states a
     breach as the input gives it: the failed requests out of the total, and that rate against the
     threshold."""
-    examples = _examples(_agent_prompt(RELEASE_AGENT))
+    examples = _answers(RELEASE_AGENT)
     assert [action for action, _ in examples] == [ROLLBACK, OBSERVE]
-    for action, text in examples:
+    for action, given in examples:
         failed, total, rate = re.search(
             r"^Web-gateway failed (\d+) of (\d+) requests in this window, an error rate of ([\d.]+) percent "
             r"against a threshold of 25 percent",
-            _reason(text),
+            given["reason"],
         ).groups()
         assert round(100 * int(failed) / int(total), 1) == float(rate) >= 25, action
     (_, rollback), (_, observe) = examples
-    assert "Target: 3.4.3\n" in rollback and "went live 10 seconds ago" in rollback
-    assert "Target: N/A\n" in observe and "went live 41 minutes ago" in observe
+    assert rollback["target"] == "3.4.3" and "went live 10 seconds ago" in rollback["reason"]
+    assert observe["target"] is None and "went live 41 minutes ago" in observe["reason"]
 
 
 def test_examples_put_each_trigger_on_a_service_that_gets_it():
     """D-067, D-068, D-072: web-gateway's only incident is an error-rate breach and payments is
     the only ARIMA service, so the release agent's examples are web-gateway's error rates and the
     health agent's are payments', and no example is about checkout (it produces tickets)."""
-    for action, text in _examples(_agent_prompt(RELEASE_AGENT)):
-        assert "Web-gateway" in text and "error rate" in text, (action, text)
+    for action, given in _answers(RELEASE_AGENT):
+        assert "Web-gateway" in given["reason"] and "error rate" in given["reason"], action
+    for action, given in _answers(HEALTH_AGENT):
+        assert given["reason"].startswith("Payments "), action
     health = _agent_prompt(HEALTH_AGENT)
-    for action, text in _examples(health):
-        assert _reason(text).startswith("Payments "), (action, text)
     for gone in ("web-gateway", "checkout", "error rate", "ERROR_RATE_HIGH"):
         assert gone.lower() not in health.lower(), gone
 
@@ -270,23 +466,23 @@ def test_examples_put_each_trigger_on_a_service_that_gets_it():
 def test_the_health_agent_rolls_back_a_payments_latency_regression():
     """D-068, D-072: the latency ROLLBACK example, moved from the release agent: payments' version
     line (2.9.x) and its latency (about 4 x 220 ms against about 220 ms), right after a deploy."""
-    [example] = [t for a, t in _examples(_agent_prompt(HEALTH_AGENT)) if a == ROLLBACK]
-    assert _reason(example).startswith("Payments latency is ")
-    measured, expected = (int(n) for n in re.findall(r"(\d+) ms", example)[:2])
+    [example] = [given for action, given in _answers(HEALTH_AGENT) if action == ROLLBACK]
+    assert example["reason"].startswith("Payments latency is ")
+    measured, expected = (int(n) for n in re.findall(r"(\d+) ms", example["reason"])[:2])
     assert 3.5 * 220 <= measured <= 4.5 * 220 and 200 <= expected <= 240
-    assert re.search(r"Target: 2\.9\.\d+\n", example)
-    assert "went live 10 seconds ago" in example
+    assert re.fullmatch(r"2\.9\.\d+", example["target"])
+    assert "went live 10 seconds ago" in example["reason"]
 
 
 def test_the_health_agent_has_an_example_for_each_path():
     """Spec decision 8: four examples, one per path of its framework: the ROLLBACK on latency
     right after a deploy, the INVESTIGATE_UPSTREAM on a drop, an OBSERVE on more traffic than
     forecast and an OBSERVE on latency whose last deploy is old. Only the ROLLBACK has a target."""
-    examples = _examples(_agent_prompt(HEALTH_AGENT))
+    examples = _answers(HEALTH_AGENT)
     assert [action for action, _ in examples] == [ROLLBACK, INVESTIGATE_UPSTREAM, OBSERVE, OBSERVE]
-    for action, text in examples:
-        assert ("Target: N/A\n" in text) == (action != ROLLBACK), (action, text)
-    _, upstream, traffic, latency = (_reason(text) for _, text in examples)
+    for action, given in examples:
+        assert (given["target"] is None) == (action != ROLLBACK), action
+    _, upstream, traffic, latency = (given["reason"] for _, given in examples)
     assert upstream.startswith("Payments received ") and "a collapse rather than a surge" in upstream
     assert "requests per window" in traffic and "No surge is expected" in traffic
     assert latency.startswith("Payments latency is ") and "went live 41 minutes ago" in latency
@@ -308,22 +504,24 @@ def test_the_health_agent_looks_upstream_then_rolls_back_then_observes():
     assert upstream < rollback < observe < strict
     assert "stop at the first one that matches" in prompt
     assert "even when a deploy went live minutes ago" in prompt[upstream:rollback]
-    for condition in ("Last Change is DEPLOY", "Seconds Since Deploy is less than 600",
-                      "Previous Version is not N/A", "Copy Previous Version into the Target line"):  # fmt: skip
+    for condition in ("last_change is DEPLOY", "seconds_since_deploy is less than 600", "previous_version is not null",
+                      "Copy previous_version into target exactly as given."):  # fmt: skip
         assert condition in prompt[rollback:observe], condition
     assert "the trigger is TRAFFIC_HIGH" in prompt[observe:strict]
     assert "the trigger is LATENCY_HIGH and there was no deploy" in prompt[observe:strict]
-    assert "The Target line is N/A unless the action is ROLLBACK." in prompt[strict:]
+    assert "target is null unless action is ROLLBACK." in prompt[strict:]
     assert "SCALE" not in prompt and "Suggested" not in prompt
 
 
 def test_the_health_agent_knows_payments_its_three_triggers_and_that_no_surge_comes():
-    """Spec decision 8: the role paragraph names the service and its normal load, says what each
-    trigger means and that no surge is expected."""
+    """Spec decision 8: the role paragraph names the service and its normal load, says that
+    trigger says what was flagged (D-092), what each trigger means, and that no surge is
+    expected."""
     prompt = _agent_prompt(HEALTH_AGENT)
     role = prompt[prompt.index("\n---\n") : prompt.index("DECISION FRAMEWORK")]
     assert "payments, which normally takes about 300 requests per window on 2 replicas" in role
     assert "ML_DETECT_ANOMALIES" in role
+    assert " trigger says what was flagged." in role
     for meaning in ("TRAFFIC_LOW means fewer requests than expected.",
                     "TRAFFIC_HIGH means more requests than expected.",
                     "LATENCY_HIGH means the average latency is above its band while the request count is not "
@@ -335,10 +533,29 @@ def test_the_health_agent_knows_payments_its_three_triggers_and_that_no_surge_co
 # --- lab 5.1: the ticket classifiers, one per SLA lane (D-068, D-089) ------------------------
 
 
+TICKET_AGENTS = (*CLASSIFIERS, TICKET_RESPONDER)
+
+
+@pytest.mark.parametrize("agent", TICKET_AGENTS)
+def test_a_ticket_agent_file_spells_out_its_contract(agent):
+    """Spec decision 2 (D-092): a comment block just above CREATE AGENT gives the answer's
+    contract, the classifier's severity or the responder's action as the scorer accepts them,
+    then the reason. Every example shows its ticket as the INSERT builds it (key for key, checked
+    with the other agents'), and nothing in the file is left of the labeled lines."""
+    sql = read(AGENT_FILES[agent])
+    block = sql[sql.index("-- The answer's contract (D-092)") : sql.index("\nCREATE AGENT ")]
+    first = next(iter(CONTRACTS[agent]))
+    answers = "|".join(f'"{answer}"' for answer in ALLOWED_ANSWERS[agent])
+    assert f'{{"{first}":{answers},"reason":"<one or two sentences>"}}' in block
+    for answer, shown, _ in _json_examples(agent):
+        assert shown is not None, answer
+    assert "labeled" not in sql and "labelled" not in sql
+
+
 @pytest.mark.parametrize("agent", CLASSIFIERS)
 def test_each_classifier_answers_a_severity_and_a_reason(agent):
-    """Spec decision 20 (D-068), decision 9 (D-089): two labelled lines, plain text."""
-    assert "Severity: [HIGH | LOW]\nReason: [one or two sentences]\n" in read(AGENT_FILES[agent])
+    """Spec decision 20 (D-068), decision 9 (D-089), as one JSON object (D-092)."""
+    assert '\n- severity: "HIGH" or "LOW"\n- reason: ' in _agent_prompt(agent)
 
 
 def _rules(agent: str) -> tuple[str, str, str]:
@@ -399,15 +616,6 @@ def test_the_two_classifiers_share_the_output_format_the_rules_and_the_with_bloc
     assert p1[p1.index("'\nWITH (\n") :] == non_p1[non_p1.index("'\nWITH (\n") :]
 
 
-# An example shows its ticket as the INSERT shows one, then the answer. A responder example
-# also shows the classifier's reason, as 5.3's INSERT passes it on.
-_EXAMPLE_TICKET = re.compile(
-    r"\nTICKET (?:ZD-\d{5}|INC\d{7}) from (?:ZENDESK|SERVICENOW)\nPriority: (?P<priority>P[123])\n"
-    r"Subject: (?P<subject>[^\n]+)\nDescription: (?P<description>[^\n]+)\n"
-    r"(?:Classifier said: (?P<triage>[^\n]+)\n)?Answer:\n"
-)
-
-
 def _filled(text: str) -> re.Pattern:
     """A template's text, each placeholder matching any value of its pool."""
     pattern = ""
@@ -420,12 +628,12 @@ def _filled(text: str) -> re.Pattern:
 
 @dataclass(frozen=True)
 class _TicketExample:
-    answer: str  # the first answer line's value: a severity or an action
+    answer: str  # the answer's first key: a severity or an action
     priority: str
     subject: str
     description: str
-    triage: str | None  # what the classifier said, for a responder example
-    reason: str  # the answer's Reason
+    triage: str | None  # classifier_said, what the classifier said, for a responder example
+    reason: str  # the answer's reason
 
     @property
     def template(self) -> Template | None:
@@ -440,12 +648,15 @@ class _TicketExample:
 
 
 def _ticket_examples(agent: str) -> list[_TicketExample]:
-    """Each example of a ticket agent, in the prompt's order."""
+    """Each example of a ticket agent, in the prompt's order: its ticket as the INSERT builds it
+    (D-092), a ZD- id from Zendesk or an INC id from ServiceNow, and a responder example's
+    classifier_said, as 5.3's INSERT passes the classifier's reason on; then its answer."""
     found = []
-    for answer, text in _examples(read(AGENT_FILES[agent])):
-        ticket = _EXAMPLE_TICKET.match(text)
-        assert ticket, text
-        found.append(_TicketExample(answer, **ticket.groupdict(), reason=_reason(text[ticket.end() :]).strip()))
+    for answer, shown, given in _json_examples(agent):
+        assert re.fullmatch(r"ZD-\d{5}|INC\d{7}", shown["ticket_id"]), shown
+        assert shown["source"] in ("ZENDESK", "SERVICENOW") and shown["priority"] in ("P1", "P2", "P3"), shown
+        ticket = {key: shown[key] for key in ("priority", "subject", "description")}
+        found.append(_TicketExample(answer, **ticket, triage=shown.get("classifier_said"), reason=given["reason"]))
     return found
 
 
@@ -533,8 +744,8 @@ def test_each_classifier_insert_writes_its_lanes_verdicts_to_ticket_verdicts(nam
     body = sql[sql.index("INSERT INTO") :]
     assert body.startswith("INSERT INTO `ticket_verdicts`\nSELECT\n")
     assert "FROM `support_tickets` /*+" in body
-    assert body.count("WHERE") == 1 and f"  WHERE {CLASSIFIER_INSERTS[name]}\n) t,\n" in body
-    assert body.count(";") == 1 and body.rstrip().endswith(");")
+    assert body.count("WHERE") == 1 and f"      WHERE {CLASSIFIER_INSERTS[name]}\n    ) t,\n" in body
+    assert body.count(";") == 1 and body.rstrip().endswith("\n) p;")
 
 
 def test_the_two_classifier_inserts_differ_in_their_filter_and_their_agent_alone():
@@ -550,72 +761,78 @@ def test_the_two_classifier_inserts_differ_in_their_filter_and_their_agent_alone
 
 @pytest.mark.parametrize("name", CLASSIFIER_INSERTS)
 def test_each_classifier_insert_writes_the_ticket_verdicts_columns_in_order(name):
-    """The seven ticket columns as they came, then the verdict, the reason and the raw answer
-    (spec decision 16, D-089 decision 10)."""
+    """The seven ticket columns as they came, passed on by the parse level, then the verdict, the
+    reason and the raw answer (spec decision 16, D-089 decision 10, D-092)."""
     sql = read(name)
     columns, items = _written_columns(sql), _select_items(sql)
     assert columns[7:] == ["severity", "reason", "raw_response"]
-    assert items[:7] == [f"t.`{c}`" for c in columns[:7]]
-    assert items[7].startswith("CASE") and "Severity:" in items[7]
-    assert items[8].startswith("TRIM(") and "Reason:" in items[8]
-    assert items[9] == "a.`agent_response`"
+    assert items[:7] == [f"`{c}`" for c in columns[:7]]
+    assert "\n    " + ", ".join(f"r.`{c}`" for c in columns[:7]) + ",\n" in _parse_level(sql)
+    assert items[7].startswith("CASE") and "`severity`" in items[7]
+    assert items[8:] == ["`reason`", "`raw_response`"]
 
 
-def _severity_or_action(sql: str) -> str:
-    """The multi-line CASE that turns the answer's first line into a value or INVALID."""
-    return sql[sql.index("  CASE\n") : sql.index("  END,\n")]
-
-
-@pytest.mark.parametrize("name", CLASSIFIER_INSERTS)
-def test_each_classifier_parses_its_severity_as_the_metric_inserts_parse_an_action(name):
-    """The same agent_status handling and the same regex, on the Severity line: HIGH and LOW
-    are the only values, and anything else is INVALID."""
-    release = _severity_or_action(read(RELEASE_INSERT))
-    expected = release.replace("Action:", "Severity:").replace("IN ('ROLLBACK', 'OBSERVE')", "IN ('HIGH', 'LOW')")
-    assert "Severity:" in expected and "IN ('HIGH', 'LOW')" in expected
-    assert _severity_or_action(read(name)) == expected
-
-
-def test_every_insert_parses_the_reason_the_same_way():
-    """One Reason expression, with two endings: to the end of the answer when Reason is the agent's
-    last line, and to the end of its own line when another line follows it, as the security agent's
-    Patch line does (D-070)."""
-
-    def reason(name):
-        [line] = [line for line in read(name).splitlines() if "REGEXP_EXTRACT" in line and "Reason:" in line]
-        return line.strip().rstrip(",")
-
-    to_the_end = r"TRIM(REGEXP_EXTRACT(a.`agent_response`, '\*{0,2}Reason:\*{0,2}\s*([\s\S]+?)$', 1))"
-    to_the_line_end = to_the_end.replace(r"([\s\S]+?)$", r"([^\n]+)")
-    found = {}
-    for name, (agent, _) in INSERTS.items():
-        found.setdefault(OUTPUT_LINES[agent][-1] == "Reason:", set()).add(reason(name))
-    assert found == {True: {to_the_end}, False: {to_the_line_end}}
+@pytest.mark.parametrize("name", (*CLASSIFIER_INSERTS, RESPONDER_INSERT))
+def test_a_section_5_insert_parses_the_answer_as_the_4_3_inserts_do(name):
+    """Spec decisions 6 and 7 (D-092): the parse level reads the agent's first key, upper-cased and
+    trimmed, and its reason, trimmed, once each with JSON_VALUE, then is_valid and the raw answer,
+    with the very expressions the release INSERT uses for its action and reason. The outer CASE
+    keeps the parsed value when is_valid and it is one of the agent's answers, and INVALID
+    otherwise, so it is never null."""
+    agent, _ = INSERTS[name]
+    first = next(iter(CONTRACTS[agent]))
+    release = {n: e for e, n in re.findall(r"^    (.+) AS `(\w+)`,?$", _parse_level(read(RELEASE_INSERT)), re.M)}
+    parsed = {n: e for e, n in re.findall(r"^    (.+) AS `(\w+)`,?$", _parse_level(read(name)), re.M)}
+    assert parsed == {
+        first: release["action"].replace("'$.action'", f"'$.{first}'"),
+        "reason": release["reason"],
+        "is_valid": release["is_valid"],
+        "raw_response": release["raw_response"],
+    }
+    assert f"'$.{first}'" in parsed[first]
+    answers = ", ".join(f"'{answer}'" for answer in ALLOWED_ANSWERS[agent])
+    [case] = [_flat(item) for item in _select_items(read(name)) if item.startswith("CASE")]
+    assert case == f"CASE WHEN `is_valid` AND `{first}` IN ({answers}) THEN `{first}` ELSE 'INVALID' END"
 
 
 @pytest.mark.parametrize("name", CLASSIFIER_INSERTS)
-def test_each_classifier_input_names_the_ticket_and_survives_a_null_text(name):
-    """Its id, source, priority, subject and description, labelled as in the prompt examples.
-    CONCAT returns null when any argument is null, so the two free-text columns fall back to
-    N/A, as Last Change does in 4.3."""
+def test_each_classifier_input_is_the_ticket_as_one_json_object(name):
+    """Spec decision 4 (D-092): JSON_OBJECT, the ticket's id, source, priority, subject and
+    description, each under its support_tickets column's name. Nulls go in as JSON null, with no
+    N/A fallback (no COALESCE, checked with the other INSERTs)."""
+    built = _built_keys(read(name))
+    keys = ("ticket_id", "source", "priority", "subject", "description")
+    assert built == [(key, f"t.`{key}`") for key in keys]
+    assert set(keys) <= set(re.findall(r"^\s+`(\w+)`", read("source_support_tickets.sql"), re.MULTILINE))
+
+
+@pytest.mark.parametrize("name", (*CLASSIFIER_INSERTS, RESPONDER_INSERT))
+def test_a_section_5_insert_header_tells_the_json_in_and_out(name):
+    """The header says the ticket goes in as one JSON object, built with JSON_OBJECT, and the
+    answer is read with JSON_VALUE, INVALID when it is not one JSON object (D-092), and nothing in
+    the file is left of the regex parse, the CONCAT input or its N/A fallbacks. The P1 lane and
+    the responder explain is_valid and NULL ON NULL; the non-P1 lane refers to the P1 lane."""
     sql = read(name)
-    concat = sql[sql.index("  CONCAT(\n") : sql.index(")) AS a(")]
-    for line in ("'TICKET ', t.`ticket_id`, ' from ', t.`source`, '\\n',",
-                 "'Priority: ', t.`priority`, '\\n',",
-                 "'Subject: ', COALESCE(t.`subject`, 'N/A'), '\\n',",
-                 "'Description: ', COALESCE(t.`description`, 'N/A')\n"):  # fmt: skip
-        assert line in concat, line
+    header = " ".join(line.removeprefix("--").strip() for line in sql[: sql.index("INSERT INTO")].splitlines())
+    for words in ("JSON_OBJECT", "JSON_VALUE", "D-092", "INVALID", "earliest offset"):
+        assert words in header, words
+    if name != NON_P1_INSERT:
+        assert "is_valid" in header and "code fence" in header and "NULL ON NULL" in header
+    for gone in ("REGEXP", "CONCAT", "COALESCE", "N/A", "Severity line", "Action line", "Reason line",
+                 "Classifier said"):  # fmt: skip
+        assert gone not in sql, gone
 
 
 # --- lab 5.3: the ticket responder (D-068) -------------------------------------------------
 
 
 def test_the_responder_answers_an_action_and_a_reason_and_never_a_target():
-    """Spec decision 22: two labelled lines. A ticket has no version to roll back to and no
-    replica count, so there is no Target line (checked with the other agents' lines)."""
-    prompt = read(AGENT_FILES[TICKET_RESPONDER])
-    assert "Action: [ROLLBACK | SCALE_OUT | INVESTIGATE_UPSTREAM]\nReason: [one or two sentences]\n" in prompt
-    assert "There is no Target line: there is never a version or a replica count to give." in prompt
+    """Spec decision 22, as one JSON object (D-092): an action and a reason. A ticket has no
+    version to roll back to and no replica count, so there is no target key (the keys are checked
+    with the other agents'), and the prompt names none."""
+    prompt = _agent_prompt(TICKET_RESPONDER)
+    assert '\n- action: "ROLLBACK", "SCALE_OUT" or "INVESTIGATE_UPSTREAM"\n- reason: ' in prompt
+    assert "target" not in prompt.lower()
 
 
 def test_the_responder_rolls_back_a_release_then_scales_out_a_load_then_looks_upstream():
@@ -669,11 +886,11 @@ def test_each_responder_example_carries_a_triage_reason_the_classifier_would_giv
     examples = _ticket_examples(TICKET_RESPONDER)
     assert examples
     for example in examples:
-        assert example.triage, f"the {example.answer} example has no Classifier said line"
+        assert example.triage, f"the {example.answer} example has no classifier_said"
         assert "customers" in example.triage and re.search(r"\b(buy|pay)\b", example.triage), example.triage
 
 
-# The cue each action's example names in its Reason (spec decision 10): the release, the load,
+# The cue each action's example names in its reason (spec decision 10): the release, the load,
 # the provider.
 RESPONDER_CUES = {ROLLBACK: "release", SCALE_OUT: "load", INVESTIGATE_UPSTREAM: "provider"}
 
@@ -694,62 +911,47 @@ def test_the_responder_insert_turns_every_high_verdict_into_a_decision():
     body = sql[sql.index("INSERT INTO") :]
     assert body.startswith("INSERT INTO `checkout_decisions`\nSELECT\n")
     assert "FROM `ticket_triage` /*+" in body
-    assert body.count("WHERE") == 1 and "  WHERE `severity` = 'HIGH'\n) tr,\n" in body
-    assert body.count(";") == 1 and body.rstrip().endswith(");")
+    assert body.count("WHERE") == 1 and "      WHERE `severity` = 'HIGH'\n    ) tr,\n" in body
+    assert body.count(";") == 1 and body.rstrip().endswith("\n) p;")
 
 
 def test_the_responder_insert_writes_a_ticket_decision():
     """D-073: checkout_decisions' seven columns, positionally: the ticket's time, id, source and
-    subject as ticket_triage has them, then the parsed action, the reason and the raw answer."""
+    subject as ticket_triage has them, passed on by the parse level, then the decided action, the
+    parsed reason and the raw answer (D-092)."""
     sql = read(RESPONDER_INSERT)
     written = dict(zip(_written_columns(sql), _select_items(sql), strict=True))
     assert list(written) == list(TICKET_DECISION_COLUMNS)
-    for column in ("event_time", "ticket_id", "source", "subject"):
-        assert written[column] == f"tr.`{column}`", column
-    assert written["action"].startswith("CASE") and "Action:" in written["action"]
-    assert written["reason"].startswith("TRIM(") and "Reason:" in written["reason"]
-    assert written["raw_response"] == "a.`agent_response`"
-
-
-def test_the_responder_parses_its_action_as_the_metric_inserts_do():
-    """The same agent_status handling and the same regex: its three actions are the only
-    values, and anything else is INVALID."""
-    release = _severity_or_action(read(RELEASE_INSERT))
-    expected = release.replace("IN ('ROLLBACK', 'OBSERVE')", "IN ('ROLLBACK', 'SCALE_OUT', 'INVESTIGATE_UPSTREAM')")
-    assert expected != release
-    assert _severity_or_action(read(RESPONDER_INSERT)) == expected
+    for column in ("event_time", "ticket_id", "source", "subject", "reason", "raw_response"):
+        assert written[column] == f"`{column}`", column
+    assert "\n    r.`event_time`, r.`ticket_id`, r.`source`, r.`subject`,\n" in _parse_level(sql)
+    assert written["action"].startswith("CASE") and "`action`" in written["action"]
 
 
 def test_the_responder_input_is_the_ticket_and_the_triage_reason():
-    """Spec decision 22: the ticket, labelled as the classifier reads it, then the classifier's
-    reason, which shows the chain. The reason is null when the classifier's answer had no
-    Reason line, and CONCAT returns null when any argument is null, so it falls back to N/A,
-    like the subject and the description."""
-    sql = read(RESPONDER_INSERT)
-    concat = sql[sql.index("  CONCAT(\n") : sql.index(")) AS a(")]
-    lines = ("'TICKET ', tr.`ticket_id`, ' from ', tr.`source`, '\\n',",
-             "'Priority: ', tr.`priority`, '\\n',",
-             "'Subject: ', COALESCE(tr.`subject`, 'N/A'), '\\n',",
-             "'Description: ', COALESCE(tr.`description`, 'N/A'), '\\n',",
-             "'Classifier said: ', COALESCE(tr.`reason`, 'N/A')\n")  # fmt: skip
-    positions = [concat.index(line) for line in lines]
-    assert positions == sorted(positions)
+    """Spec decision 22, as one JSON object (D-092): the ticket as the classifiers read it, key for
+    key, then the classifier's reason, which shows the chain. It goes in as classifier_said, not
+    reason: no key of the input is a key of the answer. A null reason goes in as JSON null."""
+    built = _built_keys(read(RESPONDER_INSERT))
+    classifier = [key for key, _ in _built_keys(read(P1_INSERT))]
+    assert built == [*((key, f"tr.`{key}`") for key in classifier), ("classifier_said", "tr.`reason`")]
+    assert not {key for key, _ in built} & set(CONTRACTS[TICKET_RESPONDER])
 
 
 # --- lab 6.3: the security agent (D-070) ---------------------------------------------------
 
 
 def test_the_security_agent_answers_an_action_a_reason_and_the_patch_agent_reply():
-    """Spec decision 16: three labelled lines, plain text. The Patch line holds the patch agent's
-    reply as it came, for lab 6.4 to parse, or N/A. Their order and the allowed actions are
-    checked with the other agents', from OUTPUT_LINES and ALLOWED_ANSWERS, which lab 6.4's
-    tests read too."""
-    prompt = _prompt(read(AGENT_FILES[SECURITY_AGENT]))
+    """Spec decision 2 (D-092): one JSON object, its action PATCH or DISMISS, a reason, and a
+    patch: the patch agent's JSON reply unchanged, the failure object after a failed call, or
+    null for DISMISS. The key order and the allowed actions are checked with the other JSON
+    agents', from CONTRACTS and ALLOWED_ANSWERS."""
+    prompt = _agent_prompt(SECURITY_AGENT)
+    assert '\n- action: "PATCH" or "DISMISS"\n' in prompt
     assert (
-        "Action: [PATCH | DISMISS]\nReason: [one or two sentences]\n"
-        "Patch: [the answer from patch_agent_tool, copied exactly | N/A]\n"
+        "\n- patch: if action is PATCH, the JSON object patch_agent_tool replied, unchanged, or the failure object "
+        "given under PATCH AGENT if the call failed; if action is DISMISS, null\n"
     ) in prompt
-    assert "nothing before or after" in prompt
 
 
 def test_the_security_agent_patches_a_shipped_used_package_and_dismisses_the_rest():
@@ -769,6 +971,15 @@ def test_the_security_agent_patches_a_shipped_used_package_and_dismisses_the_res
     assert "Use only what the finding says" in prompt[strict:]
 
 
+def test_the_security_agent_reads_a_finding_as_one_json_object():
+    """Spec decision 5 (D-092): the role paragraph names the input's keys, scanner_said among them."""
+    prompt = _agent_prompt(SECURITY_AGENT)
+    role = prompt[prompt.index("\n---\n") : prompt.index("DECISION FRAMEWORK")]
+    assert "Each input is one JSON object: finding_id, repository, cve_id, cvss_score, " in role
+    for key, _ in _built_keys(read(SECURITY_INSERT)):
+        assert key in role, key
+
+
 def test_the_security_agent_calls_lab_62s_tool_and_is_the_only_agent_with_tools():
     """USING TOOLS names the tool lab 6.2 creates, and the prompt names it too, so the model knows
     what to call. No other file in sql/ has USING TOOLS, and no other agent sets max_iterations,
@@ -786,63 +997,68 @@ def test_the_security_agent_calls_lab_62s_tool_and_is_the_only_agent_with_tools(
         assert ("'max_iterations'" in read(name)) == (agent == SECURITY_AGENT), name
 
 
-def test_the_security_agent_calls_the_tool_once_on_patch_only_and_copies_its_answer():
-    """Spec decision 16: one call, with the request line and nothing else, and its answer copied
-    exactly into the Patch line. A failed call says FAILED and why, and a commit is never made up:
-    lab 6.4 derives FAILED from a PATCH without a commit. On DISMISS, no call and N/A."""
-    prompt = _prompt(read(AGENT_FILES[SECURITY_AGENT]))
+def test_the_security_agent_calls_the_tool_once_on_patch_only_and_keeps_its_reply():
+    """Spec decision 5 (D-092): one call, with the JSON request and nothing else, and its JSON
+    reply put unchanged as patch. A failed call writes the failure object with why in error, and
+    a commit is never made up: lab 6.4 derives FAILED from a PATCH without a commit. On DISMISS,
+    no call and a null patch. The agent decides before it calls: live, it once called the tool on a
+    dev dependency and dismissed it afterwards (2026-12-05)."""
+    prompt = _agent_prompt(SECURITY_AGENT)
     rules = prompt[prompt.index("PATCH AGENT — ") : prompt.index("STRICT VALUES")]
-    for wording in ("Use it only for PATCH", "Call patch_agent_tool once, with exactly this line and nothing else",
-                    "copy that answer exactly into the Patch line",
-                    "If the call fails, write Patch: FAILED and a few words on why.",
+    for wording in ("Use it only for PATCH",
+                    "Decide with the framework first, and call patch_agent_tool only after you have decided "
+                    "PATCH, never to find out",
+                    "Call patch_agent_tool once, with exactly this JSON object and nothing else",
+                    "put that reply, unchanged, as the value of patch",
+                    "If the call fails, put this failure object as the value of patch, with a few words on why in "
+                    "error: ",
                     "Never write a commit the tool did not return.",
-                    "For DISMISS, never call the tool, and write Patch: N/A."):  # fmt: skip
+                    "For DISMISS, never call the tool, and patch is null."):  # fmt: skip
         assert wording in rules, wording
 
 
-# The request line as the prompt states it: PATCH, then the request's fields in angle brackets.
-_STATED_REQUEST = re.compile(r"PATCH(?: (?:<\w+>|->))+")
-
-
 def _stated_request(prompt: str) -> str:
-    [stated] = set(_STATED_REQUEST.findall(prompt))
+    """The request as the PATCH AGENT rules state it: a JSON object whose values name, in angle
+    brackets, the input keys they are copied from."""
+    [stated] = re.findall(
+        r"with exactly this JSON object and nothing else, each value copied from the input: (.+)", prompt
+    )
     return stated
 
 
 def _request_for(stated: str, fields: dict[str, str]) -> str:
-    """The stated request line, each placeholder replaced by the field it names."""
+    """The stated request, each placeholder replaced by the field it names."""
     return re.sub(r"<(\w+)>", lambda m: fields[m[1]], stated)
 
 
-def test_the_stated_request_line_is_the_one_the_patch_agent_parses():
-    """The placeholders are REQUEST's fields, in its order, and the line filled in with any
-    critical advisory is a request patch-agent parses back into the same values, so the bump and
-    the commit in its reply are about the finding (D-070)."""
-    stated = _stated_request(_prompt(read(AGENT_FILES[SECURITY_AGENT])))
-    assert re.findall(r"<(\w+)>", stated) == sorted(REQUEST.groupindex, key=REQUEST.groupindex.get)
+def test_the_stated_request_is_the_one_the_patch_agent_parses():
+    """D-092: the stated request is one JSON object with patch-agent's keys, in its order, each
+    value copied from the input key of the same name. Filled in with any critical advisory, it is
+    a request patch-agent reads back into the same values, so the bump and the commit in its
+    reply are about the finding (D-070)."""
+    stated = _stated_request(_agent_prompt(SECURITY_AGENT))
+    assert json.loads(stated) == {key: f"<{key}>" for key in REQUEST_KEYS}
+    assert list(json.loads(stated)) == list(REQUEST_KEYS)
+    assert set(REQUEST_KEYS) <= {key for key, _ in _built_keys(read(SECURITY_INSERT))}
     for advisory in finding_templates.ADVISORIES[True]:
         fields = {"repository": "checkout"} | {
             k: getattr(advisory, k) for k in ("cve_id", "package", "installed_version", "fixed_version")
         }
-        request = REQUEST.fullmatch(_request_for(stated, fields))
-        assert request and request.groupdict() == fields, advisory.cve_id
+        assert parse_request(_request_for(stated, fields)) == fields, advisory.cve_id
 
 
-# A security agent example shows its finding as lab 6.4's input shows one (issue 07), then, for
-# a PATCH, the call to the tool and the patch agent's reply, then the answer.
-_EXAMPLE_FINDING = re.compile(
-    r"\nFINDING (?P<finding_id>SCAN-\d{6}) in (?P<repository>[\w-]+)\n"
-    r"CVE: (?P<cve_id>CVE-\d{4}-\d{4,}) \(CVSS (?P<cvss_score>\d+\.\d)\)\n"
-    r"Package: (?P<package>\S+) (?P<installed_version>\S+), fixed in (?P<fixed_version>\S+)\n"
-    r"Scanner said: (?P<finding>[^\n]+)\n"
+# A security agent example shows its finding as lab 6.4's JSON input, then, for a PATCH, the call
+# to the tool and the patch agent's reply, then the answer, bare, each one line of JSON (D-092).
+_SECURITY_EXAMPLE = re.compile(
+    r"\nInput: (?P<input>[^\n]+)\n"
     r"(?:You call patch_agent_tool with: (?P<request>[^\n]+)\npatch_agent_tool replies: (?P<reply>[^\n]+)\n)?"
-    r"Answer:\nAction: (?P<action>\w+)\nReason: (?P<reason>[^\n]+)\nPatch: (?P<patch>[^\n]+)\n"
+    r"(?P<answer>\{[^\n]+)\n"
 )
 
 
-def _critical_template(example: dict[str, str]) -> FindingTemplate:
+def _critical_template(example: dict) -> FindingTemplate:
     """The approved critical template an example's scanner sentence fills in: with the advisory its
-    CVE line names, the repository its FINDING line names, and a value of each other pool."""
+    cve_id names, the repository it names, and a value of each other pool."""
     [advisory] = [a for a in finding_templates.ADVISORIES[True] if a.cve_id == example["cve_id"]]
     assert [advisory.package, advisory.installed_version, advisory.fixed_version] == [
         example["package"], example["installed_version"], example["fixed_version"]
@@ -856,20 +1072,24 @@ def _critical_template(example: dict[str, str]) -> FindingTemplate:
         for t in finding_templates.TEMPLATES
         if t.critical
         and example["repository"] in t.repositories
-        and any(t.sentence.format(**values, **drawn) == example["finding"] for drawn in draws)
+        and any(t.sentence.format(**values, **drawn) == example["scanner_said"] for drawn in draws)
     ]
     return template
 
 
-def _security_examples() -> list[tuple[str, FindingTemplate, dict[str, str | None]]]:
-    """(action, the approved template its finding fills in, the example's parts) per example."""
+def _security_examples() -> list[tuple[str, FindingTemplate, dict]]:
+    """(action, the approved template its finding fills in, the example's parts) per example: the
+    input's keys, then the request and the reply as written (None for a DISMISS), and the answer
+    read as JSON."""
     found = []
-    for action, text in _examples(read(AGENT_FILES[SECURITY_AGENT])):
-        assert not re.search(r"[{}]|<\w+>", text), f"a placeholder is left in the {action} example"
-        example = _EXAMPLE_FINDING.fullmatch(text.rstrip("\n") + "\n")
+    for action, text in _examples(_agent_prompt(SECURITY_AGENT)):
+        example = _SECURITY_EXAMPLE.fullmatch(text.rstrip("\n") + "\n")
         assert example, text
-        assert example["action"] == action
-        found.append((action, _critical_template(example.groupdict()), example.groupdict()))
+        parts = json.loads(example["input"]) | {
+            "request": example["request"], "reply": example["reply"], "answer": json.loads(example["answer"])
+        }  # fmt: skip
+        assert parts["answer"]["action"] == action
+        found.append((action, _critical_template(parts), parts))
     return found
 
 
@@ -882,28 +1102,25 @@ def test_the_security_agent_examples_are_approved_critical_findings_filled_in():
     expected = [(PATCH, None), *((DISMISS, reason) for reason in DISMISS_REASONS)]
     assert sorted((a, t.dismiss_reason or "") for a, t, _ in examples) == sorted((a, r or "") for a, r in expected)
     for action, template, example in examples:
-        assert template.expected_action == action, example["finding"]
-        assert 9.0 <= float(example["cvss_score"]) <= 10.0, example["cvss_score"]
+        assert template.expected_action == action, example["scanner_said"]
+        assert isinstance(example["cvss_score"], float) and 9.0 <= example["cvss_score"] <= 10.0, example["cvss_score"]
     assert len({example["finding_id"] for *_, example in examples}) == len(examples)
 
 
-def test_the_patch_example_sends_the_request_line_and_copies_a_real_reply():
-    """The example's request is the stated line filled in from its finding, which patch-agent
-    parses back. The reply is what patch-agent answers that request (its commit, its format, a
-    delay within its bounds), and the Patch line is that reply, copied exactly."""
-    stated = _stated_request(_prompt(read(AGENT_FILES[SECURITY_AGENT])))
+def test_the_patch_example_sends_the_request_and_keeps_a_real_reply():
+    """The example's request is the stated one filled in from its input, which patch-agent reads
+    back. The reply is what patch-agent answers that request (its commit, its format, a delay
+    within its bounds), and the answer's patch is that reply, the same object (D-092)."""
+    stated = _stated_request(_agent_prompt(SECURITY_AGENT))
     [example] = [example for action, _, example in _security_examples() if action == PATCH]
-    fields = {k: example[k] for k in REQUEST.groupindex}
+    fields = {k: example[k] for k in REQUEST_KEYS}
     assert example["request"] == _request_for(stated, fields)
-    assert REQUEST.fullmatch(example["request"]).groupdict() == fields
-    reply = example["reply"]
-    started, finished = (
-        datetime.fromisoformat(pattern.search(reply).group(1).replace("Z", "+00:00"))
-        for pattern in (REPLY_STARTED, REPLY_FINISHED)
-    )
-    assert reply == format_reply(example["request"], started, finished)
+    assert parse_request(example["request"]) == fields
+    reply = json.loads(example["reply"])
+    started, finished = (datetime.fromisoformat(reply[k].replace("Z", "+00:00")) for k in ("started_at", "finished_at"))
+    assert example["reply"] == format_reply(example["request"], started, finished)
     assert DEFAULT_MIN_DELAY <= (finished - started).total_seconds() <= DEFAULT_MAX_DELAY
-    assert example["patch"] == reply
+    assert example["answer"]["patch"] == reply
 
 
 def test_the_dismiss_examples_call_nothing_and_have_no_patch():
@@ -911,10 +1128,10 @@ def test_the_dismiss_examples_call_nothing_and_have_no_patch():
     assert examples
     for template, example in examples:
         assert example["request"] is None and example["reply"] is None, template.dismiss_reason
-        assert example["patch"] == "N/A", template.dismiss_reason
+        assert example["answer"]["patch"] is None, template.dismiss_reason
 
 
-# What each example's Reason names (spec decision 16): where the package sits, and for a PATCH
+# What each example's reason names (spec decision 16): where the package sits, and for a PATCH
 # that the vulnerable code is reached.
 SECURITY_CUES = {
     PATCH: ("deployed", "call path"),
@@ -929,7 +1146,7 @@ def test_each_security_example_reason_names_where_the_package_sits():
     assert examples
     for action, template, example in examples:
         for cue in SECURITY_CUES[template.dismiss_reason or action]:
-            assert cue in example["reason"], (action, template.dismiss_reason, example["reason"])
+            assert cue in example["answer"]["reason"], (action, template.dismiss_reason, example["answer"]["reason"])
 
 
 def test_the_security_agent_sets_its_own_with_block():
@@ -948,153 +1165,17 @@ def test_the_security_agent_sets_its_own_with_block():
     assert int(tool["request_timeout"]) < int(dict(options)["request_timeout"])
 
 
-# --- lab 6.4: the security agent's INSERT (D-070) ------------------------------------------
-
-# A small evaluator of the SQL lab 6.4's select list and input are made of, so these tests run
-# the INSERT's own parsing on an answer rather than read its text (lab 4.3's health trigger uses
-# it too). It knows only what the INSERTs use, and follows Flink where that matters: a function
-# of a null is null (CONCAT included), a comparison with a null is null, a CASE takes only a true
-# WHEN, REGEXP_EXTRACT is Java's find (the first match, ASCII classes) and null without one, TRIM
-# trims spaces, and TO_TIMESTAMP reads a Java date-time pattern "under the UTC+0 time zone"
-# (Confluent's reference) into a naive datetime, null when the string does not parse. A string
-# literal is taken as written, doubled quotes aside: '\n' stays a backslash and an n, which a
-# regex reads as a newline.
-_SQL_TOKEN = re.compile(
-    r"\s*(?:(?P<string>'(?:[^']|'')*')|(?P<column>(?:\w+\.)?`\w+`)|(?P<number>\d+)|(?P<word>\w+)|(?P<symbol>[=(),]))"
-)
-_JAVA_DATE_FIELDS = {"yyyy": "%Y", "MM": "%m", "dd": "%d", "HH": "%H", "mm": "%M", "ss": "%S", "SSS": "%f"}
+def test_the_security_agent_file_spells_out_its_contract():
+    """Spec decision 2 (D-092): a comment block just above CREATE AGENT gives the answer's contract
+    and the three shapes of patch."""
+    sql = read(AGENT_FILES[SECURITY_AGENT])
+    block = sql[sql.index("-- The answer's contract (D-092)") : sql.index("\nCREATE AGENT ")]
+    assert '{"action":"PATCH"|"DISMISS","reason":"<one or two sentences>","patch":<patch>}' in block
+    assert '{"summary":null,"commit":null,"started_at":null,"finished_at":null,"error":"<a few words on why>"}' in block
+    assert "for DISMISS, null" in block
 
 
-def _regexp_extract(text: str | None, pattern: str, group: int) -> str | None:
-    match = None if text is None else re.search(pattern, text, re.ASCII)
-    return None if match is None else match.group(group)
-
-
-def _to_timestamp(text: str | None, pattern: str) -> datetime | None:
-    if text is None:
-        return None
-    parts = re.findall(r"'[^']*'|yyyy|MM|dd|HH|mm|ss|SSS|[^'A-Za-z]+", pattern)
-    assert "".join(parts) == pattern, f"a pattern letter this evaluator does not know: {pattern}"
-    python = "".join(part[1:-1] if part.startswith("'") else _JAVA_DATE_FIELDS.get(part, part) for part in parts)
-    try:
-        return datetime.strptime(text, python)
-    except (ValueError, re.error):
-        return None
-
-
-_SQL_FUNCTIONS = {
-    "CONCAT": lambda *args: None if None in args else "".join(args),
-    "COALESCE": lambda *args: next((arg for arg in args if arg is not None), None),
-    "UPPER": lambda text: None if text is None else text.upper(),
-    "TRIM": lambda text: None if text is None else text.strip(" "),
-    "REGEXP_EXTRACT": _regexp_extract,
-    "TO_TIMESTAMP": _to_timestamp,
-}
-
-
-class _Evaluation:
-    """One SQL expression's value, with the columns it reads in `env` (f.`finding_id`, ...,
-    or `traffic_status` where the expression names a column bare)."""
-
-    def __init__(self, text: str, env: dict[str, object]):
-        self.tokens, self.pos, self.env, text = [], 0, env, text.strip()
-        while self.pos < len(text):
-            token = _SQL_TOKEN.match(text, self.pos)
-            assert token, f"SQL this evaluator cannot read: {text[self.pos :]!r}"
-            self.tokens.append((token.lastgroup, token[token.lastgroup]))
-            self.pos = token.end()
-        self.pos = 0
-
-    def value(self) -> object:
-        value = self.condition()
-        assert self.pos == len(self.tokens), self.tokens[self.pos :]
-        return value
-
-    def at(self, *words: str) -> bool:
-        return self.pos < len(self.tokens) and self.tokens[self.pos][1].upper() in words
-
-    def take(self, *words: str) -> tuple[str, str]:
-        kind, text = self.tokens[self.pos]
-        assert not words or (kind in ("word", "symbol") and text.upper() in words), (text, words)
-        self.pos += 1
-        return kind, text
-
-    def condition(self) -> object:
-        """Comparisons joined by AND, in SQL's three values: false wins, then null."""
-        value = self.comparison()
-        while self.at("AND"):
-            self.take()
-            both = (value, self.comparison())
-            value = False if False in both else None if None in both else True
-        return value
-
-    def comparison(self) -> object:
-        left = self.operand()
-        if self.at("="):
-            self.take()
-            right = self.operand()
-            return None if left is None or right is None else left == right
-        if self.at("IN"):
-            self.take()
-            self.take("(")
-            options = [self.operand()]
-            while self.at(","):
-                self.take()
-                options.append(self.operand())
-            self.take(")")
-            return None if left is None else left in options
-        if self.at("IS"):
-            self.take()
-            negated = self.at("NOT")
-            if negated:
-                self.take()
-            self.take("NULL")
-            return (left is None) != negated
-        return left
-
-    def operand(self) -> object:
-        kind, text = self.take()
-        if kind == "string":
-            return text[1:-1].replace("''", "'")
-        if kind == "number":
-            return int(text)
-        if kind == "column":
-            return self.env[text]
-        if text.upper() == "CASE":
-            return self.case()
-        self.take("(")
-        if text.upper() == "CAST":
-            value = self.condition()
-            self.take("AS")
-            self.take("STRING")
-            self.take(")")
-            # Java prints a double of this range as Python does: 9.0, 9.8, 10.0.
-            return None if value is None else repr(value) if isinstance(value, float) else str(value)
-        args = [self.condition()]
-        while self.at(","):
-            self.take()
-            args.append(self.condition())
-        self.take(")")
-        return _SQL_FUNCTIONS[text.upper()](*args)
-
-    def case(self) -> object:
-        chosen = []
-        while self.at("WHEN"):
-            self.take()
-            when = self.condition()
-            self.take("THEN")
-            then = self.condition()
-            if when is True:
-                chosen.append(then)
-        if self.at("ELSE"):
-            self.take()
-            chosen.append(self.condition())
-        self.take("END")
-        return chosen[0] if chosen else None
-
-
-def _flink(expression: str, env: dict[str, object]) -> object:
-    return _Evaluation(expression, env).value()
+# --- lab 6.4: the security agent's INSERT (D-070, D-092) -----------------------------------
 
 
 def _columns(table: str) -> list[str]:
@@ -1107,48 +1188,6 @@ def _security_items() -> dict[str, str]:
     return dict(zip(_written_columns(sql), _select_items(sql), strict=True))
 
 
-def _agent_input(sql: str) -> str:
-    """The expression an INSERT hands AI_RUN_AGENT after the agent's name: what the agent reads."""
-    call = sql[sql.index("AI_RUN_AGENT(") : sql.index(")) AS a(")]
-    return call[call.index("',") + 2 :]
-
-
-# A critical finding as lab 6.4 reads it from critical_cves: the patch agent's own example. Its
-# event_time is a naive datetime holding UTC, as a TIMESTAMP(3) is decoded (D-048).
-_FINDING = {
-    "event_time": datetime(2026, 12, 8, 11, 42, 1, 500_000),
-    "finding_id": "SCAN-000123",
-    "repository": "checkout",
-    "cve_id": "CVE-2026-41234",
-    "package": "urllib3",
-    "installed_version": "1.26.4",
-    "fixed_version": "1.26.18",
-    "cvss_score": 9.8,
-    "finding": "The deployed checkout service loads urllib3 1.26.4 at runtime, and the scanner found calls to it.",
-}
-_REQUEST = "PATCH checkout CVE-2026-41234 urllib3 1.26.4 -> 1.26.18"
-_STARTED = datetime(2026, 12, 8, 11, 42, 3, 120_000, tzinfo=timezone.utc)
-_FINISHED = datetime(2026, 12, 8, 11, 42, 9, 870_000, tzinfo=timezone.utc)
-_REPLY = format_reply(_REQUEST, _STARTED, _FINISHED)
-_REASON = "urllib3 ships in the deployed checkout service, and the scanner found calls to the vulnerable code."
-# What issue 02 saw when patch-agent was stopped: Flink could not fetch its agent card.
-_A2A_ERROR = (
-    "Exception while initializing A2A client for agent: `env-000000`.`lkc-000000`.`security_agent` with URL: "
-    "https://patch-agent.example.com. ERROR: Failed to obtain agent card: 502"
-)
-
-
-def _naive_utc(moment: datetime) -> datetime:
-    return moment.astimezone(timezone.utc).replace(tzinfo=None)
-
-
-def _decision(answer: str | None, status: str = "SUCCESS", finding: dict | None = None) -> dict[str, object]:
-    """The code_security_decisions row lab 6.4 writes for a critical finding and the agent's answer."""
-    env = {f"f.`{column}`": value for column, value in (finding or _FINDING).items()}
-    env |= {"a.`agent_status`": status, "a.`agent_response`": answer}
-    return {column: _flink(expression, env) for column, expression in _security_items().items()}
-
-
 def test_the_security_insert_writes_a_decision_for_every_critical_finding():
     """One statement, from critical_cves into code_security_decisions, with no filter: lab 6.1 kept only the
     critical findings, and each one is decided and written, DISMISS ones included. The earliest
@@ -1157,205 +1196,97 @@ def test_the_security_insert_writes_a_decision_for_every_critical_finding():
     body = sql[sql.index("INSERT INTO") :]
     assert body.startswith("INSERT INTO `code_security_decisions`\nSELECT\n")
     assert "FROM `critical_cves` /*+" in body and "WHERE" not in body
-    assert body.count(";") == 1 and body.rstrip().endswith(");")
+    assert body.count(";") == 1 and body.rstrip().endswith("\n) p;")
 
 
 def test_the_security_insert_writes_the_code_security_decisions_columns_in_order():
-    """Spec decision 11: the finding's five columns as they came, then the decision, the patch and
-    the raw answer, in code_security_decisions' DDL order."""
+    """Spec decisions 6 and 7: the finding's five columns as they came, then the decision, the
+    patch and the raw answer, in code_security_decisions' DDL order, each a name the parse level
+    gives, decided by a CASE or read by TO_TIMESTAMP."""
     written = _security_items()
     assert list(written) == [
         "event_time", "finding_id", "repository", "cve_id", "cvss_score",
         "action", "reason", "patch_status", "commit_sha", "patch_started_at", "patch_finished_at",
         "raw_response",
     ]  # fmt: skip
-    copied = list(written)[:5]
-    assert [written[column] for column in copied] == [f"f.`{column}`" for column in copied]
-    assert written["action"].startswith("CASE") and written["patch_status"].startswith("CASE")
-    assert written["reason"].startswith("TRIM(REGEXP_EXTRACT(")
-    assert written["commit_sha"].startswith("REGEXP_EXTRACT(")
+    for column in ("event_time", "finding_id", "repository", "cve_id", "cvss_score", "reason", "commit_sha",
+                   "raw_response"):  # fmt: skip
+        assert written[column] == f"`{column}`", column
+    assert set(list(written)[:5]) <= set(_columns("critical_cves"))
     for column in ("patch_started_at", "patch_finished_at"):
-        assert re.match(r"TO_TIMESTAMP\(\s+REGEXP_EXTRACT\(", written[column]), column
-    assert written["raw_response"] == "a.`agent_response`"
-    decision = _decision(f"Action: PATCH\nReason: {_REASON}\nPatch: {_REPLY}")
-    assert {column: decision[column] for column in copied} == {column: _FINDING[column] for column in copied}
-    assert list(_FINDING) == _columns("critical_cves")
+        assert written[column] == f"TO_TIMESTAMP(`{column}`, 'yyyy-MM-dd''T''HH:mm:ss.SSS''Z''')", column
 
 
-def test_the_security_insert_parses_its_action_as_the_metric_inserts_do():
-    """The same agent_status handling and the same regex: PATCH and DISMISS are the only values,
-    and anything else is INVALID."""
-    release = _severity_or_action(read(RELEASE_INSERT))
-    expected = release.replace("IN ('ROLLBACK', 'OBSERVE')", "IN ('PATCH', 'DISMISS')")
-    assert expected != release
-    assert _severity_or_action(read(SECURITY_INSERT)) == expected
+def _flat(sql: str) -> str:
+    return " ".join(sql.split())
 
 
-def _patterns(expression: str) -> list[str]:
-    """The regexes an expression hands REGEXP_EXTRACT, as Flink gets them."""
-    found = re.findall(r"REGEXP_EXTRACT\(a\.`agent_response`, '((?:[^']|'')*)', 1\)", expression)
-    return [pattern.replace("''", "'") for pattern in found]
-
-
-def test_the_security_insert_reads_the_lines_the_security_agent_declares():
-    """Action and Reason are found by their labels, as in the other INSERTs. The commit and the
-    patch's start and finish are found on the Patch line, by the patch agent's own reply patterns
-    (scripts/patchagent/reply.py), the first match on that line, so the reply and the parsing
-    cannot drift apart."""
-
-    def label(line: str) -> str:
-        return r"\*{0,2}" + line + r"\*{0,2}"
-
-    action, reason, patch = OUTPUT_LINES[SECURITY_AGENT]
+def test_the_security_insert_decides_the_action_and_the_patch_status():
+    """Spec decision 7: the parsed action when the answer is valid and it is PATCH or DISMISS, else
+    INVALID, so never null. PATCHED for a valid PATCH with a commit, FAILED for any other valid
+    PATCH, N/A otherwise: worked out here, never by the agent."""
     written = _security_items()
-    assert _patterns(written["action"]) == [label(action) + r"\s*([^\n]+)"] * 2
-    assert _patterns(written["reason"]) == [label(reason) + r"\s*([^\n]+)"]
-    replies = {"commit_sha": REPLY_COMMIT, "patch_started_at": REPLY_STARTED, "patch_finished_at": REPLY_FINISHED}
-    for column, reply in replies.items():
-        assert _patterns(written[column]) == [label(patch) + r"[^\n]*?" + reply.pattern], column
+    assert _flat(written["action"]) == (
+        "CASE WHEN `is_valid` AND `action` IN ('PATCH', 'DISMISS') THEN `action` ELSE 'INVALID' END"
+    )
+    assert _flat(written["patch_status"]) == (
+        "CASE WHEN `is_valid` AND `action` = 'PATCH' AND `commit_sha` IS NOT NULL THEN 'PATCHED' "
+        "WHEN `is_valid` AND `action` = 'PATCH' THEN 'FAILED' ELSE 'N/A' END"
+    )
 
 
-@pytest.mark.parametrize(
-    "request_text",
-    [_REQUEST, "please bump urllib3 in checkout to 1.26.18"],
-    ids=["parsed request", "unparsed request"],
-)
-def test_the_insert_reads_the_commit_and_both_times_out_of_any_reply(request_text):
-    """The reply contract (D-070): patch-agent's reply, to a request it parsed or to one it echoes,
-    copied into the Patch line, gives back its commit and the patch's start and finish. The times
-    come back as UTC whatever zone patch-agent ran in, as event_time holds UTC (D-048), so the
-    wall can subtract one from the other."""
-    cet = timezone(timedelta(hours=1))
-    reply = format_reply(request_text, _STARTED.astimezone(cet), _FINISHED.astimezone(cet))
-    assert reply.startswith("Patched (") == (request_text != _REQUEST)
-    decision = _decision(f"Action: PATCH\nReason: {_REASON}\nPatch: {reply}")
-    assert decision["commit_sha"] == commit_for(request_text)
-    assert decision["patch_started_at"] == _naive_utc(_STARTED)
-    assert decision["patch_finished_at"] == _naive_utc(_FINISHED)
-    assert decision["patch_started_at"] - decision["event_time"] == timedelta(seconds=1.62)
-    assert decision["patch_status"] == "PATCHED"
-
-
-@pytest.mark.parametrize(
-    ("status", "answer", "action", "patch_status", "commit"),
-    [
-        pytest.param("SUCCESS", f"Action: PATCH\nReason: {_REASON}\nPatch: {_REPLY}",
-                     PATCH, "PATCHED", commit_for(_REQUEST), id="a patch with its commit"),
-        pytest.param("SUCCESS", f"**Action:** PATCH\n**Reason:** {_REASON}\n**Patch:** {_REPLY}",
-                     PATCH, "PATCHED", commit_for(_REQUEST), id="in markdown bold"),
-        pytest.param("SUCCESS", f"You call patch_agent_tool with: {_REQUEST}\npatch_agent_tool replies: {_REPLY}\n"
-                     f"Answer:\nAction: PATCH\nReason: {_REASON}\nPatch: {_REPLY}",
-                     PATCH, "PATCHED", commit_for(_REQUEST), id="after the example's tool lines"),
-        pytest.param("SUCCESS", f"Action: PATCH\nReason: {_REASON}\nPatch: FAILED, the patch agent did not answer.",
-                     PATCH, "FAILED", None, id="a failed call, said"),
-        pytest.param("SUCCESS", f"Action: PATCH\nReason: {_REASON}\nPatch: {_REPLY.split(' in commit ')[0]}",
-                     PATCH, "FAILED", None, id="a reply copied without its commit"),
-        pytest.param("SUCCESS", f"Action: PATCH\nReason: {_REASON}",
-                     PATCH, "FAILED", None, id="no Patch line"),
-        pytest.param("SUCCESS", f"Action: DISMISS\nReason: {_REASON}\nPatch: N/A",
-                     DISMISS, "N/A", None, id="a dismissal"),
-        pytest.param("SUCCESS", f"Action: UPGRADE\nReason: {_REASON}\nPatch: {_REPLY}",
-                     "INVALID", "N/A", commit_for(_REQUEST), id="an action out of the set"),
-        pytest.param("SUCCESS", _A2A_ERROR, "INVALID", "N/A", None, id="the patch agent stopped"),
-        pytest.param("FAILED", _A2A_ERROR, "INVALID", "N/A", None, id="a failed agent call"),
-        pytest.param("FAILED", f"Action: PATCH\nReason: {_REASON}\nPatch: FAILED",
-                     "INVALID", "N/A", None, id="a failed agent call that says PATCH"),
-    ],
-)  # fmt: skip
-def test_patch_status_is_patched_failed_or_not_applicable(status, answer, action, patch_status, commit):
-    """Spec decision 17: PATCHED for a PATCH whose Patch line holds a commit, FAILED for a PATCH
-    without one, N/A otherwise, worked out by the INSERT and never by the agent. The commit and the
-    times say what the Patch line holds, whatever the action; null when they do not parse."""
-    decision = _decision(answer, status)
-    assert (decision["action"], decision["patch_status"], decision["commit_sha"]) == (action, patch_status, commit)
-    times = (decision["patch_started_at"], decision["patch_finished_at"])
-    assert times == ((_naive_utc(_STARTED), _naive_utc(_FINISHED)) if commit else (None, None))
-    assert decision["raw_response"] == answer
-
-
-def _finding_of(example: dict[str, str | None]) -> dict[str, object]:
-    """The critical_cves row a security agent example shows."""
-    return _FINDING | {k: example[k] for k in _FINDING if k in example} | {"cvss_score": float(example["cvss_score"])}
-
-
-def test_the_security_input_shows_a_finding_as_the_examples_do():
-    """Spec decision 17: built from each of lab 6.3's examples, the input is that example's four
-    lines, word for word, so the agent reads a finding as it was shown one. The lines are joined by
-    a backslash and an n, as in the other INSERTs."""
+def test_the_security_insert_reads_each_field_once_with_json_value():
+    """Spec decision 6: the parse level names the finding's five columns and each field of the
+    answer, read once with JSON_VALUE straight on the response: the action upper-cased and
+    trimmed, the reason trimmed, the commit and the times from the patch; then is_valid, and the
+    response kept whole."""
     sql = read(SECURITY_INSERT)
-    examples = _examples(read(AGENT_FILES[SECURITY_AGENT]))
-    assert examples
-    for action, text in examples:
-        example = _EXAMPLE_FINDING.fullmatch(text.rstrip("\n") + "\n").groupdict()
-        env = {f"f.`{column}`": value for column, value in _finding_of(example).items()}
-        assert _flink(_agent_input(sql), env).split("\\n") == text.strip("\n").split("\n")[:4], action
+    parse = sql[sql.index("FROM (\n  SELECT\n") : sql.index("\n  FROM (\n")]
+    assert "\n    r.`event_time`, r.`finding_id`, r.`repository`, r.`cve_id`, r.`cvss_score`,\n" in parse
+    assert {name: expression for expression, name in re.findall(r"^    (.+) AS `(\w+)`,?$", parse, re.MULTILINE)} == {
+        "action": "UPPER(TRIM(JSON_VALUE(r.`answer`, '$.action')))",
+        "reason": "TRIM(JSON_VALUE(r.`answer`, '$.reason'))",
+        "commit_sha": "JSON_VALUE(r.`answer`, '$.patch.commit')",
+        "patch_started_at": "JSON_VALUE(r.`answer`, '$.patch.started_at')",
+        "patch_finished_at": "JSON_VALUE(r.`answer`, '$.patch.finished_at')",
+        "is_valid": "(r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT)",
+        "raw_response": "r.`agent_response`",
+    }
 
 
-@pytest.mark.parametrize("column", [c for c in _FINDING if c not in ("event_time", "cvss_score")])
-def test_a_null_column_still_gives_the_security_agent_a_finding(column):
-    """CONCAT returns null when any argument is null, so each text column falls back to N/A. The
-    score needs none: lab 6.1 copies only scores of 9.0 and above, never a null one."""
-    sql = read(SECURITY_INSERT)
-    env = {f"f.`{c}`": None if c == column else value for c, value in _FINDING.items()}
-    text = _flink(_agent_input(sql), env)
-    assert text is not None and "N/A" in text, column
-    assert "CAST(f.`cvss_score` AS STRING)" in sql
+def test_the_security_input_is_the_finding_as_one_json_object():
+    """Spec decision 4 (D-092): JSON_OBJECT, each critical_cves column under its own name but the
+    scanner's sentence, which goes in as scanner_said, and the score as it is, a JSON number.
+    Nulls go in as JSON null, with no N/A fallback. Every column of the finding but its time
+    reaches the agent."""
+    built = _built_keys(read(SECURITY_INSERT))
+    assert built == [
+        ("finding_id", "f.`finding_id`"), ("repository", "f.`repository`"), ("cve_id", "f.`cve_id`"),
+        ("cvss_score", "f.`cvss_score`"), ("package", "f.`package`"),
+        ("installed_version", "f.`installed_version`"), ("fixed_version", "f.`fixed_version`"),
+        ("scanner_said", "f.`finding`"),
+    ]  # fmt: skip
+    columns = {value.removeprefix("f.").strip("`") for _, value in built}
+    assert columns == set(_columns("critical_cves")) - {"event_time"}
     assert "WHERE `cvss_score` >= 9.0;" in read("04_insert_critical_cves.sql")
-
-
-def test_the_insert_reads_back_every_answer_the_security_agent_is_shown():
-    """Each of lab 6.3's example answers, under its own finding, gives back its action and its
-    reason. The PATCH example's Patch line gives the commit patch-agent derives from its request and
-    the times of its reply; the DISMISS ones, no patch."""
-    examples = _security_examples()
-    assert examples
-    for action, _, example in examples:
-        answer = f"Action: {example['action']}\nReason: {example['reason']}\nPatch: {example['patch']}"
-        decision = _decision(answer, finding=_finding_of(example))
-        assert (decision["action"], decision["reason"]) == (action, example["reason"])
-        patch = [decision[c] for c in ("patch_status", "commit_sha", "patch_started_at", "patch_finished_at")]
-        if action == PATCH:
-            times = [pattern.search(example["reply"]).group(1) for pattern in (REPLY_STARTED, REPLY_FINISHED)]
-            utc = [_naive_utc(datetime.fromisoformat(t.replace("Z", "+00:00"))) for t in times]
-            assert patch == ["PATCHED", commit_for(example["request"]), *utc]
-        else:
-            assert patch == ["N/A", None, None, None], example["finding_id"]
 
 
 def test_the_security_insert_header_says_what_it_costs_and_how_its_times_compare():
     """The header: the earliest offset (every replayed row is a model call, and on PATCH a call to
-    the laptop, so the patch agent starts first), patch_status worked out here, a second run
-    overwriting each decision since code_security_decisions is an upsert table (D-076), and the time
-    zones checked: event_time and TO_TIMESTAMP both hold UTC."""
+    the laptop, so the patch agent starts first), the JSON in and out (D-092), patch_status worked
+    out here, a second run overwriting each decision since code_security_decisions is an upsert
+    table (D-076), and the time zones checked: event_time and TO_TIMESTAMP both hold UTC."""
     sql = read(SECURITY_INSERT)
     header = " ".join(line.removeprefix("--").strip() for line in sql[: sql.index("INSERT INTO")].splitlines())
     assert header.startswith("6.4 ")
     for words in ("from the earliest offset", "the patch agent on your laptop", "tunnel first",
+                  "JSON_OBJECT", "JSON_VALUE", "is_valid", "code fence", "D-092",
                   "patch_status is worked out here", "a second run overwrites each decision", "upsert",
                   "TO_TIMESTAMP", "UTC+0", "event_time"):  # fmt: skip
         assert words in header, words
     assert "writes every decision twice" not in header and "empties the table" not in header
-
-
-def test_lab_6_4_reads_a_stopped_patch_agent_as_invalid():
-    """A stopped patch agent fails the whole agent call at its agent card (issue 02), so lab 6.4
-    writes INVALID and N/A, never a PATCH without a commit."""
-    for status in ("SUCCESS", "FAILED"):
-        decision = _decision(_A2A_ERROR, status=status)
-        assert (decision["action"], decision["patch_status"]) == ("INVALID", "N/A")
-
-
-@pytest.mark.parametrize("name", INSERTS)
-def test_no_input_label_holds_a_label_the_answer_is_parsed_by(name):
-    """Each INSERT parses the answer with REGEXP_EXTRACT on its labels (`Action:`, `Reason:`, ...),
-    which takes the first match. An input label that holds one, as `Triage Reason:` holds
-    `Reason:`, would be parsed instead whenever the model echoes its input."""
-    sql = read(name)
-    concat = sql[sql.index("AI_RUN_AGENT(") : sql.index(")) AS a(")]
-    labels = re.findall(r"[A-Z][A-Za-z ]*:", " ".join(re.findall(r"'([^']*)'", concat)))
-    assert labels, name
-    parsed = {line for lines in OUTPUT_LINES.values() for line in lines}
-    assert [(label, line) for label in labels for line in parsed if line in label] == [], name
+    for gone in ("REGEXP", "CONCAT", "Patch line", "N/A, as in 5.1"):
+        assert gone not in header, gone
 
 
 def test_no_4_3_insert_writes_a_ticket():
@@ -1374,10 +1305,9 @@ def test_no_4_3_insert_writes_a_ticket():
 
 @pytest.mark.parametrize("agent", sorted(AGENT_FILES))
 def test_prompt_allows_exactly_the_answers_the_scorer_accepts(agent):
-    """The Action line of a metric agent or the responder, the Severity line of a classifier."""
+    """Each agent's first key: an action, or a classifier's severity (D-092)."""
     prompt = read(AGENT_FILES[agent])
-    label = OUTPUT_LINES[agent][0].rstrip(":")
-    stated = re.search(rf"the {label} line must be exactly ([^.]+)\.", prompt)
+    stated = re.search(rf"STRICT VALUES — {next(iter(CONTRACTS[agent]))} must be exactly ([^.]+)\.", prompt)
     assert stated, "the prompt must state the allowed answers"
     named = {w for w in re.findall(r"\b[A-Z][A-Z_]{2,}\b", stated.group(1))}
     assert named == set(ALLOWED_ANSWERS[agent])
@@ -1402,10 +1332,11 @@ def test_agent_continues_on_a_failed_model_call(agent):
 
 @pytest.mark.parametrize("name", INSERTS)
 def test_insert_calls_its_own_agent_by_name_as_a_string(name):
-    """The docs type the first AI_RUN_AGENT argument as STRING (D-033)."""
+    """The docs type the first AI_RUN_AGENT argument as STRING (D-033). A JSON INSERT calls it in its
+    innermost SELECT, below the parse level (D-092)."""
     agent, _ = INSERTS[name]
     sql = read(name)
-    assert f"AI_RUN_AGENT(\n  '{agent}'," in sql
+    assert re.search(rf"AI_RUN_AGENT\(\n {{6}}'{agent}',", sql)
     written = "agent_name" in _written_columns(sql)  # ticket_triage and checkout_decisions have none
     assert sql.count(f"'{agent}'") == 1 + written, "once as the call, and as the agent_name if written"
 
@@ -1464,24 +1395,48 @@ def test_lab_4_is_one_agent_and_one_insert_per_use_case():
 def test_the_release_insert_takes_every_error_rate_breach():
     sql = read(RELEASE_INSERT)
     body = sql[sql.index("INSERT INTO") :]
-    assert body.count("WHERE") == 1 and "  WHERE `error_status` = 'HIGH'\n) h,\n" in body
-    assert body.count(";") == 1 and body.rstrip().endswith(");")
+    assert body.count("WHERE") == 1 and "      WHERE `error_status` = 'HIGH'\n    ) h,\n" in body
+    assert body.count(";") == 1 and body.rstrip().endswith("\n) p;")
 
 
 def test_the_release_insert_writes_and_tells_its_trigger():
     sql = read(RELEASE_INSERT)
     head = sql[sql.index("INSERT INTO") : sql.index("CASE")]
     assert "'ERROR_RATE_HIGH'," in head, "the written trigger"
-    assert "'Trigger: ERROR_RATE_HIGH\\n'" in sql, "the trigger line the agent reads"
+    assert ("trigger", "'ERROR_RATE_HIGH'") in _built_keys(sql), "the trigger the agent reads"
     assert AGENT_FOR_TRIGGER["ERROR_RATE_HIGH"] == RELEASE_AGENT, "the scorer routes it to this INSERT's agent"
 
 
-def test_the_release_insert_tells_the_agent_the_rate_against_the_threshold():
-    sql = read(RELEASE_INSERT)
-    for line in ("'Error Rate: '", "'  Threshold: 25 %\\n'", "'Errors: '", "' requests\\n'",
-                 "'Last Change: '", "'  Seconds Since Deploy: '", "'Previous Version: '"):  # fmt: skip
-        assert line in sql, line
-    assert "ROUND(h.`error_rate` * 100, 1)" in sql
+def test_the_release_input_is_the_breach_as_one_json_object():
+    """Spec decision 4 (D-092): JSON_OBJECT, each column under its own name, and the trigger, the
+    error rate in percent to one decimal and the threshold worked out here, the numbers as JSON
+    numbers. Nulls go in as JSON null, with no N/A fallback. Every column it reads is
+    service_error_rate's."""
+    built = _built_keys(read(RELEASE_INSERT))
+    assert built == [
+        ("service_name", "h.`service_name`"), ("trigger", "'ERROR_RATE_HIGH'"),
+        ("error_rate_pct", "ROUND(h.`error_rate` * 100, 1)"), ("threshold_pct", "25"),
+        ("error_count", "h.`error_count`"), ("traffic_count", "h.`traffic_count`"),
+        ("last_change", "h.`last_change`"), ("seconds_since_deploy", "h.`seconds_since_deploy`"),
+        ("previous_version", "h.`previous_version`"),
+    ]  # fmt: skip
+    read_columns = set(re.findall(r"h\.`(\w+)`", read(RELEASE_INSERT)))
+    assert read_columns <= set(_columns("service_error_rate")), read_columns - set(_columns("service_error_rate"))
+
+
+@pytest.mark.parametrize("name", METRIC_INSERTS)
+def test_a_metric_insert_header_tells_the_json_in_and_out(name):
+    """The header says the input is built with JSON_OBJECT and the answer read with JSON_VALUE
+    (D-092), and nothing in the file is left of the regex parse or the CONCAT input. The
+    web-gateway header explains is_valid and the fenced answer; payments refers to it."""
+    sql = read(name)
+    header = " ".join(line.removeprefix("--").strip() for line in sql[: sql.index("INSERT INTO")].splitlines())
+    for words in ("JSON_OBJECT", "JSON_VALUE", "D-092", "INVALID", "earliest offset"):
+        assert words in header, words
+    if name == RELEASE_INSERT:
+        assert "is_valid" in header and "code fence" in header and "NULL ON NULL" in header
+    for gone in ("REGEXP", "CONCAT", "COALESCE", "markdown bold", "Target line", "Trigger line"):
+        assert gone not in sql, gone
 
 
 def test_the_health_insert_takes_every_payments_anomaly():
@@ -1490,93 +1445,92 @@ def test_the_health_insert_takes_every_payments_anomaly():
     sql = read(HEALTH_INSERT)
     body = sql[sql.index("INSERT INTO") :]
     assert body.count("WHERE") == 1
-    assert "  WHERE `latency_status` = 'HIGH' OR `traffic_status` IN ('HIGH', 'LOW')\n) h,\n" in body
-    assert body.count(";") == 1 and body.rstrip().endswith(");")
+    assert "      WHERE `latency_status` = 'HIGH' OR `traffic_status` IN ('HIGH', 'LOW')\n    ) h,\n" in body
+    assert body.count(";") == 1 and body.rstrip().endswith("\n) p;")
 
 
 def _health_trigger() -> str:
     """The CASE the health INSERT's derived table names `trigger`."""
-    return re.search(r"\n    (CASE\n.*?\n    END) AS `trigger`\n", read(HEALTH_INSERT), re.DOTALL).group(1)
+    return re.search(r"\n        (CASE\n.*?\n        END) AS `trigger`\n", read(HEALTH_INSERT), re.DOTALL).group(1)
 
 
 def test_the_health_insert_works_out_the_trigger_once_and_uses_it_twice():
-    """Spec decision 5: one CASE, in the derived table, written to the trigger column and shown to
-    the agent on its Trigger line, so the two cannot disagree."""
+    """Spec decision 5: one CASE, in the derived table, written to the trigger column and given to
+    the agent under its trigger key (D-092), so the two cannot disagree."""
     sql = read(HEALTH_INSERT)
     body = sql[sql.index("INSERT INTO") :]
     written = dict(zip(_written_columns(sql), _select_items(sql), strict=True))
     assert written["agent_name"] == f"'{HEALTH_AGENT}'"
-    assert written["trigger"] == "h.`trigger`"
-    assert "'Trigger: ', h.`trigger`, '\\n'," in _agent_input(sql)
+    assert written["trigger"] == "`trigger`"
+    assert "\n    r.`window_end`, r.`service_name`, r.`trigger`,\n" in _parse_level(sql)
+    assert ("trigger", "h.`trigger`") in _built_keys(sql)
     for trigger in ("TRAFFIC_LOW", "TRAFFIC_HIGH", "LATENCY_HIGH"):
         assert body.count(trigger) == 1 and f"'{trigger}'" in _health_trigger(), trigger
 
 
-@pytest.mark.parametrize(
-    ("latency_status", "traffic_status", "trigger"),
-    [
-        ("NORMAL", "LOW", "TRAFFIC_LOW"),
-        ("HIGH", "LOW", "TRAFFIC_LOW"),
-        ("NORMAL", "HIGH", "TRAFFIC_HIGH"),
-        ("HIGH", "HIGH", "TRAFFIC_HIGH"),
-        ("HIGH", "NORMAL", "LATENCY_HIGH"),
-        ("HIGH", "WARMING_UP", "LATENCY_HIGH"),
-    ],
-)
-def test_a_flagged_request_count_comes_before_latency(latency_status, traffic_status, trigger):
-    """Spec decision 5: a window whose traffic is flagged is a traffic problem, whatever latency
-    does, so every window keeps the trigger it had before D-072, which ops-sim, `evaluate` and the
-    wall resolve and score by. `evaluate` expects that same trigger of the window, from the health
-    agent."""
-    env = {"`latency_status`": latency_status, "`traffic_status`": traffic_status}
-    assert _flink(_health_trigger(), env) == trigger
-    row = HealthRow("payments", 0.0, 10.0, latency_status=latency_status, traffic_status=traffic_status)
-    assert expected_triggers(row) == (trigger,)
-    assert AGENT_FOR_TRIGGER[trigger] == HEALTH_AGENT
-
-
 def test_the_health_input_has_one_shape_for_every_trigger():
-    """Spec decision 7: every field, whatever the trigger: the service and its tier, the trigger,
-    the latency against its forecast and upper bound, the request count against its forecast and
-    band, the last change and the previous version, the nullable text falling back to N/A. Every
-    column it reads is one the derived table names, and every one of those is service_health's."""
+    """Spec decision 7, and decision 4 of D-092: every field, whatever the trigger, as one JSON
+    object, each under its column's name: the service and its tier, the trigger, the latency
+    against its forecast and upper bound, the request count against its forecast and band, the
+    last change and the previous version, rounded as before, nulls as JSON null. Every column it
+    reads is one the derived table names, and every one of those is service_health's."""
     sql = read(HEALTH_INSERT)
-    concat = _agent_input(sql)
-    lines = (
-        "'SERVICE ', h.`service_name`, ' (', h.`tier`, ')\\n',",
-        "'Trigger: ', h.`trigger`, '\\n',",
-        "'Average Latency: ', CAST(ROUND(h.`avg_latency_ms`, 1) AS STRING), ' ms',",
-        "'  Expected: ', CAST(ROUND(h.`expected_latency_ms`, 1) AS STRING), ' ms',",
-        "'  Expected Upper Bound: ', CAST(ROUND(h.`latency_upper_bound`, 1) AS STRING), ' ms\\n',",
-        "'Traffic Count: ', CAST(h.`traffic_count` AS STRING),",
-        "'  Expected Traffic Count: ', CAST(ROUND(h.`expected_traffic_count`, 0) AS STRING),",
-        "'  Expected Band: ', CAST(ROUND(h.`traffic_lower_bound`, 0) AS STRING),",
-        "' to ', CAST(ROUND(h.`traffic_upper_bound`, 0) AS STRING), '\\n',",
-        "'Last Change: ', COALESCE(h.`last_change`, 'N/A'),",
-        "'  Seconds Since Deploy: ', CAST(h.`seconds_since_deploy` AS STRING), '\\n',",
-        "'Previous Version: ', COALESCE(h.`previous_version`, 'N/A')\n",
-    )
-    positions = [concat.index(line) for line in lines]
-    assert positions == sorted(positions)
-    assert "CASE" not in concat and "IF(" not in concat, "the input does not change with the trigger"
-    derived = sql[sql.index("FROM (\n  SELECT\n") : sql.index("  FROM `service_health`")]
-    named = re.findall(r"^    `(\w+)`,$", derived, re.MULTILINE)
+    assert _built_keys(sql) == [
+        ("service_name", "h.`service_name`"), ("tier", "h.`tier`"), ("trigger", "h.`trigger`"),
+        ("avg_latency_ms", "ROUND(h.`avg_latency_ms`, 1)"),
+        ("expected_latency_ms", "ROUND(h.`expected_latency_ms`, 1)"),
+        ("latency_upper_bound", "ROUND(h.`latency_upper_bound`, 1)"),
+        ("traffic_count", "h.`traffic_count`"),
+        ("expected_traffic_count", "ROUND(h.`expected_traffic_count`, 0)"),
+        ("traffic_lower_bound", "ROUND(h.`traffic_lower_bound`, 0)"),
+        ("traffic_upper_bound", "ROUND(h.`traffic_upper_bound`, 0)"),
+        ("last_change", "h.`last_change`"), ("seconds_since_deploy", "h.`seconds_since_deploy`"),
+        ("previous_version", "h.`previous_version`"),
+    ]  # fmt: skip
+    built = _agent_input(sql)
+    assert "CASE" not in built and "IF(" not in built, "the input does not change with the trigger"
+    derived = sql[sql.index("    FROM (\n      SELECT\n") : sql.index("      FROM `service_health`")]
+    named = re.findall(r"^        `(\w+)`,$", derived, re.MULTILINE)
     assert set(re.findall(r"h\.`(\w+)`", sql)) == {*named, "trigger"}
     assert set(named) <= set(_columns("service_health"))
 
 
-def _parsing(sql: str) -> str:
-    """The Action, Target and Reason expressions: from the first CASE to the raw response."""
-    return sql[sql.index("  CASE") : sql.index("  a.`agent_response`\n")]
+def _parse_level(sql: str) -> str:
+    """A JSON INSERT's parse level: its inner SELECT list, up to the FROM that calls the agent."""
+    return sql[sql.index("FROM (\n  SELECT\n") : sql.index("\n  FROM (\n")]
+
+
+def _outer_select(sql: str) -> str:
+    """A JSON INSERT's outer SELECT: from INSERT INTO to the parse level."""
+    return sql[sql.index("INSERT INTO") : sql.index("\nFROM (\n  SELECT\n")]
 
 
 def test_both_metric_inserts_parse_the_answer_the_same_way():
-    """The same Action, Target and Reason expressions, each with its agent's actions. A Target of
-    N/A becomes a null target."""
-    release, health = _parsing(read(RELEASE_INSERT)), _parsing(read(HEALTH_INSERT))
-    expected = release.replace("IN ('ROLLBACK', 'OBSERVE')", "IN ('ROLLBACK', 'INVESTIGATE_UPSTREAM', 'OBSERVE')")
-    assert expected != release and health == expected
-    assert "NULLIF(TRIM(REGEXP_EXTRACT(a.`agent_response`, '\\*{0,2}Target:" in health
+    """D-091 and D-092: one shape. The parse level reads the action, the target and the reason
+    once each with JSON_VALUE, a target of N/A read as null, then is_valid and the raw answer, and
+    the health INSERT passes its trigger on too. The outer SELECT is the same but for the table,
+    the agent, the trigger (a literal for web-gateway, worked out for payments) and each agent's
+    actions."""
+    release, health = read(RELEASE_INSERT), read(HEALTH_INSERT)
+    parse = _parse_level(release)
+    assert "\n    r.`window_end`, r.`service_name`,\n" in parse
+    assert {name: expression for expression, name in re.findall(r"^    (.+) AS `(\w+)`,?$", parse, re.MULTILINE)} == {
+        "action": "UPPER(TRIM(JSON_VALUE(r.`answer`, '$.action')))",
+        "target": "NULLIF(TRIM(JSON_VALUE(r.`answer`, '$.target')), 'N/A')",
+        "reason": "TRIM(JSON_VALUE(r.`answer`, '$.reason'))",
+        "is_valid": "(r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT)",
+        "raw_response": "r.`agent_response`",
+    }
+    assert _parse_level(health) == parse.replace("r.`service_name`,\n", "r.`service_name`, r.`trigger`,\n")
+    expected = (
+        _outer_select(release)
+        .replace("`web_gateway_decisions`", "`payments_decisions`")
+        .replace(f"'{RELEASE_AGENT}'", f"'{HEALTH_AGENT}'")
+        .replace("'ERROR_RATE_HIGH'", "`trigger`")
+        .replace("IN ('ROLLBACK', 'OBSERVE')", "IN ('ROLLBACK', 'INVESTIGATE_UPSTREAM', 'OBSERVE')")
+    )
+    assert expected != _outer_select(release) and _outer_select(health) == expected
+    assert "WHEN `is_valid` AND `action` IN ('ROLLBACK', 'OBSERVE') THEN `action`" in _outer_select(release)
 
 
 def test_table_declares_the_columns_in_order(metric_table):
@@ -1607,12 +1561,12 @@ def test_table_is_created_by_the_platform_team_and_can_be_emptied(metric_table):
 @pytest.mark.parametrize("name", METRIC_INSERTS)
 def test_inserts_start_with_the_four_identity_columns(name):
     """The INSERTs are positional: the first four values are the identity columns, in
-    the DDL's order. The rest is checked by the arity test below."""
+    the DDL's order, the window and the service as the parse level passes them on. The trigger
+    and the rest are checked above and by the arity test below."""
     agent, _ = INSERTS[name]
     sql = read(name)
-    head = sql[sql.index("INSERT INTO") : sql.index("CASE")]
-    assert "h.`window_end`," in head and "h.`service_name`," in head
-    assert head.index("h.`window_end`") < head.index("h.`service_name`") < head.index(f"'{agent}'")
+    assert _select_items(sql)[:3] == ["`window_end`", "`service_name`", f"'{agent}'"]
+    assert "\n    r.`window_end`, r.`service_name`," in _parse_level(sql)
 
 
 def test_health_insert_has_no_replica_arithmetic():
@@ -1639,9 +1593,10 @@ def test_inserts_select_exactly_as_many_values_as_the_table_has_columns(name):
 @pytest.mark.parametrize("name", METRIC_INSERTS)
 def test_a_metric_decision_ends_with_the_raw_answer(name):
     """D-073: raw_response is the table's last column again, so each 4.3 INSERT ends its values
-    with the raw answer, with no typed null for D-068's ticket_id after it."""
+    with the raw answer, the parse level's raw_response (D-092), with no typed null for D-068's
+    ticket_id after it."""
     sql = read(name)
-    assert "  a.`agent_response`\nFROM (" in sql
+    assert "  `raw_response`\nFROM (" in sql and "r.`agent_response` AS `raw_response`" in sql
     assert "CAST(NULL AS STRING)" not in sql
 
 
