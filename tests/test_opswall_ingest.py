@@ -310,6 +310,7 @@ CHECKOUT_DECISIONS_SCHEMA = _flink_schema([
     *({"name": n, "type": ["null", "string"], "default": None} for n in ("source", "subject")),
     {"name": "action", "type": "string"},
     {"name": "reason", "type": ["null", "string"], "default": None},
+    {"name": "agent_input", "type": ["null", "string"], "default": None},  # D-093
     {"name": "raw_response", "type": ["null", "string"], "default": None},
 ])
 
@@ -390,6 +391,7 @@ CODE_SECURITY_DECISIONS_SCHEMA = _flink_schema([
     {"name": "commit_sha", "type": ["null", "string"], "default": None},
     {"name": "patch_started_at", "type": ["null", _TS], "default": None},
     {"name": "patch_finished_at", "type": ["null", _TS], "default": None},
+    {"name": "agent_input", "type": ["null", "string"], "default": None},  # D-093
     {"name": "raw_response", "type": ["null", "string"], "default": None},
 ])
 
@@ -630,7 +632,8 @@ def test_detected_at_is_read_as_an_instant_through_the_avro_path():
 DECISIONS_SCHEMA = _flink_schema([
     {"name": "window_end", "type": _TS},
     *({"name": n, "type": "string"} for n in ("service_name", "agent_name", "trigger", "action")),
-    *({"name": n, "type": ["null", "string"], "default": None} for n in ("target", "reason", "raw_response")),
+    *({"name": n, "type": ["null", "string"], "default": None}
+      for n in ("target", "reason", "agent_input", "raw_response")),  # agent_input since D-093
 ])
 DECISION_KEYS = {
     WEB_GATEWAY_DECISIONS_TOPIC: ("window_end", "service_name"),
@@ -706,16 +709,19 @@ AT = 1_800_000_000.0  # when the decision is written
 DECISION_VALUES = {
     WEB_GATEWAY_DECISIONS_TOPIC: {"window_end": _naive(AT - 6), "service_name": "web-gateway",
                                   "agent_name": "release_agent", "trigger": "ERROR_RATE_HIGH", "action": "OBSERVE",
-                                  "target": None, "reason": "r", "raw_response": "Action: OBSERVE"},
+                                  "target": None, "reason": "r", "agent_input": '{"service_name":"web-gateway"}',
+                                  "raw_response": "Action: OBSERVE"},
     PAYMENTS_DECISIONS_TOPIC: {"window_end": _naive(AT - 8), "service_name": "payments", "agent_name": "health_agent",
                                "trigger": "LATENCY_HIGH", "action": "ROLLBACK", "target": "2.9.4", "reason": "r",
-                               "raw_response": "Action: ROLLBACK"},
+                               "agent_input": '{"service_name":"payments"}', "raw_response": "Action: ROLLBACK"},
     CHECKOUT_DECISIONS_TOPIC: {"event_time": _naive(AT - 10), "ticket_id": "ZD-48215", "source": "ZENDESK",
-                               "subject": "s", "action": "SCALE_OUT", "reason": "r", "raw_response": ""},
+                               "subject": "s", "action": "SCALE_OUT", "reason": "r",
+                               "agent_input": '{"ticket_id":"ZD-48215"}', "raw_response": ""},
     CODE_SECURITY_DECISIONS_TOPIC: {"event_time": _naive(AT - 12), "finding_id": "SCAN-000180",
                                     "repository": "checkout", "cve_id": "CVE-2026-41234", "cvss_score": 9.8,
                                     "action": "DISMISS", "reason": "r", "patch_status": "N/A", "commit_sha": None,
-                                    "patch_started_at": None, "patch_finished_at": None, "raw_response": ""},
+                                    "patch_started_at": None, "patch_finished_at": None,
+                                    "agent_input": '{"finding_id":"SCAN-000180"}', "raw_response": ""},
 }  # fmt: skip
 
 

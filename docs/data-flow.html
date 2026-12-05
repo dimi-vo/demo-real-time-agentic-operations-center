@@ -222,14 +222,14 @@ text { font-family: var(--sans); }
 <text class="t-act" x="680.0" y="679" text-anchor="middle">HIGH · LOW</text>
 <rect x="582" y="630.0" width="37.0" height="14" rx="7" fill="#0D0F12" stroke="#F5B544" stroke-width="1"/><text class="t-tag" x="587" y="640.0">agent</text>
 </g>
-<g><title>ticket_verdicts: Kafka topic. Every verdict of both classifiers, HIGH, LOW or INVALID, with its reason: one row per ticket. The ops wall and evaluate read it.</title>
+<g><title>ticket_verdicts: Kafka topic. Every verdict of both classifiers, HIGH, LOW or the lane&#x27;s INVALID_CHECK_…_OUTPUT value (D-093), with its reason: one row per ticket. The ops wall and evaluate read it.</title>
 <rect class="topic" x="852" y="602.0" width="150" height="40" rx="10"/>
 <text class="t-name" x="927.0" y="626.5" text-anchor="middle">ticket_verdicts</text>
 <rect x="862" y="595.0" width="37.0" height="14" rx="7" fill="#0D0F12" stroke="#3A404A" stroke-width="1"/><text class="t-tag" x="867" y="605.0">topic</text>
 </g>
-<g><title>Flink, one statement set: routes each verdict by its severity, HIGH and INVALID to ticket_triage, LOW to ticket_backlog. Each ticket costs one model call, since the agent&#x27;s INSERT writes one table.</title>
+<g><title>Flink, one statement set: routes each verdict by its severity, HIGH and invalid to ticket_triage, LOW to ticket_backlog. Each ticket costs one model call, since the agent&#x27;s INSERT writes one table.</title>
 <path class="op" d="M1052,600.0L1067,622.0L1052,644.0L1037,622.0Z"/>
-<text class="t-cap" x="1072" y="617.0">↑ HIGH · INVALID</text>
+<text class="t-cap" x="1072" y="617.0">↑ HIGH · invalid</text>
 <text class="t-cap" x="1072" y="631.0">↓ LOW</text>
 </g>
 <g><title>security_agent: Streaming Agent. Decides on each critical finding, and calls the patch agent over A2A to patch it.</title>
@@ -238,7 +238,7 @@ text { font-family: var(--sans); }
 <text class="t-act" x="1011.0" y="802" text-anchor="middle">PATCH · DISMISS</text>
 <rect x="916" y="753.0" width="37.0" height="14" rx="7" fill="#0D0F12" stroke="#F5B544" stroke-width="1"/><text class="t-tag" x="921" y="763.0">agent</text>
 </g>
-<g><title>ticket_triage: Kafka topic. The tickets that need triage: every HIGH verdict of either classifier, and every INVALID one, so a failed call never hides an outage.</title>
+<g><title>ticket_triage: Kafka topic. The tickets that need triage: every HIGH verdict of either classifier, and every invalid one (its INVALID_CHECK_…_OUTPUT value), so a failed call never hides an outage.</title>
 <rect class="topic" x="1112" y="560.0" width="140" height="40" rx="10"/>
 <text class="t-name" x="1182.0" y="584.5" text-anchor="middle">ticket_triage</text>
 <rect x="1122" y="553.0" width="37.0" height="14" rx="7" fill="#0D0F12" stroke="#3A404A" stroke-width="1"/><text class="t-tag" x="1127" y="563.0">topic</text>

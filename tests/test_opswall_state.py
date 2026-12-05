@@ -28,6 +28,17 @@ NOW = 1_800_000_000.0  # fixed epoch so snapshots are deterministic; a multiple 
 T0 = NOW - 100         # incidents start here, on a window boundary, on the 2-minute chart
 DETECT = 6.0           # a window's verdict lands this long after window_end
 ANSWER = 8.0           # an agent's decision is written this long after the detection
+# What each lab INSERT writes for a failed call or an answer it can't use, one value per agent
+# (D-093). The wall keeps any value outside the agent's answers as INVALID and reads it "Invalid",
+# whatever it is: ANY_WORD stands for what a team's own INSERT might write.
+RELEASE_INVALID = "INVALID_CHECK_RELEASE_AGENT_OUTPUT"
+HEALTH_INVALID = "INVALID_CHECK_HEALTH_AGENT_OUTPUT"
+CLASSIFIER_INVALID = {"P1": "INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT",
+                      "P2": "INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT",
+                      "P3": "INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT"}  # by the lane's priority
+RESPONDER_INVALID = "INVALID_CHECK_TICKET_RESPONDER_OUTPUT"
+SECURITY_INVALID = "INVALID_CHECK_SECURITY_AGENT_OUTPUT"
+ANY_WORD = "MAYBE"
 
 
 def OpsWallState(**kwargs) -> wall.OpsWallState:
@@ -319,8 +330,14 @@ def test_with_no_answer_the_block_goes_30_s_after_the_last_detection_and_the_inc
     assert _svc(st, "payments", T0 + 71)["groundTruth"][0]["timeToAnswer"] is None
 
 
-@pytest.mark.parametrize("action", ["OBSERVE", "INVALID"])
-def test_any_answer_closes_the_block(action):
+@pytest.mark.parametrize(("action", "kept"), [
+    ("OBSERVE", "OBSERVE"),
+    (HEALTH_INVALID, "INVALID"),  # D-093: kept as INVALID, whatever the value
+    (ANY_WORD, "INVALID"),
+    ("SCALE_OUT", "INVALID"),     # an action, but not the health agent's
+    ("", "INVALID"),
+])
+def test_any_answer_closes_the_block(action, kept):
     st = OpsWallState()
     _incident(st, "payments", T0, T0 + 40)
     _health(st, "payments", T0 + 10, lat="HIGH")
@@ -329,7 +346,7 @@ def test_any_answer_closes_the_block(action):
 
     s = _svc(st, "payments")
     [block] = s["blocks"]
-    assert (block["open"], block["action"]) == (False, action)
+    assert (block["open"], block["action"], block["decisions"]) == (False, kept, {kept: 1})
     assert block["end"] == pytest.approx(_pos(T0 + 30))
     assert s["groundTruth"][0]["verdict"] == "answered"
 
@@ -728,6 +745,22 @@ def test_an_error_rate_breach_is_a_block_on_the_errors_chart_owned_by_its_bad_de
     assert (truth["metric"], truth["verdict"]) == ("errors", "answered")
 
 
+@pytest.mark.parametrize(("action", "kept"), [
+    ("OBSERVE", "OBSERVE"),
+    (RELEASE_INVALID, "INVALID"),
+    (ANY_WORD, "INVALID"),
+    ("INVESTIGATE_UPSTREAM", "INVALID"),  # the health agent's, never the release agent's
+])
+def test_a_web_gateway_decision_outside_the_release_agents_actions_is_invalid(action, kept):
+    # D-093: the wall tests the agent's allowed answers, ROLLBACK and OBSERVE here, never one word.
+    st = OpsWallState()
+    _error_rate(st, T0 + 10, "HIGH")
+    _error_rate(st, T0 + 20)
+    _decide(st, "web-gateway", T0 + 10, at=T0 + 20, trigger="ERROR_RATE_HIGH", action=action, target=None)
+    [block] = _svc(st, "web-gateway")["blocks"]
+    assert (block["open"], block["action"]) == (False, kept)
+
+
 def test_the_tile_waits_for_the_agent_on_an_error_rate_breach():
     st = OpsWallState()
     _error_rate(st, NOW - 10, "HIGH", detected_at=NOW - 4)
@@ -1108,13 +1141,15 @@ def test_a_ticket_with_no_priority_gets_no_classifier_run():
 
 
 @pytest.mark.parametrize(("priority", "lane"), [("P1", "p1_classifier"), ("P3", "non_p1_classifier")])
-@pytest.mark.parametrize("severity", ["LOW", "INVALID"])
-def test_a_low_or_invalid_verdict_stops_after_the_classifier(severity, priority, lane):
+@pytest.mark.parametrize(("severity", "label"), [("LOW", "Low in 3s"), ("lane's invalid", "Invalid in 3s"),
+                                                 (ANY_WORD, "Invalid in 3s")])
+def test_a_low_or_invalid_verdict_stops_after_the_classifier(severity, label, priority, lane):
     st = OpsWallState()
     _arrive(st, "ZD-48215", at=TK + 1, priority=priority)
+    severity = CLASSIFIER_INVALID[priority] if severity == "lane's invalid" else severity
     _verdict(st, "ZD-48215", at=TK + 4, severity=severity, priority=priority)
     [run] = _row(st)["runs"]
-    assert (run["lane"], run["label"]) == (lane, f"{severity.capitalize()} in 3s")
+    assert (run["lane"], run["label"]) == (lane, label)
 
 
 def test_the_snapshot_carries_the_action_words_for_every_tooltip_on_the_page():
@@ -1130,7 +1165,7 @@ def test_the_snapshot_carries_the_action_words_for_every_tooltip_on_the_page():
     ("ROLLBACK", "Roll back in 5s"),
     ("SCALE_OUT", "Scale out in 5s"),
     ("INVESTIGATE_UPSTREAM", "Investigate upstream in 5s"),
-    ("INVALID", "Invalid in 5s"),
+    (RESPONDER_INVALID, "Invalid in 5s"),
 ])
 def test_a_responder_bar_reads_its_action_in_words(action, label):
     st = OpsWallState()
@@ -1276,7 +1311,7 @@ def test_checkouts_medians_take_every_truly_high_ticket_of_the_last_10_minutes()
     _story(st, "J", NOW - 200, verdict="HIGH", verdict_after=8)                 # detected, not answered yet
     _story(st, "K", NOW - 50, verdict="HIGH", verdict_after=40)                 # detected late: still detected
     _story(st, "C", NOW - 150, verdict="LOW", verdict_after=3)                  # missed: in neither median
-    _story(st, "D", NOW - 140, verdict="INVALID", verdict_after=3)              # missed: in neither median
+    _story(st, "D", NOW - 140, verdict=CLASSIFIER_INVALID["P1"], verdict_after=3)  # missed: in neither median
     _story(st, "E", NOW - 31)                                                   # no verdict after 30 s
     _story(st, "F", NOW - 29)                                                   # no verdict yet
     _story(st, "G", NOW - 100, truth="LOW", verdict="HIGH", verdict_after=3, answer_after=9)  # left to evaluate
@@ -1386,7 +1421,7 @@ def test_trim_drops_the_tickets_older_than_the_axis_plus_the_margin():
 def test_time_to_remediate_counts_any_action():
     st = OpsWallState()
     _story(st, "A", NOW - 100, verdict="HIGH", verdict_after=4)
-    _respond(st, "A", at=NOW - 100 + 9, action="INVALID", t=NOW - 100)
+    _respond(st, "A", at=NOW - 100 + 9, action=RESPONDER_INVALID, t=NOW - 100)
     assert _medians(st, "checkout")["medianTimeToRemediate"] == pytest.approx(9.0)
 
 
@@ -1398,12 +1433,15 @@ def test_time_to_remediate_counts_any_action():
 @pytest.mark.parametrize(("severity", "label", "tone"), [
     ("HIGH", "High in 3s", "good"),
     ("LOW", "Low in 3s", "muted"),
-    ("INVALID", "Invalid in 3s", "bad"),
+    ("lane's invalid", "Invalid in 3s", "bad"),  # D-093
+    (ANY_WORD, "Invalid in 3s", "bad"),
+    ("", "Invalid in 3s", "bad"),
 ])
 def test_a_classifier_runs_tone_is_its_verdicts(severity, label, tone, priority, lane):
     # Both classifier lanes alike (D-089).
     st = OpsWallState()
     _arrive(st, "ZD-48215", at=TK + 1, priority=priority)
+    severity = CLASSIFIER_INVALID[priority] if severity == "lane's invalid" else severity
     _verdict(st, "ZD-48215", at=TK + 4, severity=severity, priority=priority)
     classifier = _row(st)["runs"][0]
     assert (classifier["lane"], classifier["label"], classifier["tone"]) == (lane, label, tone)
@@ -1413,10 +1451,13 @@ def test_a_classifier_runs_tone_is_its_verdicts(severity, label, tone, priority,
     ("ROLLBACK", "Roll back in 5s", "good"),
     ("SCALE_OUT", "Scale out in 5s", "good"),
     ("INVESTIGATE_UPSTREAM", "Investigate upstream in 5s", "good"),
-    ("OBSERVE", "Observe in 5s", "good"),
-    ("INVALID", "Invalid in 5s", "bad"),
+    # D-093: anything outside the responder's three is invalid, a metric agent's OBSERVE too
+    (RESPONDER_INVALID, "Invalid in 5s", "bad"),
+    (ANY_WORD, "Invalid in 5s", "bad"),
+    ("OBSERVE", "Invalid in 5s", "bad"),
+    ("", "Invalid in 5s", "bad"),
 ])
-def test_a_responder_runs_tone_is_good_for_any_action_but_invalid(action, label, tone):
+def test_a_responder_runs_tone_is_good_for_its_actions_and_bad_for_anything_else(action, label, tone):
     st = OpsWallState()
     _arrive(st, "ZD-48215", at=TK + 1)
     _verdict(st, "ZD-48215", at=TK + 4)
@@ -1573,7 +1614,8 @@ SUMMARY = "Patched CVE-2026-41234 in checkout: bumped urllib3 1.26.4 → 1.26.18
 COMMIT = commit_for(REQUEST)
 PATCH_REASON = "urllib3 ships in the checkout runtime and the vulnerable code is called."
 # What lab 6.4 writes for a stopped patch agent (issue 02's step 5): the agent card fetch fails
-# before the model runs, so the answer is Flink's error alone, INVALID and N/A (issue 07).
+# before the model runs, so the answer is Flink's error alone, the security agent's invalid value
+# and N/A (issue 07, D-093).
 A2A_ERROR = ("Exception while initializing A2A client for agent: `env-mny3mw`.`lkc-9ko79yv`.`security_agent` "
              "with URL: https://story-josh-dishes-ontario.trycloudflare.com. ERROR: Failed to obtain agent card: 502")
 
@@ -1709,9 +1751,13 @@ def test_a_dismiss_is_one_bar_and_no_external_one():
     # lab 6.4: a PATCH whose patch holds no commit
     ("PATCH", "FAILED", _answer("PATCH", "r", _failed_call("the call timed out")), "Patch agent unreachable",
      "Patch", True, "Action: Patch. No commit came back."),
-    ("INVALID", "N/A", "I am not sure.", "Invalid answer", "Invalid", False, "No PATCH or DISMISS came back."),
+    (SECURITY_INVALID, "N/A", "I am not sure.", "Invalid answer", "Invalid", False,
+     "No PATCH or DISMISS came back."),
     # Flink's error for a patch agent it could not reach, but not the whole answer: the agent answered
-    ("INVALID", "N/A", _answer("UNSURE", None, _failed_call(A2A_ERROR)), "Invalid answer", "Invalid", False,
+    (SECURITY_INVALID, "N/A", _answer("UNSURE", None, _failed_call(A2A_ERROR)), "Invalid answer", "Invalid", False,
+     "No PATCH or DISMISS came back."),
+    # D-093: any value outside PATCH and DISMISS, whatever wrote it
+    (ANY_WORD, "N/A", _answer(ANY_WORD, "r", None), "Invalid answer", "Invalid", False,
      "No PATCH or DISMISS came back."),
 ])
 def test_a_failed_patch_and_an_invalid_answer_read_their_words(action, status, raw, label, outcome, unreachable,
@@ -1729,15 +1775,16 @@ def test_a_failed_patch_and_an_invalid_answer_read_their_words(action, status, r
 @pytest.mark.parametrize("truth", ["PATCH", "DISMISS"])
 def test_a_stopped_patch_agent_reads_patch_agent_unreachable_in_red(truth):
     # Issue 02's step 5: Flink fetches the agent card on every call, so a stopped patch agent
-    # fails the whole agent call before the model answers, and lab 6.4 writes INVALID and N/A,
-    # not FAILED (issue 07), whatever the finding called for. The user's decision (the code
-    # review, S-c1): such an INVALID reads "Patch agent unreachable", red like FAILED. It draws no
+    # fails the whole agent call before the model answers, and lab 6.4 writes the security agent's
+    # invalid value and N/A (D-093), not FAILED (issue 07), whatever the finding called for. The
+    # user's decision (the code review, S-c1): such an answer reads "Patch agent unreachable", red
+    # like FAILED. It draws no
     # external bar, and nothing was patched, so it has no time to patch.
     st = OpsWallState()
     _scan(st, "SCAN-000126")
     _cve_truth(st, "SCAN-000126", truth)
     _critical(st, "SCAN-000126", at=FT + 1)
-    _patch_decision(st, "SCAN-000126", at=FT + 2, action="INVALID", status="N/A", reason=None, raw=A2A_ERROR)
+    _patch_decision(st, "SCAN-000126", at=FT + 2, action=SECURITY_INVALID, status="N/A", reason=None, raw=A2A_ERROR)
     row = _sec(st)
     [run] = row["runs"]
     assert (run["label"], run["unreachable"], run["action"], run["outcome"]) == (
@@ -1752,7 +1799,7 @@ def test_a_patch_agent_behind_a_dead_tunnel_reads_patch_agent_unreachable():
     # Issue 12's live run (2026-11-27): with the tunnel gone, the running lab 6.4 INSERT did not
     # fail at the agent card as issue 02's one-off SELECT did. The model got the tool's error and
     # answered PATCH with no commit, so lab 6.4 wrote PATCH and FAILED. The decision was the one
-    # expected, but nothing was patched: a miss (the user's decision), red like the INVALID above.
+    # expected, but nothing was patched: a miss (the user's decision), red like the invalid one above.
     st = OpsWallState()
     _scan(st, "SCAN-000121")
     _cve_truth(st, "SCAN-000121", "PATCH")
@@ -2031,7 +2078,7 @@ def test_the_security_medians_take_the_critical_findings_of_the_last_10_minutes_
     _cve_story(st, "A", NOW - 300, action="PATCH", decided_after=12, finished_after=9)      # right
     _cve_story(st, "B", NOW - 280, truth="DISMISS", action="DISMISS", decided_after=6)      # right
     _cve_story(st, "C", NOW - 260, action="DISMISS", decided_after=8)                       # wrong: missed
-    _cve_story(st, "D", NOW - 240, truth="DISMISS", action="INVALID", decided_after=2)      # missed
+    _cve_story(st, "D", NOW - 240, truth="DISMISS", action=SECURITY_INVALID, decided_after=2)  # missed
     _cve_story(st, "E", NOW - 220, action="PATCH", status="FAILED", decided_after=40)       # not patched: missed
     _cve_story(st, "J", NOW - 200, action="PATCH", decided_after=20, finished_after=15)     # right
     # right, and it called the tool anyway: lab 6.4 keeps the times, but it is no patch (N/A)
@@ -2628,7 +2675,8 @@ def test_without_its_ticket_a_decision_bar_starts_at_the_decisions_event_time():
     ("SCALE_OUT", "Scale out in 6s", "good"),             # the right action
     ("ROLLBACK", "Roll back in 6s", "good"),              # the wrong one: no colour for right or wrong
     ("INVESTIGATE_UPSTREAM", "Investigate upstream in 6s", "good"),
-    ("INVALID", "Invalid in 6s", "bad"),
+    (RESPONDER_INVALID, "Invalid in 6s", "bad"),
+    (ANY_WORD, "Invalid in 6s", "bad"),  # D-093: a team's own INSERT may write anything
 ])
 def test_a_decision_bar_reads_and_tones_as_the_responders_did(action, label, tone):
     st = _hackathon()
@@ -2690,8 +2738,9 @@ def test_a_hackathon_security_agent_bar_runs_from_the_finding_to_its_patch_decis
 @pytest.mark.parametrize(("decision", "label", "tone"), [
     ({"action": "DISMISS", "status": "N/A"}, "Dismissed in 8s", "muted"),
     ({"action": "PATCH", "status": "FAILED"}, "Patch agent unreachable", "bad"),
-    ({"action": "INVALID", "status": "N/A", "raw": A2A_ERROR}, "Patch agent unreachable", "bad"),
-    ({"action": "INVALID", "status": "N/A"}, "Invalid answer", "bad"),
+    ({"action": SECURITY_INVALID, "status": "N/A", "raw": A2A_ERROR}, "Patch agent unreachable", "bad"),
+    ({"action": SECURITY_INVALID, "status": "N/A"}, "Invalid answer", "bad"),
+    ({"action": ANY_WORD, "status": "N/A"}, "Invalid answer", "bad"),  # D-093
 ])
 def test_a_hackathon_security_agent_bar_reads_as_the_demo_views(decision, label, tone):
     st = _hackathon()

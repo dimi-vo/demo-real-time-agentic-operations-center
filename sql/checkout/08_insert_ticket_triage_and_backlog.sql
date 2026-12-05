@@ -1,4 +1,4 @@
--- 5.2 Route the verdicts: HIGH and INVALID to ticket_triage, LOW to ticket_backlog.
+-- 5.2 Route the verdicts: HIGH and invalid to ticket_triage, LOW to ticket_backlog.
 -- Both classifiers write every verdict to ticket_verdicts (lab 5.1's P1 lane and its non-P1
 -- lane), and this statement splits them into two queues: ticket_triage, which people and the
 -- responder (5.3) watch, and ticket_backlog, which can wait. It calls no model.
@@ -11,10 +11,10 @@
 -- written once, and routed here afterwards. It is also the example in Confluent's statement-set
 -- documentation.
 --
--- INVALID goes to triage to fail safe: a call that failed, on what might be a real outage,
--- lands in the queue that people and the responder watch, not in the backlog. The responder
--- still answers only the HIGH rows: 5.3's INSERT filters on HIGH, so it spends no call on an
--- INVALID one.
+-- An invalid verdict, a classifier's INVALID_CHECK_..._OUTPUT value (D-093), goes to triage to
+-- fail safe: a call that failed, on what might be a real outage, lands in the queue that people
+-- and the responder watch, not in the backlog. The responder still answers only the HIGH rows:
+-- 5.3's INSERT filters on HIGH, so it spends no call on an invalid one.
 --
 -- This is the repo's first statement set: EXECUTE STATEMENT SET runs its INSERTs as one
 -- statement and one Flink job. Both legs start, stop, fail and restart together, from the same

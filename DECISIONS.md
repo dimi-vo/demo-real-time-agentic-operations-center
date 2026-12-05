@@ -6373,3 +6373,53 @@ sections still had. `uv run pytest`: 1442 passed before, 1431 after issue 01, 14
 1452 after issues 03 and 04, each with the one `service_error_rate` failure that predates it.
 `terraform test`: `modules` 20.
 Amends D-070 (the patch agent's request and reply, the `Patch:` line and lab 6.4's parse).
+
+### D-093 · DECISION · `uv run debug-agent` shows participants their wrong decisions; each agent's invalid answer is named after it
+**What.** Participants couldn't see why their pipeline scored badly. `uv run evaluate` is a
+developer tool, not in the walkthrough, with no code-security half. A decision row didn't record
+what its agent was given, and every unusable answer was a bare `INVALID`, which covers a failed
+call, an answer that isn't one JSON object and a JSON answer whose action or severity is missing
+or not allowed, without saying which agent to look at. Spec: `.scratch/debug-agent/spec.md`.
+**Options.** Decided with the user in a grilling session on 2026-12-05. The branches that
+mattered:
+- Rebuild the agent's input in Python from the source rows, or store it. → Store it, in a new
+  `agent_input` column: rebuilding would copy six `JSON_OBJECT`s into Python, read
+  participant-created topics the tool can't know, and show the original input rather than an
+  edited one.
+- One invalid value per cause (call failed, not JSON, value not allowed) or one per agent. → One
+  per agent: finding the cause is the participants' job.
+- Python recognises the new values by an `INVALID_` prefix, or by the allowed set. → The allowed
+  set: anything outside an agent's answers is invalid, whatever wrote it.
+- Score like `evaluate` or like `progress`. → Like `sql/insert_progress.sql`, the score on the
+  wall, action only.
+- Show every record, or the wrong ones. → The wrong ones by default, with icons; `--all` for the
+  rest.
+**Choice.**
+- **Invalid values.** The six INSERTs that call `AI_RUN_AGENT` write
+  `INVALID_CHECK_<AGENT NAME IN CAPITALS>_OUTPUT` where they wrote `INVALID`:
+  `INVALID_CHECK_RELEASE_AGENT_OUTPUT`, `INVALID_CHECK_HEALTH_AGENT_OUTPUT`,
+  `INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT`, `INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT`,
+  `INVALID_CHECK_TICKET_RESPONDER_OUTPUT` and `INVALID_CHECK_SECURITY_AGENT_OUTPUT`, still for all
+  three cases. No SQL consumer uses the literal (the router sends `severity <> 'LOW'` to triage,
+  the responder takes `severity = 'HIGH'`, progress compares with `expected_action`), so none
+  changes. The ops wall and `evaluate` treat any value outside an agent's allowed answers as
+  invalid, a blank too, and still show "Invalid".
+- **`agent_input`.** `web_gateway_decisions`, `payments_decisions`, `checkout_decisions` and
+  `code_security_decisions` get a nullable `agent_input STRING` just before `raw_response`: the
+  JSON object the agent was given. Each of their INSERTs builds the `JSON_OBJECT` once and passes
+  the same column to `AI_RUN_AGENT` and to the sink. `ticket_verdicts` doesn't change.
+- **`uv run debug-agent --use-case web-gateway|payments|checkout|code-security`.** Reads Kafka
+  with the participant's card, only the platform's topics (one decisions table, `answer_key`,
+  `support_tickets` or `cve_scans`). Matches decisions to anomalies as progress does and prints,
+  by default, the newest 10 wrong records of the last 60 minutes: ❌ wrong, 🚨 false alarm, ❔ no
+  decision (2 minutes after the anomaly started); `--all` adds ✅ right and ➖ counts nowhere. Each
+  record shows the agent's input, its response exactly as it came, and the expected answer: the
+  one-line JSON object the lab's agent should have written, with the expected action, a
+  placeholder reason, and for a ROLLBACK the input's `previous_version` as target.
+Built 2026-12-05 in three issues (`.scratch/debug-agent/issues/`), uncommitted. `uv run pytest`:
+1458 passed before, 1508 after issue 01, 1517 after issue 02, 1558 after issue 03, 1566 with the JSON expected answer, each with the
+one `service_error_rate` failure that predates it. `terraform test`: `modules` 20. Not checked
+live: whether Confluent Cloud accepts a derived table's column as `AI_RUN_AGENT`'s prompt
+argument, and the tool's Kafka reads. The wall now shows "Invalid" for an action outside its
+agent's own set (SCALE_OUT on payments, for example), which only a team's own INSERT can write.
+Amends D-092 (the INSERTs' `INVALID` and their input) and D-091 (the four decisions tables).

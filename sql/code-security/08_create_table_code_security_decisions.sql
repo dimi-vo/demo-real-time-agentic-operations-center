@@ -10,16 +10,18 @@
 -- tool). ops-wall reads it. (D-050, D-070, D-091)
 --
 -- The finding comes first, copied from critical_cves: enough to say which finding in which
--- repository, without a join. Then the decision: action is PATCH or DISMISS when the call
--- succeeded and the answer, one JSON object (D-092), says one of them, and INVALID otherwise
--- (never null, like ticket_triage.severity); reason is the security agent's explanation. Then
--- the patch: patch_status is PATCHED for a PATCH whose patch holds a commit, FAILED for a
--- PATCH without one, and N/A otherwise (never null; lab 6.4 works it out, so the agent is
--- never asked to invent a commit). commit_sha and the patch's start and finish are read out
--- of the patch agent's JSON reply, which the security agent puts unchanged as the patch of
--- its answer, and are null unless they are there and parse. raw_response keeps the full
--- answer. Nothing here says what the finding really called for: that is in answer_key
--- (D-076), which no agent reads.
+-- repository, without a join. Then the decision: action is PATCH or DISMISS when the call succeeded
+-- and the answer, one JSON object (D-092), says one of them, and
+-- INVALID_CHECK_SECURITY_AGENT_OUTPUT otherwise (D-093; never null, like ticket_triage.severity);
+-- reason is the security agent's explanation. Then the patch: patch_status is PATCHED for a PATCH
+-- whose patch holds a commit, FAILED for a PATCH without one, and N/A otherwise (never null; lab
+-- 6.4 works it out, so the agent is never asked to invent a commit). commit_sha and the patch's
+-- start and finish are read out of the patch agent's JSON reply, which the security agent puts
+-- unchanged as the patch of its answer, and are null unless they are there and parse. Last come
+-- agent_input, the JSON object the security agent was given, exactly as lab 6.4 handed it to
+-- AI_RUN_AGENT (D-093), and raw_response, the full answer. agent_input may be null: an INSERT is
+-- positional, so a team's own INSERT must give the column a value, but NULL will do. Nothing here
+-- says what the finding really called for: that is in answer_key (D-076), which no agent reads.
 --
 -- An upsert table, keyed by its two leading columns, event_time and finding_id (D-076): one
 -- decision per finding, and the finding's own event_time never changes, so running lab 6.4 a
@@ -51,12 +53,13 @@ CREATE TABLE IF NOT EXISTS `code_security_decisions` (
   `repository` STRING COMMENT 'The repository: web-gateway, checkout, payments, ci-tools or storefront-legacy (archived)',
   `cve_id` STRING COMMENT 'The CVE, fictional: CVE-2026-4xxxx',
   `cvss_score` DOUBLE COMMENT 'CVSS score, 9.0 or more, as in critical_cves',
-  `action` STRING NOT NULL COMMENT 'The security agent decision: PATCH or DISMISS, or INVALID when the call failed or the answer did not parse',
+  `action` STRING NOT NULL COMMENT 'The security agent decision: PATCH or DISMISS, or INVALID_CHECK_SECURITY_AGENT_OUTPUT when the call failed or the answer did not parse',
   `reason` STRING COMMENT 'The security agent explanation, one or two sentences',
   `patch_status` STRING NOT NULL COMMENT 'PATCHED for a PATCH that came back with a commit, FAILED for a PATCH without one, N/A otherwise; worked out by lab 6.4, not the agent',
   `commit_sha` STRING COMMENT 'The commit the patch agent answered with, 7 hex digits; null unless parsed',
   `patch_started_at` TIMESTAMP(3) COMMENT 'When the patch agent started, from its reply; null unless parsed',
   `patch_finished_at` TIMESTAMP(3) COMMENT 'When the patch agent finished, from its reply; null unless parsed',
+  `agent_input` STRING COMMENT 'The JSON object the security agent was given, as the INSERT passed it to AI_RUN_AGENT',
   `raw_response` STRING COMMENT 'The full security agent answer, kept for debugging when parsing returns null',
   WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND,
   PRIMARY KEY (`event_time`, `finding_id`) NOT ENFORCED

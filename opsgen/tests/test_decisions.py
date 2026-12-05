@@ -51,6 +51,7 @@ DECISIONS_SCHEMA = json.dumps({
         {"name": "action", "type": "string"},
         {"name": "target", "type": ["null", "string"], "default": None},
         {"name": "reason", "type": ["null", "string"], "default": None},
+        {"name": "agent_input", "type": ["null", "string"], "default": None},
         {"name": "raw_response", "type": ["null", "string"], "default": None},
     ],
 })  # fmt: skip

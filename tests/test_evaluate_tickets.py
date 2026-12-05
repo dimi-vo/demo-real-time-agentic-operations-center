@@ -22,6 +22,11 @@ from scripts.evaluation.tickets import (
 
 T0 = 1_800_000_000.0
 HIGH, LOW = "HIGH", "LOW"
+# What each lab INSERT writes for a failed call or an answer it can't use (D-093). A record holding
+# it, or any other value outside the agent's answers, reads as INVALID.
+P1_INVALID = "INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT"
+NON_P1_INVALID = "INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT"
+RESPONDER_INVALID = "INVALID_CHECK_TICKET_RESPONDER_OUTPUT"
 
 
 def _id(n: int) -> str:
@@ -246,7 +251,7 @@ def test_were_a_ticket_to_have_two_rows_the_latest_written_would_count():
 def test_from_record_reads_a_checkout_decisions_row_and_its_kafka_timestamp():
     """The table's seven columns (D-073) and the time the record was written, which is when the
     responder answered. The table never holds a null action; one read as null counts as INVALID,
-    as on the ops wall."""
+    as on the ops wall, and so does any other value outside the responder's three (D-093)."""
     d = TicketDecision.from_record({
         "event_time": "2027-01-15T12:00:03.000Z", "ticket_id": "ZD-48215", "source": "ZENDESK",
         "subject": "Checkout is down", "action": " scale_out ", "reason": "Sale traffic.",
@@ -258,6 +263,38 @@ def test_from_record_reads_a_checkout_decisions_row_and_its_kafka_timestamp():
     assert d.written_at - d.event_time == 9.5
     bare = TicketDecision.from_record({"event_time": "2027-01-15T12:00:03Z", "ticket_id": "ZD-48216", "action": None})
     assert bare.action == INVALID and bare.written_at is None  # and read without a Kafka timestamp
+
+
+@pytest.mark.parametrize("action", [RESPONDER_INVALID, "MAYBE", "OBSERVE", "", "   "])
+def test_a_ticket_decision_outside_the_responders_three_reads_invalid_and_counts_as_invalid(action):
+    """D-093: the lab's own INVALID_CHECK_TICKET_RESPONDER_OUTPUT, a word a team's own INSERT might
+    write, a metric agent's OBSERVE and a blank alike: evaluate tests the responder's answers, never
+    one value, and counts them in its INVALID count."""
+    d = TicketDecision.from_record({"event_time": iso(T0), "ticket_id": _id(0), "action": action})
+    assert d.action == INVALID
+    rep = _score([(HIGH, HIGH, ROLLBACK)], decisions=[d])
+    assert (len(rep.answered), rep.right_actions, rep.invalid_actions) == (1, 0, 1)
+
+
+@pytest.mark.parametrize(
+    ("priority", "severity"),
+    [
+        ("P1", P1_INVALID),
+        ("P2", NON_P1_INVALID),
+        ("P1", "MAYBE"),
+        ("P3", "MEDIUM"),
+        ("P1", ""),
+        ("P2", None),
+    ],
+)
+def test_a_verdict_outside_high_and_low_reads_invalid_and_counts_in_the_invalid_column(priority, severity):
+    """D-093: either lane's own invalid value, any other word and a blank read as INVALID, so the
+    lane's matrix counts them in its INVALID column and its invalid count, as wrong verdicts."""
+    v = Verdict.from_record({"event_time": iso(T0), "ticket_id": _id(0), "priority": priority, "severity": severity})
+    assert v.severity == INVALID
+    rep = score_tickets(TicketTables([_ticket(0, priority)], [], [v], [v], [], []), T0, T0 + 10_000)
+    lane = rep.p1 if priority == "P1" else rep.non_p1
+    assert (lane.matrix[(LOW, INVALID)], lane.invalid, lane.classified_right) == (1, 1, 0)
 
 
 def test_an_answer_to_a_really_low_ticket_called_high_is_unexpected_not_scored():
@@ -644,7 +681,8 @@ def test_the_ticket_tables_dump_and_score_the_same_offline(monkeypatch, capsys, 
 
 
 def test_details_lists_every_wrong_verdict_and_wrong_action_with_the_raw_response(monkeypatch, capsys):
-    tables = _run_tables({n: INVALID for n in range(10, 20)})  # the ten really-LOW P1s: 11 wrong verdicts with ticket 0
+    # The ten really-LOW P1s, each with the P1 lane's own invalid value (D-093): 11 wrong verdicts with ticket 0
+    tables = _run_tables({n: P1_INVALID for n in range(10, 20)})
     for rec in tables["ticket_verdicts"][10:20]:
         rec["raw_response"] = "I cannot tell."
     [one] = [d for d in tables["checkout_decisions"] if d["ticket_id"] == _id(1)]

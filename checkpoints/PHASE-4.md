@@ -87,7 +87,8 @@ No workarounds in code.
   the three output lines in order (and that the dropped ones are really gone), one
   example per allowed action, the allowed actions equal to the scorer's set and no
   acceptance of the other agent's actions, no apostrophe inside a prompt literal, the
-  filter below the `LATERAL` join, the latest-offset hint, `INVALID` on failure, mutually
+  filter below the `LATERAL` join, the latest-offset hint, `INVALID` on failure (since D-093
+  the agent's own `INVALID_CHECK_<AGENT>_OUTPUT`), mutually
   exclusive routing, and the 8 table columns in order against both positional INSERTs.
 - `tests/test_evaluate_decisions.py`: the scoring rules of D-032.
 - The decision half of `evaluate` rendered end to end against a synthetic run
@@ -156,8 +157,9 @@ remaining steps below are unchanged.
 **What failure looks like:**
 - the INSERT fails immediately: usually the `AI_RUN_AGENT` argument form (D-033) or a
   column-order mismatch — send me the exception text;
-- `action = 'INVALID'` on every row: the model isn't answering, or it isn't following the
-  output format — `raw_response` shows which;
+- `action = 'INVALID_CHECK_RELEASE_AGENT_OUTPUT'` (or `INVALID_CHECK_HEALTH_AGENT_OUTPUT`) on
+  every row: the model isn't answering, or it isn't following the output format — `raw_response`
+  shows which;
 - decisions appear for ordinary windows: the filter was pushed above the `LATERAL` join,
   which would make every window an LLM call. Stop the statements and tell me.
 

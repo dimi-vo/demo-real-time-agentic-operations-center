@@ -8,22 +8,23 @@
 -- others, so it exists before section 5. Lab 5.1's two INSERTs write it, one per SLA lane
 -- (D-089): the P1 classifier's answer for each P1 ticket, and the non-P1 classifier's for each
 -- P2 and P3, one row per ticket. Lab 5.2's router reads it and sends each verdict on, the HIGH
--- and INVALID ones to ticket_triage and the LOW ones to ticket_backlog. ops-wall and
+-- and the invalid ones to ticket_triage and the LOW ones to ticket_backlog. ops-wall and
 -- `uv run evaluate` read it too. (D-050, D-068, D-089)
 --
 -- One table for both lanes, written once per ticket, and routed afterwards: an INSERT has one
 -- target, so routing inside the classifiers' INSERTs would take a second model call per
 -- ticket (08_insert_ticket_triage_and_backlog.sql says why).
 --
--- The seven ticket columns come first, copied from support_tickets, so the router and the
--- responder read one table without a join; priority tells which classifier wrote the row.
--- Then the verdict: severity is HIGH or LOW when the call succeeded and the answer parsed to
--- one of them, and INVALID otherwise (never null, like checkout_decisions.action, so the router
--- puts every verdict in exactly one queue); reason is the classifier's explanation, which lab
--- 5.3 passes on to the responder; raw_response keeps the full answer. Nothing here says what
--- the ticket really is: a truly HIGH one is in answer_key (D-076), which no agent reads. A
--- ticket here twice means a lane's filter leaks, so both classifiers judged it, or an INSERT
--- ran twice.
+-- The seven ticket columns come first, copied from support_tickets, so the router and the responder
+-- read one table without a join; priority tells which classifier wrote the row. Then the verdict:
+-- severity is HIGH or LOW when the call succeeded and the answer parsed to one of them, and
+-- otherwise the lane's own invalid value, INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT or
+-- INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT (D-093); never null, like
+-- checkout_decisions.action, so the router puts every verdict in exactly one queue; reason is the
+-- classifier's explanation, which lab 5.3 passes on to the responder; raw_response keeps the full
+-- answer. Nothing here says what the ticket really is: a truly HIGH one is in answer_key (D-076),
+-- which no agent reads. A ticket here twice means a lane's filter leaks, so both classifiers judged
+-- it, or an INSERT ran twice.
 --
 -- The same options as support_tickets, 5 s watermark included. Read-uncommitted matters here:
 -- Flink commits its sink transactions about once a minute, so a committed reader of this
@@ -41,7 +42,7 @@ CREATE TABLE IF NOT EXISTS `ticket_verdicts` (
   `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it: lab 5.1 writes the P1 rows from its P1 lane and the others from its non-P1 lane',
   `subject` STRING COMMENT 'The ticket subject line',
   `description` STRING COMMENT 'The ticket text: one to three sentences in English',
-  `severity` STRING NOT NULL COMMENT 'The classifier verdict: HIGH or LOW, or INVALID when the call failed or the answer did not parse',
+  `severity` STRING NOT NULL COMMENT 'The classifier verdict: HIGH or LOW, or INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT or INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT, by lane, when the call failed or the answer did not parse',
   `reason` STRING COMMENT 'The classifier explanation, one or two sentences; lab 5.3 passes it to the responder',
   `raw_response` STRING COMMENT 'The full classifier answer, kept for debugging when parsing returns null',
   WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
@@ -210,7 +211,7 @@ WITH (
 -- and so does starting it again after a stop.
 --
 -- Every verdict is written, LOW ones included, so the ops wall and `uv run evaluate` see each
--- one, not only the tickets that go on. The router (5.2) then sends the HIGH and INVALID
+-- one, not only the tickets that go on. The router (5.2) then sends the HIGH and the invalid
 -- verdicts to ticket_triage and the LOW ones to ticket_backlog. The seven ticket columns are
 -- copied as they came, so the router and the responder read one table without a join.
 --
@@ -224,8 +225,9 @@ WITH (
 -- fence once, and the SELECT above it reads severity and reason with JSON_VALUE, the severity
 -- upper-cased and trimmed, the reason trimmed, and is_valid, which says the call succeeded and the
 -- answer is one JSON object and nothing else. The outer SELECT only decides: severity is the
--- parsed severity when is_valid and it is HIGH or LOW, and INVALID otherwise (a failed call, or
--- an answer with any other text around the object), so it is never null. raw_response always keeps the full answer.
+-- parsed severity when is_valid and it is HIGH or LOW, and INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT
+-- otherwise (a failed call, or an answer with any other text around the object), so it is never
+-- null; the value names this lane's agent (D-093). raw_response always keeps the full answer.
 --
 -- Running it twice classifies every P1 twice. To start clean, run `uv run reset`: it deletes
 -- every lab statement and drops the agents, so run 5.1.0 to 5.3.1 again in the order of their
@@ -235,7 +237,7 @@ SELECT
   `event_time`, `ticket_id`, `source`, `service_name`, `priority`, `subject`, `description`,
   CASE
     WHEN `is_valid` AND `severity` IN ('HIGH', 'LOW') THEN `severity`
-    ELSE 'INVALID'
+    ELSE 'INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT'
   END,
   `reason`,
   `raw_response`
@@ -301,8 +303,9 @@ FROM (
 -- JSON_OBJECT, a null column as JSON null; a ```json code fence is stripped and the answer parsed
 -- once, with JSON_VALUE (D-092);
 -- severity is the parsed severity when the call succeeded, the answer is one JSON object and
--- nothing else, and its severity is HIGH or LOW, and INVALID otherwise, so it is never null;
--- raw_response always keeps the full answer.
+-- nothing else, and its severity is HIGH or LOW, and INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT
+-- otherwise, this lane's own value (D-093), so it is never null; raw_response always keeps the
+-- full answer.
 --
 -- Running it twice classifies every P2 and P3 twice. To start clean, run `uv run reset`: it
 -- deletes every lab statement and drops the agents, so run 5.1.0 to 5.3.1 again in the order
@@ -312,7 +315,7 @@ SELECT
   `event_time`, `ticket_id`, `source`, `service_name`, `priority`, `subject`, `description`,
   CASE
     WHEN `is_valid` AND `severity` IN ('HIGH', 'LOW') THEN `severity`
-    ELSE 'INVALID'
+    ELSE 'INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT'
   END,
   `reason`,
   `raw_response`
@@ -349,7 +352,7 @@ FROM (
 -- ============================================================
 -- sql/checkout/06_create_table_ticket_triage.sql
 -- ============================================================
--- Output table: ticket_triage (the verdicts that need a look, HIGH or INVALID, append-only)
+-- Output table: ticket_triage (the verdicts that need a look, HIGH or invalid, append-only)
 --
 -- SINGLE SOURCE OF TRUTH for the ticket_triage schema. The platform team's Terraform
 -- (platform-team/modules/workshop_stack/statements.tf) creates this table together with the
@@ -359,16 +362,18 @@ FROM (
 -- its decision to checkout_decisions. ops-wall and `uv run evaluate` read it too. (D-050, D-068,
 -- D-073, D-089)
 --
--- The queue people and the responder watch. HIGH is a real outage by a classifier's reading;
--- INVALID, a call that failed or an answer that did not parse, comes here too, to fail safe: it
--- might be a real outage, so it belongs where someone looks, not in ticket_backlog, where the
--- router sends the LOW verdicts. The responder skips the INVALID rows (5.3 filters on HIGH).
+-- The queue people and the responder watch. HIGH is a real outage by a classifier's reading; an
+-- invalid verdict, a call that failed or an answer that did not parse, comes here too, to fail
+-- safe: it might be a real outage, so it belongs where someone looks, not in ticket_backlog, where
+-- the router sends the LOW verdicts. Its severity names the lane's classifier,
+-- INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT or INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT
+-- (D-093). The responder skips the invalid rows (5.3 filters on HIGH).
 --
--- The columns are ticket_verdicts', copied as they are: the seven ticket columns, so the
--- responder reads one table without a join, then the verdict: severity, HIGH or INVALID here,
--- never null (like checkout_decisions.action); reason, the classifier's explanation, which lab
--- 5.3 passes on to the responder; raw_response, the full answer. Nothing here says what the
--- ticket really is: a truly HIGH one is in answer_key (D-076), which no agent reads.
+-- The columns are ticket_verdicts', copied as they are: the seven ticket columns, so the responder
+-- reads one table without a join, then the verdict: severity, HIGH or a lane's invalid value here,
+-- never null (like checkout_decisions.action); reason, the classifier's explanation, which lab 5.3
+-- passes on to the responder; raw_response, the full answer. Nothing here says what the ticket
+-- really is: a truly HIGH one is in answer_key (D-076), which no agent reads.
 --
 -- The same options as ticket_verdicts, 5 s watermark included. Read-uncommitted matters here
 -- too: a committed reader would see each verdict up to a minute late, and the responder would
@@ -385,7 +390,7 @@ CREATE TABLE IF NOT EXISTS `ticket_triage` (
   `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it, copied from ticket_verdicts',
   `subject` STRING COMMENT 'The ticket subject line',
   `description` STRING COMMENT 'The ticket text: one to three sentences in English',
-  `severity` STRING NOT NULL COMMENT 'The classifier verdict: HIGH, or INVALID when the call failed or the answer did not parse; lab 5.2 routes LOW to ticket_backlog',
+  `severity` STRING NOT NULL COMMENT 'The classifier verdict: HIGH, or INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT or INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT, by lane, when the call failed or the answer did not parse; lab 5.2 routes LOW to ticket_backlog',
   `reason` STRING COMMENT 'The classifier explanation, one or two sentences; lab 5.3 passes it to the responder',
   `raw_response` STRING COMMENT 'The full classifier answer, kept for debugging when parsing returns null',
   WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
@@ -452,7 +457,7 @@ WITH (
 -- ============================================================
 -- sql/checkout/08_insert_ticket_triage_and_backlog.sql
 -- ============================================================
--- 5.2 Route the verdicts: HIGH and INVALID to ticket_triage, LOW to ticket_backlog.
+-- 5.2 Route the verdicts: HIGH and invalid to ticket_triage, LOW to ticket_backlog.
 -- Both classifiers write every verdict to ticket_verdicts (lab 5.1's P1 lane and its non-P1
 -- lane), and this statement splits them into two queues: ticket_triage, which people and the
 -- responder (5.3) watch, and ticket_backlog, which can wait. It calls no model.
@@ -465,10 +470,10 @@ WITH (
 -- written once, and routed here afterwards. It is also the example in Confluent's statement-set
 -- documentation.
 --
--- INVALID goes to triage to fail safe: a call that failed, on what might be a real outage,
--- lands in the queue that people and the responder watch, not in the backlog. The responder
--- still answers only the HIGH rows: 5.3's INSERT filters on HIGH, so it spends no call on an
--- INVALID one.
+-- An invalid verdict, a classifier's INVALID_CHECK_..._OUTPUT value (D-093), goes to triage to
+-- fail safe: a call that failed, on what might be a real outage, lands in the queue that people
+-- and the responder watch, not in the backlog. The responder still answers only the HIGH rows:
+-- 5.3's INSERT filters on HIGH, so it spends no call on an invalid one.
 --
 -- This is the repo's first statement set: EXECUTE STATEMENT SET runs its INSERTs as one
 -- statement and one Flink job. Both legs start, stop, fail and restart together, from the same
@@ -586,14 +591,18 @@ WITH (
 -- the two kinds of row apart. The security agent got its own code_security_decisions for the
 -- same reason (D-070).
 --
--- The ticket comes first, copied from ticket_triage: enough to say which ticket, from where,
--- about what, without a join. Not service_name (always checkout), and not the priority, the
--- description or the classifier's reason, which ticket_triage holds for the same ticket_id: the
--- ops wall and `uv run evaluate` know each ticket's priority from support_tickets (D-089). Then the decision: action is ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM when the
--- call succeeded and the answer parsed to one of them, and INVALID otherwise (never null, like
--- ticket_triage.severity); reason is the responder's explanation; raw_response keeps the full
--- answer. Nothing here says what the ticket really called for: that is in answer_key (D-076),
--- which no agent reads.
+-- The ticket comes first, copied from ticket_triage: enough to say which ticket, from where, about
+-- what, without a join. Not service_name (always checkout), and not the priority, the description
+-- or the classifier's reason as columns, which ticket_triage holds for the same ticket_id: the ops
+-- wall and `uv run evaluate` know each ticket's priority from support_tickets (D-089). Then the
+-- decision: action is ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM when the call succeeded and the
+-- answer parsed to one of them, and INVALID_CHECK_TICKET_RESPONDER_OUTPUT otherwise (D-093; never
+-- null, like ticket_triage.severity); reason is the responder's explanation; agent_input is the
+-- JSON object the responder was given, exactly as lab 5.3 handed it to AI_RUN_AGENT, the priority,
+-- the description and the classifier's reason among its keys (D-093); raw_response keeps the full
+-- answer. agent_input may be null: an INSERT is positional, so a team's own INSERT must give the
+-- column a value, but NULL will do. Nothing here says what the ticket really called for: that is
+-- in answer_key (D-076), which no agent reads.
 --
 -- No Real-Time Context Engine, unlike code_security_decisions: nothing asks about the ticket
 -- decisions over MCP, so Terraform turns none on for this topic (D-073).
@@ -627,8 +636,9 @@ CREATE TABLE IF NOT EXISTS `checkout_decisions` (
   `ticket_id` STRING COMMENT 'The ticket id in its source: ZD-48215 for Zendesk, INC0041872 for ServiceNow',
   `source` STRING COMMENT 'Where the ticket was filed: ZENDESK or SERVICENOW',
   `subject` STRING COMMENT 'The ticket subject line',
-  `action` STRING NOT NULL COMMENT 'The responder decision: ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM, or INVALID when the call failed or the answer did not parse',
+  `action` STRING NOT NULL COMMENT 'The responder decision: ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM, or INVALID_CHECK_TICKET_RESPONDER_OUTPUT when the call failed or the answer did not parse',
   `reason` STRING COMMENT 'The responder explanation, one or two sentences',
+  `agent_input` STRING COMMENT 'The JSON object the responder was given, as the INSERT passed it to AI_RUN_AGENT',
   `raw_response` STRING COMMENT 'The full responder answer, kept for debugging when parsing returns null',
   WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND,
   PRIMARY KEY (`event_time`, `ticket_id`) NOT ENFORCED
@@ -650,12 +660,15 @@ WITH (
 -- 5.3 Every HIGH verdict to the ticket responder, and its recommendation into
 -- checkout_decisions.
 --
+-- If a decision looks wrong: `uv run debug-agent --use-case checkout` (D-093).
+--
 -- The filter on HIGH lives here, in a derived table below the LATERAL join, the way
 -- web-gateway/05_insert_web_gateway_decisions.sql reads error_status = 'HIGH'. Lab 5.2's router
--- writes the HIGH and the INVALID verdicts to ticket_triage: INVALID goes there to fail safe, for
--- people to look at, but a failed classifier call gives the responder nothing to start from. So the
--- responder is called once per HIGH ticket, from both lanes, at any priority: about 0.6 a minute
--- for the P1s, and about 0.3 more for the P2 and P3 outages from the non-P1 lane. A customer
+-- writes the HIGH and the invalid verdicts to ticket_triage: an invalid one (a classifier's
+-- INVALID_CHECK_..._OUTPUT value, D-093) goes there to fail safe, for people to look at, but a
+-- failed classifier call gives the responder nothing to start from. So the responder is called
+-- once per HIGH ticket, from both lanes, at any priority: about 0.6 a minute for the P1s, and
+-- about 0.3 more for the P2 and P3 outages from the non-P1 lane. A customer
 -- shouting about a discount code stops at the classifier, in ticket_backlog.
 --
 -- It reads ticket_triage from the earliest offset (D-071), so the HIGH verdicts written before
@@ -664,10 +677,11 @@ WITH (
 --
 -- checkout_decisions is the responder's own table (D-073): one decisions table per use case,
 -- shaped by its input. Each row is the ticket as ticket_triage has it, its event_time, id,
--- source and subject, then the decision. D-068 had this INSERT write the table the two 4.3
--- INSERTs then shared, where a ticket decision had to fake their shape: the ticket's
--- time as a window end, an agent and a trigger that never changed, and a target that was
--- always null, because there is never a version or a replica count to give.
+-- source and subject, then the decision, what the responder was given and its full answer.
+-- D-068 had this INSERT write the table the two 4.3 INSERTs then shared, where a ticket
+-- decision had to fake their shape: the ticket's time as a window end, an agent and a trigger
+-- that never changed, and a target that was always null, because there is never a version or a
+-- replica count to give.
 --
 -- The ops wall and `uv run evaluate` read it; ops-sim never does. A correct metric decision
 -- resolves its incident (D-065), but a ticket is about checkout, which never has an incident,
@@ -681,13 +695,20 @@ WITH (
 -- reason it could take for its own. A null column, such as the reason of a classifier answer that
 -- had none, goes in as JSON null (JSON_OBJECT's default, NULL ON NULL).
 --
+-- The object is built once, in the derived table with the HIGH filter, as its column
+-- agent_input, next to the ticket's event_time, id, source and subject, the only other columns
+-- the levels above need (named, not added to a SELECT *). The LATERAL join hands that column to
+-- AI_RUN_AGENT, and the levels above carry it unchanged into checkout_decisions' agent_input, so
+-- each decision records exactly what the responder was given (D-093).
+--
 -- The agent answers one JSON object too (D-092), and the inner SELECT parses it once, as the 4.3
 -- INSERTs do (see web-gateway/05_insert_web_gateway_decisions.sql): action and reason read with
 -- JSON_VALUE, after the innermost SELECT has stripped a ```json code fence once, the action
 -- upper-cased and trimmed, the reason trimmed, and is_valid, which says the call succeeded and the
 -- answer is one JSON object and nothing else. The outer SELECT only decides: action is the parsed
--- action when is_valid and it is one of the three actions, and INVALID otherwise (a failed call,
--- or an answer with any other text around the object), so it is never null. raw_response always keeps the full answer.
+-- action when is_valid and it is one of the three actions, and INVALID_CHECK_TICKET_RESPONDER_OUTPUT
+-- otherwise (a failed call, or an answer with any other text around the object; D-093), so it is
+-- never null. raw_response always keeps the full answer.
 INSERT INTO `checkout_decisions`
 SELECT
   `event_time`,
@@ -696,9 +717,10 @@ SELECT
   `subject`,
   CASE
     WHEN `is_valid` AND `action` IN ('ROLLBACK', 'SCALE_OUT', 'INVESTIGATE_UPSTREAM') THEN `action`
-    ELSE 'INVALID'
+    ELSE 'INVALID_CHECK_TICKET_RESPONDER_OUTPUT'
   END,
   `reason`,
+  `agent_input`,
   `raw_response`
 FROM (
   SELECT
@@ -706,27 +728,33 @@ FROM (
     UPPER(TRIM(JSON_VALUE(r.`answer`, '$.action'))) AS `action`,
     TRIM(JSON_VALUE(r.`answer`, '$.reason')) AS `reason`,
     (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
+    r.`agent_input`,
     r.`agent_response` AS `raw_response`
   FROM (
     SELECT
-      tr.`event_time`, tr.`ticket_id`, tr.`source`, tr.`subject`,
+      tr.`event_time`, tr.`ticket_id`, tr.`source`, tr.`subject`, tr.`agent_input`,
       a.`agent_status`, a.`agent_response`,
       REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
     FROM (
-      SELECT *
+      SELECT
+        `event_time`,
+        `ticket_id`,
+        `source`,
+        `subject`,
+        JSON_OBJECT(
+          KEY 'ticket_id' VALUE `ticket_id`,
+          KEY 'source' VALUE `source`,
+          KEY 'priority' VALUE `priority`,
+          KEY 'subject' VALUE `subject`,
+          KEY 'description' VALUE `description`,
+          KEY 'classifier_said' VALUE `reason`
+        ) AS `agent_input`
       FROM `ticket_triage` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
       WHERE `severity` = 'HIGH'
     ) tr,
     LATERAL TABLE(AI_RUN_AGENT(
       'ticket_responder',
-      JSON_OBJECT(
-        KEY 'ticket_id' VALUE tr.`ticket_id`,
-        KEY 'source' VALUE tr.`source`,
-        KEY 'priority' VALUE tr.`priority`,
-        KEY 'subject' VALUE tr.`subject`,
-        KEY 'description' VALUE tr.`description`,
-        KEY 'classifier_said' VALUE tr.`reason`
-      )
+      tr.`agent_input`
     )) AS a(`agent_status`, `agent_response`)
   ) r
 ) p;
@@ -1067,16 +1095,18 @@ WITH (
 -- tool). ops-wall reads it. (D-050, D-070, D-091)
 --
 -- The finding comes first, copied from critical_cves: enough to say which finding in which
--- repository, without a join. Then the decision: action is PATCH or DISMISS when the call
--- succeeded and the answer, one JSON object (D-092), says one of them, and INVALID otherwise
--- (never null, like ticket_triage.severity); reason is the security agent's explanation. Then
--- the patch: patch_status is PATCHED for a PATCH whose patch holds a commit, FAILED for a
--- PATCH without one, and N/A otherwise (never null; lab 6.4 works it out, so the agent is
--- never asked to invent a commit). commit_sha and the patch's start and finish are read out
--- of the patch agent's JSON reply, which the security agent puts unchanged as the patch of
--- its answer, and are null unless they are there and parse. raw_response keeps the full
--- answer. Nothing here says what the finding really called for: that is in answer_key
--- (D-076), which no agent reads.
+-- repository, without a join. Then the decision: action is PATCH or DISMISS when the call succeeded
+-- and the answer, one JSON object (D-092), says one of them, and
+-- INVALID_CHECK_SECURITY_AGENT_OUTPUT otherwise (D-093; never null, like ticket_triage.severity);
+-- reason is the security agent's explanation. Then the patch: patch_status is PATCHED for a PATCH
+-- whose patch holds a commit, FAILED for a PATCH without one, and N/A otherwise (never null; lab
+-- 6.4 works it out, so the agent is never asked to invent a commit). commit_sha and the patch's
+-- start and finish are read out of the patch agent's JSON reply, which the security agent puts
+-- unchanged as the patch of its answer, and are null unless they are there and parse. Last come
+-- agent_input, the JSON object the security agent was given, exactly as lab 6.4 handed it to
+-- AI_RUN_AGENT (D-093), and raw_response, the full answer. agent_input may be null: an INSERT is
+-- positional, so a team's own INSERT must give the column a value, but NULL will do. Nothing here
+-- says what the finding really called for: that is in answer_key (D-076), which no agent reads.
 --
 -- An upsert table, keyed by its two leading columns, event_time and finding_id (D-076): one
 -- decision per finding, and the finding's own event_time never changes, so running lab 6.4 a
@@ -1108,12 +1138,13 @@ CREATE TABLE IF NOT EXISTS `code_security_decisions` (
   `repository` STRING COMMENT 'The repository: web-gateway, checkout, payments, ci-tools or storefront-legacy (archived)',
   `cve_id` STRING COMMENT 'The CVE, fictional: CVE-2026-4xxxx',
   `cvss_score` DOUBLE COMMENT 'CVSS score, 9.0 or more, as in critical_cves',
-  `action` STRING NOT NULL COMMENT 'The security agent decision: PATCH or DISMISS, or INVALID when the call failed or the answer did not parse',
+  `action` STRING NOT NULL COMMENT 'The security agent decision: PATCH or DISMISS, or INVALID_CHECK_SECURITY_AGENT_OUTPUT when the call failed or the answer did not parse',
   `reason` STRING COMMENT 'The security agent explanation, one or two sentences',
   `patch_status` STRING NOT NULL COMMENT 'PATCHED for a PATCH that came back with a commit, FAILED for a PATCH without one, N/A otherwise; worked out by lab 6.4, not the agent',
   `commit_sha` STRING COMMENT 'The commit the patch agent answered with, 7 hex digits; null unless parsed',
   `patch_started_at` TIMESTAMP(3) COMMENT 'When the patch agent started, from its reply; null unless parsed',
   `patch_finished_at` TIMESTAMP(3) COMMENT 'When the patch agent finished, from its reply; null unless parsed',
+  `agent_input` STRING COMMENT 'The JSON object the security agent was given, as the INSERT passed it to AI_RUN_AGENT',
   `raw_response` STRING COMMENT 'The full security agent answer, kept for debugging when parsing returns null',
   WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND,
   PRIMARY KEY (`event_time`, `finding_id`) NOT ENFORCED
@@ -1133,6 +1164,8 @@ WITH (
 -- sql/code-security/09_insert_code_security_decisions.sql
 -- ============================================================
 -- 6.4 Every critical finding to the security agent, and its decision into code_security_decisions.
+--
+-- If a decision looks wrong: `uv run debug-agent --use-case code-security` (D-093).
 --
 -- It reads critical_cves, lab 6.1's output, from the earliest offset (D-071). Every row is one
 -- call to the security agent, which calls the model, and for a PATCH the patch agent on your
@@ -1156,6 +1189,12 @@ WITH (
 -- gets a finding, and the score as a JSON number: 6.1 copies only scores of 9.0 and above, never
 -- a null one.
 --
+-- The object is built once, in the derived table that reads critical_cves, as its column
+-- agent_input, next to the finding's time, id, repository, CVE and score, the only other columns
+-- the levels above need (named, not added to a SELECT *). The LATERAL join hands that column to
+-- AI_RUN_AGENT, and the levels above carry it unchanged into code_security_decisions'
+-- agent_input, so each decision records exactly what the security agent was given (D-093).
+--
 -- The agent answers one JSON object too (D-092), and the inner SELECT parses it once: each field
 -- read with JSON_VALUE straight on the answer, the action upper-cased and trimmed, the reason
 -- trimmed, and the commit and the patch's start and finish from patch, where the agent puts the
@@ -1166,14 +1205,15 @@ WITH (
 -- INSERTs do. is_valid says the call succeeded and the stripped answer is one JSON object and
 -- nothing else: an answer with any other text around the object is not, and goes the way of a
 -- failed call. The outer SELECT only decides and converts: action is
--- the parsed action when is_valid and it is PATCH or DISMISS, and INVALID otherwise, so it is
--- never null. raw_response always keeps the full answer.
+-- the parsed action when is_valid and it is PATCH or DISMISS, and INVALID_CHECK_SECURITY_AGENT_OUTPUT
+-- otherwise (D-093), so it is never null. raw_response always keeps the full answer.
 --
 -- patch_status is worked out here, not by the agent: PATCHED for a valid PATCH whose patch holds
 -- a commit, FAILED for any other valid PATCH (the call failed and patch says why in its error, or
 -- the reply was not copied whole), and N/A otherwise. So the agent is never asked whether the
 -- patch worked, and never has to invent a commit. When patch-agent is stopped, the call fails at
--- its agent card and the answer is Flink's error, which is no JSON: INVALID, and N/A.
+-- its agent card and the answer is Flink's error, which is no JSON: INVALID_CHECK_SECURITY_AGENT_OUTPUT,
+-- and N/A.
 --
 -- Time zones: event_time is a TIMESTAMP(3), a date and time with no zone. ops-sim writes it as
 -- epoch milliseconds, so it holds the UTC time, and the ops wall reads it as UTC. The patch
@@ -1194,7 +1234,7 @@ SELECT
   `event_time`, `finding_id`, `repository`, `cve_id`, `cvss_score`,
   CASE
     WHEN `is_valid` AND `action` IN ('PATCH', 'DISMISS') THEN `action`
-    ELSE 'INVALID'
+    ELSE 'INVALID_CHECK_SECURITY_AGENT_OUTPUT'
   END,
   `reason`,
   CASE
@@ -1205,6 +1245,7 @@ SELECT
   `commit_sha`,
   TO_TIMESTAMP(`patch_started_at`, 'yyyy-MM-dd''T''HH:mm:ss.SSS''Z'''),
   TO_TIMESTAMP(`patch_finished_at`, 'yyyy-MM-dd''T''HH:mm:ss.SSS''Z'''),
+  `agent_input`,
   `raw_response`
 FROM (
   SELECT
@@ -1215,28 +1256,35 @@ FROM (
     JSON_VALUE(r.`answer`, '$.patch.started_at') AS `patch_started_at`,
     JSON_VALUE(r.`answer`, '$.patch.finished_at') AS `patch_finished_at`,
     (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
+    r.`agent_input`,
     r.`agent_response` AS `raw_response`
   FROM (
     SELECT
-      f.`event_time`, f.`finding_id`, f.`repository`, f.`cve_id`, f.`cvss_score`,
+      f.`event_time`, f.`finding_id`, f.`repository`, f.`cve_id`, f.`cvss_score`, f.`agent_input`,
       a.`agent_status`, a.`agent_response`,
       REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
     FROM (
-      SELECT *
+      SELECT
+        `event_time`,
+        `finding_id`,
+        `repository`,
+        `cve_id`,
+        `cvss_score`,
+        JSON_OBJECT(
+          KEY 'finding_id' VALUE `finding_id`,
+          KEY 'repository' VALUE `repository`,
+          KEY 'cve_id' VALUE `cve_id`,
+          KEY 'cvss_score' VALUE `cvss_score`,
+          KEY 'package' VALUE `package`,
+          KEY 'installed_version' VALUE `installed_version`,
+          KEY 'fixed_version' VALUE `fixed_version`,
+          KEY 'scanner_said' VALUE `finding`
+        ) AS `agent_input`
       FROM `critical_cves` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
     ) f,
     LATERAL TABLE(AI_RUN_AGENT(
       'security_agent',
-      JSON_OBJECT(
-        KEY 'finding_id' VALUE f.`finding_id`,
-        KEY 'repository' VALUE f.`repository`,
-        KEY 'cve_id' VALUE f.`cve_id`,
-        KEY 'cvss_score' VALUE f.`cvss_score`,
-        KEY 'package' VALUE f.`package`,
-        KEY 'installed_version' VALUE f.`installed_version`,
-        KEY 'fixed_version' VALUE f.`fixed_version`,
-        KEY 'scanner_said' VALUE f.`finding`
-      )
+      f.`agent_input`
     )) AS a(`agent_status`, `agent_response`)
   ) r
 ) p;
@@ -1676,10 +1724,13 @@ WITH (
 -- progress statement read them as one, so agent_name, trigger and service_name stay, though the
 -- agent and the service are the same on every row here.
 --
--- Deliberately small (D-034): what happened, who answered, what to do. Everything the
--- agent was told is already in `service_health` for the same (service_name, window_end), so
--- the dashboard and `uv run evaluate` join it there instead of storing it twice. Only a
--- ROLLBACK carries a target.
+-- Deliberately small (D-034): what happened, who answered, what to do. Only a ROLLBACK
+-- carries a target. The columns the agent read stay in `service_health` for the same
+-- (service_name, window_end), where the dashboard and `uv run evaluate` join them, but the JSON
+-- object built from them is kept here too, as agent_input, just before raw_response: exactly
+-- what lab 4.3 handed AI_RUN_AGENT, so a decision can be read next to what its agent was given
+-- (D-093). It may be null: an INSERT is positional, so a team's own INSERT must give the column
+-- a value, but NULL will do.
 --
 -- `trigger` and `action` are quoted because they are reserved words in Flink SQL.
 --
@@ -1707,9 +1758,10 @@ CREATE TABLE IF NOT EXISTS `payments_decisions` (
   `service_name` STRING NOT NULL,
   `agent_name` STRING NOT NULL COMMENT 'health_agent',
   `trigger` STRING NOT NULL COMMENT 'LATENCY_HIGH, TRAFFIC_HIGH or TRAFFIC_LOW',
-  `action` STRING NOT NULL COMMENT 'ROLLBACK, INVESTIGATE_UPSTREAM, OBSERVE, or INVALID',
+  `action` STRING NOT NULL COMMENT 'ROLLBACK, INVESTIGATE_UPSTREAM, OBSERVE, or INVALID_CHECK_HEALTH_AGENT_OUTPUT',
   `target` STRING COMMENT 'Version for a ROLLBACK, otherwise null',
   `reason` STRING COMMENT 'The agent explanation, one or two sentences',
+  `agent_input` STRING COMMENT 'The JSON object the agent was given, as the INSERT passed it to AI_RUN_AGENT',
   `raw_response` STRING COMMENT 'The full agent answer, kept for debugging when parsing returns null',
   PRIMARY KEY (`window_end`, `service_name`) NOT ENFORCED
 )
@@ -1733,10 +1785,12 @@ WITH (
 -- reads service_health, where only payments has rows, and no other INSERT reads it, so no window
 -- reaches two agents. It writes payments_decisions, payments' own decisions table (D-091).
 --
--- The trigger is worked out once, in the derived table, and goes both into the agent's input
--- (its trigger key) and into the trigger column. Traffic comes first: a window whose traffic
--- is flagged is a traffic problem, whatever latency is doing, so it is TRAFFIC_LOW or
--- TRAFFIC_HIGH, and a window is LATENCY_HIGH only when its traffic is not flagged. The derived
+-- If a decision looks wrong: `uv run debug-agent --use-case payments` (D-093).
+--
+-- The trigger is worked out once, in the innermost derived table, and goes both into the agent's
+-- input (its trigger key) and into the trigger column. Traffic comes first: a window whose
+-- traffic is flagged is a traffic problem, whatever latency is doing, so it is TRAFFIC_LOW or
+-- TRAFFIC_HIGH, and a window is LATENCY_HIGH only when its traffic is not flagged. That derived
 -- table names the columns the agent reads, then the trigger, rather than adding it to a
 -- SELECT *.
 --
@@ -1749,12 +1803,20 @@ WITH (
 -- set. A null column, such as previous_version before the first deploy, goes in as JSON null
 -- (JSON_OBJECT's default, NULL ON NULL).
 --
+-- The object is built once, as the column agent_input of the derived table the LATERAL join
+-- reads, next to the window, the service and the trigger. That derived table sits on the one
+-- that works out the trigger, because a SELECT cannot use a name it gives in its own list. The
+-- LATERAL join hands agent_input to AI_RUN_AGENT, and the levels above carry it unchanged into
+-- payments_decisions' agent_input, so each decision records exactly what the agent was given
+-- (D-093).
+--
 -- Same shape as web-gateway/05_insert_web_gateway_decisions.sql, which explains the rest: the
 -- filter sits below the LATERAL join (one agent call per anomalous row), the table is read from the
 -- earliest offset (a start replays up to 24 hours of anomalies through the model, D-071), the
 -- innermost SELECT strips a code fence from the agent's JSON answer and the one above it parses
 -- it once with JSON_VALUE (D-092), a target of N/A becomes a null target, and a failed, unparsable
--- or out-of-set answer becomes INVALID.
+-- or out-of-set answer becomes INVALID_CHECK_HEALTH_AGENT_OUTPUT, the health agent's own value
+-- (D-093).
 INSERT INTO `payments_decisions`
 SELECT
   `window_end`,
@@ -1763,10 +1825,11 @@ SELECT
   `trigger`,
   CASE
     WHEN `is_valid` AND `action` IN ('ROLLBACK', 'INVESTIGATE_UPSTREAM', 'OBSERVE') THEN `action`
-    ELSE 'INVALID'
+    ELSE 'INVALID_CHECK_HEALTH_AGENT_OUTPUT'
   END,
   `target`,
   `reason`,
+  `agent_input`,
   `raw_response`
 FROM (
   SELECT
@@ -1775,52 +1838,60 @@ FROM (
     NULLIF(TRIM(JSON_VALUE(r.`answer`, '$.target')), 'N/A') AS `target`,
     TRIM(JSON_VALUE(r.`answer`, '$.reason')) AS `reason`,
     (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
+    r.`agent_input`,
     r.`agent_response` AS `raw_response`
   FROM (
     SELECT
-      h.`window_end`, h.`service_name`, h.`trigger`,
+      h.`window_end`, h.`service_name`, h.`trigger`, h.`agent_input`,
       a.`agent_status`, a.`agent_response`,
       REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
     FROM (
       SELECT
         `window_end`,
         `service_name`,
-        `tier`,
-        `avg_latency_ms`,
-        `expected_latency_ms`,
-        `latency_upper_bound`,
-        `traffic_count`,
-        `expected_traffic_count`,
-        `traffic_lower_bound`,
-        `traffic_upper_bound`,
-        `last_change`,
-        `seconds_since_deploy`,
-        `previous_version`,
-        CASE
-          WHEN `traffic_status` = 'LOW' THEN 'TRAFFIC_LOW'
-          WHEN `traffic_status` = 'HIGH' THEN 'TRAFFIC_HIGH'
-          ELSE 'LATENCY_HIGH'
-        END AS `trigger`
-      FROM `service_health` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
-      WHERE `latency_status` = 'HIGH' OR `traffic_status` IN ('HIGH', 'LOW')
+        `trigger`,
+        JSON_OBJECT(
+          KEY 'service_name' VALUE `service_name`,
+          KEY 'tier' VALUE `tier`,
+          KEY 'trigger' VALUE `trigger`,
+          KEY 'avg_latency_ms' VALUE ROUND(`avg_latency_ms`, 1),
+          KEY 'expected_latency_ms' VALUE ROUND(`expected_latency_ms`, 1),
+          KEY 'latency_upper_bound' VALUE ROUND(`latency_upper_bound`, 1),
+          KEY 'traffic_count' VALUE `traffic_count`,
+          KEY 'expected_traffic_count' VALUE ROUND(`expected_traffic_count`, 0),
+          KEY 'traffic_lower_bound' VALUE ROUND(`traffic_lower_bound`, 0),
+          KEY 'traffic_upper_bound' VALUE ROUND(`traffic_upper_bound`, 0),
+          KEY 'last_change' VALUE `last_change`,
+          KEY 'seconds_since_deploy' VALUE `seconds_since_deploy`,
+          KEY 'previous_version' VALUE `previous_version`
+        ) AS `agent_input`
+      FROM (
+        SELECT
+          `window_end`,
+          `service_name`,
+          `tier`,
+          `avg_latency_ms`,
+          `expected_latency_ms`,
+          `latency_upper_bound`,
+          `traffic_count`,
+          `expected_traffic_count`,
+          `traffic_lower_bound`,
+          `traffic_upper_bound`,
+          `last_change`,
+          `seconds_since_deploy`,
+          `previous_version`,
+          CASE
+            WHEN `traffic_status` = 'LOW' THEN 'TRAFFIC_LOW'
+            WHEN `traffic_status` = 'HIGH' THEN 'TRAFFIC_HIGH'
+            ELSE 'LATENCY_HIGH'
+          END AS `trigger`
+        FROM `service_health` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+        WHERE `latency_status` = 'HIGH' OR `traffic_status` IN ('HIGH', 'LOW')
+      ) s
     ) h,
     LATERAL TABLE(AI_RUN_AGENT(
       'health_agent',
-      JSON_OBJECT(
-        KEY 'service_name' VALUE h.`service_name`,
-        KEY 'tier' VALUE h.`tier`,
-        KEY 'trigger' VALUE h.`trigger`,
-        KEY 'avg_latency_ms' VALUE ROUND(h.`avg_latency_ms`, 1),
-        KEY 'expected_latency_ms' VALUE ROUND(h.`expected_latency_ms`, 1),
-        KEY 'latency_upper_bound' VALUE ROUND(h.`latency_upper_bound`, 1),
-        KEY 'traffic_count' VALUE h.`traffic_count`,
-        KEY 'expected_traffic_count' VALUE ROUND(h.`expected_traffic_count`, 0),
-        KEY 'traffic_lower_bound' VALUE ROUND(h.`traffic_lower_bound`, 0),
-        KEY 'traffic_upper_bound' VALUE ROUND(h.`traffic_upper_bound`, 0),
-        KEY 'last_change' VALUE h.`last_change`,
-        KEY 'seconds_since_deploy' VALUE h.`seconds_since_deploy`,
-        KEY 'previous_version' VALUE h.`previous_version`
-      )
+      h.`agent_input`
     )) AS a(`agent_status`, `agent_response`)
   ) r
 ) p;
@@ -1843,12 +1914,14 @@ FROM (
 --   NULL). It is an exact count, not a judgment, so it includes the few still in flight.
 -- - correct: anomalies whose decision has the expected action. The trigger is ignored: on
 --   payments the action already implies it. A PATCH is correct only if the patch did not fail.
--- - wrong_action: anomalies whose decision has another action. INVALID counts here, and so do
---   OBSERVE on an incident and a PATCH whose patch_status is FAILED: the patch agent was
---   unreachable, and the wall's Issues panel already counts that as missed.
+-- - wrong_action: anomalies whose decision has another action. An agent's invalid answer, its
+--   INVALID_CHECK_..._OUTPUT value (D-093), counts here, and so do OBSERVE on an incident and a
+--   PATCH whose patch_status is FAILED: the patch agent was unreachable, and the wall's Issues
+--   panel already counts that as missed.
 -- - false_alarms: decisions that match no anomaly and do something: ROLLBACK,
 --   INVESTIGATE_UPSTREAM, SCALE_OUT or PATCH. OBSERVE and DISMISS are "no action", and OBSERVE
---   is the right answer to the detector's own false alarm (D-032). INVALID is a failed call.
+--   is the right answer to the detector's own false alarm (D-032). An INVALID_CHECK_..._OUTPUT
+--   value is a failed call or an answer that did not parse, so it does nothing either.
 -- An anomaly has at most one decision, and a later decision on the same anomaly counts nowhere
 -- (the INSERT's header says how they are matched). A perfect score is correct = anomalies, with
 -- zeros elsewhere.
@@ -1886,7 +1959,7 @@ CREATE TABLE IF NOT EXISTS `progress` (
   `service_name` STRING NOT NULL COMMENT 'The use case this row scores, as answer_key names it: web-gateway, payments, checkout or code-security',
   `anomalies` INT NOT NULL COMMENT 'Anomalies in answer_key, each counted once by its first record, answered or not',
   `correct` INT NOT NULL COMMENT 'Anomalies whose decision has the expected action; a PATCH only if the patch did not fail',
-  `wrong_action` INT NOT NULL COMMENT 'Anomalies whose decision has another action: INVALID, OBSERVE on an incident, or a PATCH whose patch failed',
+  `wrong_action` INT NOT NULL COMMENT 'Anomalies whose decision has another action: an INVALID_CHECK_<AGENT>_OUTPUT value, OBSERVE on an incident, or a PATCH whose patch failed',
   `false_alarms` INT NOT NULL COMMENT 'Decisions that match no anomaly and do something: ROLLBACK, INVESTIGATE_UPSTREAM, SCALE_OUT or PATCH',
   PRIMARY KEY (`service_name`) NOT ENFORCED
 )
@@ -2232,7 +2305,7 @@ WITH (
   'kafka.retention.time' = '24 h',
   'scan.startup.mode' = 'earliest-offset',
   'value.format' = 'avro-registry',
-  'value.fields-include' = 'all',
+  'value.fields-include' = 'all'
 );
 
 
@@ -2382,10 +2455,13 @@ WITH (
 -- statement read them as one, so agent_name, trigger and service_name stay, though each is the
 -- same on every row here.
 --
--- Deliberately small (D-034): what happened, who answered, what to do. Everything the
--- agent was told is already in `service_error_rate` for the same (service_name, window_end),
--- so the dashboard and `uv run evaluate` join it there instead of storing it twice. Only a
--- ROLLBACK carries a target.
+-- Deliberately small (D-034): what happened, who answered, what to do. Only a ROLLBACK
+-- carries a target. The columns the agent read stay in `service_error_rate` for the same
+-- (service_name, window_end), where the dashboard and `uv run evaluate` join them, but the JSON
+-- object built from them is kept here too, as agent_input, just before raw_response: exactly
+-- what lab 4.3 handed AI_RUN_AGENT, so a decision can be read next to what its agent was given
+-- (D-093). It may be null: an INSERT is positional, so a team's own INSERT must give the column
+-- a value, but NULL will do.
 --
 -- `trigger` and `action` are quoted because they are reserved words in Flink SQL.
 --
@@ -2413,9 +2489,10 @@ CREATE TABLE IF NOT EXISTS `web_gateway_decisions` (
   `service_name` STRING NOT NULL,
   `agent_name` STRING NOT NULL COMMENT 'release_agent',
   `trigger` STRING NOT NULL COMMENT 'ERROR_RATE_HIGH',
-  `action` STRING NOT NULL COMMENT 'ROLLBACK, OBSERVE, or INVALID',
+  `action` STRING NOT NULL COMMENT 'ROLLBACK, OBSERVE, or INVALID_CHECK_RELEASE_AGENT_OUTPUT',
   `target` STRING COMMENT 'Version for a ROLLBACK, otherwise null',
   `reason` STRING COMMENT 'The agent explanation, one or two sentences',
+  `agent_input` STRING COMMENT 'The JSON object the agent was given, as the INSERT passed it to AI_RUN_AGENT',
   `raw_response` STRING COMMENT 'The full agent answer, kept for debugging when parsing returns null',
   PRIMARY KEY (`window_end`, `service_name`) NOT ENFORCED
 )
@@ -2438,6 +2515,8 @@ WITH (
 -- for payments. Run this one first, in the order of the detection labs: lab 2.2's threshold before
 -- the ARIMA labs.
 --
+-- If a decision looks wrong: `uv run debug-agent --use-case web-gateway` (D-093).
+--
 -- It reads service_error_rate, lab 2.2's table, where only web-gateway has rows, and no other
 -- INSERT reads it, so no window reaches two agents. The release agent rolls back a breach that
 -- comes right after a DEPLOY with a previous version, and observes any other. It writes
@@ -2456,16 +2535,23 @@ WITH (
 -- column, such as previous_version before the first deploy, goes in as JSON null (JSON_OBJECT's
 -- default, NULL ON NULL), and the counts and the rate as JSON numbers.
 --
+-- The object is built once, in the derived table with the filter, as its column agent_input,
+-- next to the window and the service, the only other columns the levels above need (named, not
+-- added to a SELECT *). The LATERAL join hands that column to AI_RUN_AGENT, and the levels
+-- above carry it unchanged into web_gateway_decisions' agent_input, so each decision records
+-- exactly what the agent was given (D-093).
+--
 -- The agent answers one JSON object too (D-092). The model sometimes wraps it in a ```json code
--- fence despite the prompt (seen live on 2026-12-05: every answer fenced, every one INVALID), so
+-- fence despite the prompt (seen live on 2026-12-05: every answer fenced, every one invalid), so
 -- the innermost SELECT strips the fence once, with two REPLACEs and no regex: answer is the
 -- response without its ```json and ```. The SELECT above it parses answer once: each field read
 -- with JSON_VALUE, the action upper-cased and trimmed, the target and the reason trimmed, and a
 -- target of N/A read as null. A key that is not there reads as null. is_valid says the call
 -- succeeded and answer is one JSON object and nothing else: an answer with any other text around
 -- the object is not, and goes the way of a failed call. The outer SELECT only decides: action is the parsed action when is_valid and it
--- is ROLLBACK or OBSERVE, and INVALID otherwise (D-007), so it is never null. raw_response
--- always keeps the full answer.
+-- is ROLLBACK or OBSERVE, and INVALID_CHECK_RELEASE_AGENT_OUTPUT otherwise (D-007), so it is never
+-- null. The value names the agent whose output to check, whatever the cause (D-093).
+-- raw_response always keeps the full answer.
 INSERT INTO `web_gateway_decisions`
 SELECT
   `window_end`,
@@ -2474,10 +2560,11 @@ SELECT
   'ERROR_RATE_HIGH',
   CASE
     WHEN `is_valid` AND `action` IN ('ROLLBACK', 'OBSERVE') THEN `action`
-    ELSE 'INVALID'
+    ELSE 'INVALID_CHECK_RELEASE_AGENT_OUTPUT'
   END,
   `target`,
   `reason`,
+  `agent_input`,
   `raw_response`
 FROM (
   SELECT
@@ -2486,30 +2573,34 @@ FROM (
     NULLIF(TRIM(JSON_VALUE(r.`answer`, '$.target')), 'N/A') AS `target`,
     TRIM(JSON_VALUE(r.`answer`, '$.reason')) AS `reason`,
     (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
+    r.`agent_input`,
     r.`agent_response` AS `raw_response`
   FROM (
     SELECT
-      h.`window_end`, h.`service_name`,
+      h.`window_end`, h.`service_name`, h.`agent_input`,
       a.`agent_status`, a.`agent_response`,
       REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
     FROM (
-      SELECT *
+      SELECT
+        `window_end`,
+        `service_name`,
+        JSON_OBJECT(
+          KEY 'service_name' VALUE `service_name`,
+          KEY 'trigger' VALUE 'ERROR_RATE_HIGH',
+          KEY 'error_rate_pct' VALUE ROUND(`error_rate` * 100, 1),
+          KEY 'threshold_pct' VALUE 25,
+          KEY 'error_count' VALUE `error_count`,
+          KEY 'traffic_count' VALUE `traffic_count`,
+          KEY 'last_change' VALUE `last_change`,
+          KEY 'seconds_since_deploy' VALUE `seconds_since_deploy`,
+          KEY 'previous_version' VALUE `previous_version`
+        ) AS `agent_input`
       FROM `service_error_rate` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
       WHERE `error_status` = 'HIGH'
     ) h,
     LATERAL TABLE(AI_RUN_AGENT(
       'release_agent',
-      JSON_OBJECT(
-        KEY 'service_name' VALUE h.`service_name`,
-        KEY 'trigger' VALUE 'ERROR_RATE_HIGH',
-        KEY 'error_rate_pct' VALUE ROUND(h.`error_rate` * 100, 1),
-        KEY 'threshold_pct' VALUE 25,
-        KEY 'error_count' VALUE h.`error_count`,
-        KEY 'traffic_count' VALUE h.`traffic_count`,
-        KEY 'last_change' VALUE h.`last_change`,
-        KEY 'seconds_since_deploy' VALUE h.`seconds_since_deploy`,
-        KEY 'previous_version' VALUE h.`previous_version`
-      )
+      h.`agent_input`
     )) AS a(`agent_status`, `agent_response`)
   ) r
 ) p;

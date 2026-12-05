@@ -316,9 +316,9 @@ def test_a_correct_decision_ends_its_incident_on_the_tick_that_reads_it(itype, s
     ("itype", "svc", "action"),
     [
         (BAD_DEPLOY, "payments", "OBSERVE"),
-        (BAD_DEPLOY, "payments", "INVALID"),
+        (BAD_DEPLOY, "payments", "INVALID_CHECK_HEALTH_AGENT_OUTPUT"),  # lab 4.3's failed call (D-093)
         (UPSTREAM_DROP, "payments", "OBSERVE"),
-        (UPSTREAM_DROP, "payments", "INVALID"),
+        (UPSTREAM_DROP, "payments", "INVALID_CHECK_HEALTH_AGENT_OUTPUT"),
         (UPSTREAM_DROP, "payments", "SCALE_OUT"),  # no metric agent's action since D-068
     ],
 )

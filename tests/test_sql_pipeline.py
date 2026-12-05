@@ -9,9 +9,9 @@ Section 5 (D-068) runs two classifier lanes (D-089), both in lab 5.1: 5.1.2's IN
 P1 tickets and 5.1.3's the others, each reading support_tickets with its priority filter below the agent's
 LATERAL join, both into ticket_verdicts (their agents are in tests/test_agent_sql.py). Lab 5.2
 routes the verdicts: one EXECUTE STATEMENT SET with two INSERTs on complementary severity
-filters, HIGH and INVALID into ticket_triage and LOW into ticket_backlog, each naming the sink's
-columns in order and reading ticket_verdicts from the earliest offset. The responder (5.3) reads
-the HIGH rows of ticket_triage.
+filters, HIGH and invalid (a classifier's INVALID_CHECK_<AGENT>_OUTPUT, D-093) into ticket_triage
+and LOW into ticket_backlog, each naming the sink's columns in order and reading ticket_verdicts
+from the earliest offset. The responder (5.3) reads the HIGH rows of ticket_triage.
 
 Section 6 (D-070) starts the same way with the critical filter (6.1), after a deduplication
 (D-088): 6.1 is two statements, one file each, the first from cve_scans into cve_findings,
@@ -380,7 +380,7 @@ def test_the_router_is_one_statement_set_of_two_inserts():
 
 
 def test_the_router_legs_read_ticket_verdicts_with_complementary_filters():
-    """HIGH and INVALID to ticket_triage, LOW to ticket_backlog: severity is NOT NULL, so every
+    """HIGH and invalid to ticket_triage, LOW to ticket_backlog: severity is NOT NULL, so every
     verdict lands in exactly one queue. Each leg reads ticket_verdicts from the earliest offset
     (D-071), with no join and no other condition, and calls no agent."""
     for leg, (_, condition) in zip(_router_legs(), ROUTER_LEGS, strict=True):
@@ -413,7 +413,7 @@ def test_the_router_header_says_why_it_exists_and_how_to_start_clean():
         "one model call per ticket",
         "exactly one target table",
         "never reuses a LATERAL TABLE sub-plan",
-        "INVALID goes to triage to fail safe",
+        "An invalid verdict, a classifier's INVALID_CHECK_..._OUTPUT value (D-093), goes to triage to fail safe",
         "the repo's first statement set",
         "every verdict lands in exactly one queue",
         "from the earliest offset (D-071)",
@@ -424,9 +424,10 @@ def test_the_router_header_says_why_it_exists_and_how_to_start_clean():
 
 def test_the_responder_reads_the_high_rows_the_router_sends_to_triage():
     """D-089 decision 7: the responder's wiring is unchanged. It reads ticket_triage, the router's
-    HIGH-and-INVALID leg, and keeps the HIGH rows, so it never spends a call on an INVALID one."""
+    HIGH-and-invalid leg, and keeps the HIGH rows, so it never spends a call on an invalid one. Its
+    derived table names the columns it passes on and builds the agent's input (D-093)."""
     body = _norm(_body(RESPONDER_FILE))
-    assert f"FROM ( SELECT * FROM `ticket_triage` {EARLIEST} WHERE `severity` = 'HIGH' ) tr," in body
+    assert f") AS `agent_input` FROM `ticket_triage` {EARLIEST} WHERE `severity` = 'HIGH' ) tr, LATERAL TABLE(" in body
 
 
 # --- lab 6.1: keep each finding once, then route the critical ones (D-070, D-088) -----------

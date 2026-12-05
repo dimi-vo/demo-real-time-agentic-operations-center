@@ -52,9 +52,12 @@ FALSE_ALARM_SOURCES = {
     "`code_security_decisions`": ("code_security_decisions",),
 }
 # The two answers that do nothing, so never a false alarm: OBSERVE is the right answer to the
-# detector's own false alarm (D-032). INVALID is a failed call, never listed either.
+# detector's own false alarm (D-032). An agent's INVALID_CHECK_<AGENT>_OUTPUT is a failed call or an
+# answer its INSERT can't use (D-093), never listed either.
 NO_ACTION = ("OBSERVE", DISMISS)
-INVALID = "INVALID"
+# What a team's own INSERT might write, outside every agent's answers (D-093): wrong, like an
+# invalid value.
+ANY_OTHER_WORD = "MAYBE"
 
 
 def read(name: str) -> str:
@@ -136,15 +139,27 @@ def _quoted(text: str) -> list[str]:
 
 
 def _actions_written(insert_file: str) -> set[str]:
-    """The actions a lab INSERT can write besides INVALID: the list its parsed `action` is checked
-    against (D-092)."""
+    """The actions a lab INSERT can write besides its agent's invalid value: the list its parsed
+    `action` is checked against (D-092)."""
     sql = read(insert_file)
     allowed = re.search(r"`action` IN \(([^)]*)\)", sql[sql.index("INSERT INTO") :])
     return set(_quoted(allowed.group(1)))
 
 
+def _invalid_written(insert_file: str) -> str:
+    """What a lab INSERT writes for a failed call or an answer it can't use: its agent's
+    INVALID_CHECK_<AGENT>_OUTPUT (D-093)."""
+    sql = read(insert_file)
+    [value] = re.findall(r"ELSE '(INVALID\w*)'", sql[sql.index("INSERT INTO") :])
+    return value
+
+
 def _can_hold(*tables: str) -> set[str]:
     return set().union(*(_actions_written(f) for table in tables for f in WRITERS[table]))
+
+
+def _invalid_values(*tables: str) -> set[str]:
+    return {_invalid_written(f) for table in tables for f in WRITERS[table]}
 
 
 # --- the table and the columns ------------------------------------------------------------
@@ -311,15 +326,15 @@ def test_each_false_alarm_list_is_what_its_tables_can_hold_that_does_something(s
     assert _items(branch)[1:] == ["0", "0", "0", "1"]
     listed = _false_alarm_actions(branch)
     assert listed == _can_hold(*tables) - set(NO_ACTION)
-    assert INVALID not in listed
+    assert not listed & _invalid_values(*tables)
 
 
 @pytest.mark.parametrize("table", DECISION_TABLES)
 def test_each_tables_action_comment_names_what_its_writer_can_write(table):
-    """The table's DDL names the vocabulary its INSERT writes, INVALID included, in its action
-    column's comment."""
+    """The table's DDL names the vocabulary its INSERT writes, its agent's invalid value included
+    (D-093), in its action column's comment."""
     comment = re.search(r"`action` STRING NOT NULL COMMENT '([^']*)'", read(f"*_create_table_{table}.sql")).group(1)
-    assert set(re.findall(r"\b[A-Z][A-Z_]{2,}\b", comment)) == _can_hold(table) | {INVALID}
+    assert set(re.findall(r"\b[A-Z][A-Z_]{2,}\b", comment)) == _can_hold(table) | _invalid_values(table)
 
 
 def test_every_expected_action_is_one_its_table_can_hold_and_all_but_dismiss_do_something():
@@ -445,21 +460,35 @@ def _decisions():
     """(kind, expected action, decision action, patch_status) for every kind of decision each
     anomaly can get, a missing one (None) included."""
     for expected in sorted(set(engine.EXPECTED_ACTION.values())):
-        for action in (None, *sorted(_can_hold(*METRIC_TABLES)), INVALID):
+        for action in (
+            None,
+            *sorted(_can_hold(*METRIC_TABLES)),
+            *sorted(_invalid_values(*METRIC_TABLES)),
+            ANY_OTHER_WORD,
+        ):
             yield "incident", expected, action, None
     for expected in TICKET_ACTIONS:
-        for action in (None, *TICKET_ACTIONS, INVALID):
+        for action in (None, *TICKET_ACTIONS, *_invalid_values("checkout_decisions"), ANY_OTHER_WORD):
             yield "ticket", expected, action, None
     for expected in (PATCH, DISMISS):
-        for action, status in ((None, None), (PATCH, "PATCHED"), (PATCH, "FAILED"), (DISMISS, "N/A"), (INVALID, "N/A")):
+        invalid = _invalid_written(*WRITERS["code_security_decisions"])
+        for action, status in (
+            (None, None),
+            (PATCH, "PATCHED"),
+            (PATCH, "FAILED"),
+            (DISMISS, "N/A"),
+            (invalid, "N/A"),
+            (ANY_OTHER_WORD, "N/A"),
+        ):
             yield "finding", expected, action, status
 
 
 @pytest.mark.parametrize(("kind", "expected", "action", "patch_status"), list(_decisions()))
 def test_an_anomaly_counts_once_and_its_decision_once_correct_or_wrong(kind, expected, action, patch_status):
     """Spec decision 11: correct is the expected action, and for a PATCH a patch that did not
-    fail; wrong is any other answer, INVALID, OBSERVE and a FAILED patch included; a missing
-    decision counts in anomalies only, since a comparison with null is null."""
+    fail; wrong is any other answer, an agent's invalid value (D-093) or any other word, OBSERVE
+    and a FAILED patch included; a missing decision counts in anomalies only, since a comparison
+    with null is null."""
     position, alias = ANOMALY_BRANCHES[kind]
     env = {"a.`expected_action`": expected, f"{alias}.`action`": action, f"{alias}.`patch_status`": patch_status}
     scores = [_Expression(item, env).value() for item in _items(_branches()[position])[1:]]

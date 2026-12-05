@@ -63,7 +63,7 @@ Only anomalous windows reach the agent (not drawn, as above).
 ```
 support_tickets ─┬─ (priority = P1) ─→ p1_ticket_classifier [HIGH · LOW] ─────┐
                  └─ (priority ≠ P1) ─→ non_p1_ticket_classifier [HIGH · LOW] ─┴─→ ticket_verdicts
-ticket_verdicts ─→ ◇ route by severity ─┬─ HIGH · INVALID ─→ ticket_triage
+ticket_verdicts ─→ ◇ route by severity ─┬─ HIGH · invalid ─→ ticket_triage
                                         └─ LOW ────────────→ ticket_backlog
 ticket_triage ─→ ticket_responder [ROLLBACK · SCALE_OUT · INVESTIGATE_UPSTREAM] ─→ checkout_decisions
 ```
@@ -76,8 +76,10 @@ P2/P3 stream. Reporters over-prioritise in one lane and file real outages too lo
 There is no `p1_tickets` any more.
 
 Both classifiers write every verdict to `ticket_verdicts`. A router then splits them: a single
-Flink statement set that sends HIGH and INVALID to `ticket_triage`, so a failed call never hides
-an outage, and LOW to `ticket_backlog`. The split happens after the agents rather than inside
+Flink statement set that sends HIGH and the invalid verdicts to `ticket_triage`, so a failed call
+never hides an outage, and LOW to `ticket_backlog`. An invalid verdict names its classifier:
+`INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT` or `INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT`
+(D-093). The split happens after the agents rather than inside
 their INSERTs, for two reasons: an INSERT has exactly one target, and a statement set that
 repeated the agent call would run it once per INSERT. This way each ticket costs one model call.
 

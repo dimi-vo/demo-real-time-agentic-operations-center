@@ -27,8 +27,9 @@
 -- JSON_OBJECT, a null column as JSON null; a ```json code fence is stripped and the answer parsed
 -- once, with JSON_VALUE (D-092);
 -- severity is the parsed severity when the call succeeded, the answer is one JSON object and
--- nothing else, and its severity is HIGH or LOW, and INVALID otherwise, so it is never null;
--- raw_response always keeps the full answer.
+-- nothing else, and its severity is HIGH or LOW, and INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT
+-- otherwise, this lane's own value (D-093), so it is never null; raw_response always keeps the
+-- full answer.
 --
 -- Running it twice classifies every P2 and P3 twice. To start clean, run `uv run reset`: it
 -- deletes every lab statement and drops the agents, so run 5.1.0 to 5.3.1 again in the order
@@ -38,7 +39,7 @@ SELECT
   `event_time`, `ticket_id`, `source`, `service_name`, `priority`, `subject`, `description`,
   CASE
     WHEN `is_valid` AND `severity` IN ('HIGH', 'LOW') THEN `severity`
-    ELSE 'INVALID'
+    ELSE 'INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT'
   END,
   `reason`,
   `raw_response`

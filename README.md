@@ -29,3 +29,13 @@ Step 3 should print:
 # 4. Check the frontend works too
 uv run ops-wall --validate-setup
 ```
+
+## During the hackathon
+
+```bash
+# See your agent's wrong decisions: what it was given, what it answered, what was expected
+uv run debug-agent --use-case web-gateway   # or payments, checkout, code-security
+```
+
+It lists the newest 10 problems of the last hour: wrong answers, false alarms and anomalies with
+no decision. `--all` adds the right ones; `--limit` and `--minutes` change how many and how far back.

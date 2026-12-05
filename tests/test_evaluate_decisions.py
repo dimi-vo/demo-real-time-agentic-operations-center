@@ -6,6 +6,9 @@ Section 4 has one agent per use case (D-072): the health agent answers every pay
 
 from dataclasses import replace
 
+import pytest
+
+from scripts.common.topic_reader import iso
 from scripts.evaluation.decisions import (
     AGENT_FOR_TRIGGER,
     ALLOWED_ACTIONS,
@@ -93,6 +96,28 @@ def test_an_action_outside_the_agents_set_is_invalid():
     rep = _score([ok, wrong, failed], _series("payments", 20), [])
     assert rep.agents[HEALTH_AGENT].valid == 1
     assert rep.valid_share == 1 / 3
+
+
+@pytest.mark.parametrize(
+    ("service", "agent", "trigger", "action"),
+    [
+        ("payments", HEALTH_AGENT, "LATENCY_HIGH", "INVALID_CHECK_HEALTH_AGENT_OUTPUT"),  # what lab 4.3 writes
+        ("web-gateway", RELEASE_AGENT, ERROR_RATE_HIGH, "INVALID_CHECK_RELEASE_AGENT_OUTPUT"),
+        ("payments", HEALTH_AGENT, "LATENCY_HIGH", "MAYBE"),  # what a team's own INSERT might write
+        ("payments", HEALTH_AGENT, "LATENCY_HIGH", ""),
+        ("payments", HEALTH_AGENT, "LATENCY_HIGH", None),
+    ],
+)
+def test_a_record_outside_the_vocabulary_reads_invalid_and_counts_as_invalid(service, agent, trigger, action):
+    """D-093: evaluate tests the agent's allowed actions, never one value, so each lab INSERT's own
+    INVALID_CHECK_<AGENT>_OUTPUT, any other word and a blank all read as INVALID, the word it
+    prints, and none counts as a valid action."""
+    d = DecisionRow.from_record(
+        {"window_end": iso(T0 + 10), "service_name": service, "agent_name": agent, "trigger": trigger, "action": action}
+    )
+    assert (d.action, d.valid, d.routed_correctly) == (INVALID, False, True)
+    rep = _score([d], [], [])
+    assert (rep.agents[agent].decisions, rep.agents[agent].valid, rep.agents[agent].actions) == (1, 0, {INVALID: 1})
 
 
 def test_the_health_agent_may_roll_back_investigate_upstream_or_observe_and_nothing_else():

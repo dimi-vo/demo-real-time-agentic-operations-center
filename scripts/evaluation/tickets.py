@@ -21,11 +21,12 @@ Pure functions over plain data, so they're unit-tested offline. The definitions 
   answer key, which then held every ticket; now that it holds the HIGH ones only, a ticket with
   no record is scored as LOW, and that is how a classifier is judged on the LOW tickets.
 - **Verdict.** The `severity` of the ticket's first `ticket_verdicts` record: HIGH, LOW or
-  INVALID. A ticket with no verdict written by the end of the range plus 30 s is **never
-  classified**, which usually means its lane's INSERT (5.1.2 or 5.1.3) isn't running; a record read
-  without a Kafka timestamp always counts. A verdict is right when it equals the true severity,
-  so INVALID and never classified count as wrong. A lane's accuracy = right verdicts / the
-  lane's scored tickets.
+  INVALID, which is how a record reads any other value, a blank or a lane's
+  `INVALID_CHECK_<AGENT>_OUTPUT` included (D-093). A ticket with no verdict written by the end
+  of the range plus 30 s is **never classified**, which usually means its lane's INSERT (5.1.2
+  or 5.1.3) isn't running; a record read without a Kafka timestamp always counts. A verdict is
+  right when it equals the true severity, so INVALID and never classified count as wrong. A
+  lane's accuracy = right verdicts / the lane's scored tickets.
 - **Outages caught.** The non-P1 lane's truly HIGH tickets called HIGH, out of all of them. The
   others, called LOW or INVALID or never classified, are the **missed outages**. With a 10 %
   base rate, a classifier that always says LOW is 90 % accurate, so accuracy alone hides them.
@@ -37,7 +38,8 @@ Pure functions over plain data, so they're unit-tested offline. The definitions 
   away until the replay writes it again. The responder's timing comes from that row's Kafka
   timestamp. For really-HIGH tickets classified HIGH, at any priority: answered or not, and right
   when the action is the expected one (INVALID covers a failed call or an action outside the
-  three). Responder accuracy = right actions / answered.
+  three: any value but those, the responder's `INVALID_CHECK_TICKET_RESPONDER_OUTPUT` or a
+  blank included, D-093). Responder accuracy = right actions / answered.
   - An answer to a really-LOW ticket called HIGH (a classifier false alarm) is **unexpected**,
     and not scored against the responder.
   - An answer to a ticket with no HIGH verdict is a **routing error**: the 5.3 INSERT reads
@@ -94,6 +96,7 @@ SCALE_OUT = "SCALE_OUT"
 RESPONDER_ACTIONS = (ROLLBACK, SCALE_OUT, INVESTIGATE_UPSTREAM)
 HIGH = "HIGH"
 LOW = "LOW"
+VERDICTS = (HIGH, LOW)  # either classifier's answers (lab 5.1)
 P1 = "P1"
 # The two SLA lanes (D-089): the P1 lane takes the P1 tickets, the non-P1 lane every other one.
 P1_LANE = "P1"
@@ -175,7 +178,7 @@ class Verdict:
             ticket_id=rec["ticket_id"],
             event_time=epoch_seconds(rec["event_time"]),
             priority=_text(rec.get("priority")),
-            severity=_text(rec.get("severity")).upper() or INVALID,
+            severity=_answer(rec.get("severity"), VERDICTS),
             reason=rec.get("reason"),
             raw_response=rec.get("raw_response"),
             written_at=epoch_seconds(rec.get(KAFKA_TIMESTAMP)),
@@ -186,8 +189,8 @@ class Verdict:
 class TicketDecision:
     """A `checkout_decisions` row (D-073): the ticket as `ticket_triage` had it, then the
     responder's answer. Not a `DecisionRow`, whose `from_record` needs the window and the service
-    a ticket decision doesn't have. The action is never null in the table; one read as null or
-    blank counts as INVALID, as it does on the ops wall."""
+    a ticket decision doesn't have. The action is never null in the table; one outside the
+    responder's three, a blank included, reads as INVALID, as it does on the ops wall (D-093)."""
 
     ticket_id: str
     event_time: float  # when the ticket was created, copied from ticket_triage
@@ -203,7 +206,7 @@ class TicketDecision:
         return cls(
             ticket_id=rec["ticket_id"],
             event_time=epoch_seconds(rec["event_time"]),
-            action=_text(rec.get("action")).upper() or INVALID,
+            action=_answer(rec.get("action"), RESPONDER_ACTIONS),
             source=rec.get("source"),
             subject=rec.get("subject"),
             reason=rec.get("reason"),
@@ -214,6 +217,14 @@ class TicketDecision:
 
 def _text(v: str | None) -> str:
     return v.strip() if isinstance(v, str) else ""
+
+
+def _answer(value: str | None, allowed: tuple[str, ...]) -> str:
+    """An agent's answer, trimmed and upper-cased, when it is one of its allowed answers, and
+    INVALID for anything else, a blank or a lab INSERT's INVALID_CHECK_<AGENT>_OUTPUT included
+    (D-093)."""
+    answer = _text(value).upper()
+    return answer if answer in allowed else INVALID
 
 
 @dataclass

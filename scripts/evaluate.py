@@ -707,7 +707,9 @@ def _render_decisions(rep: DecisionReport, source: str, details: bool) -> None:
     console.print(t)
     console.print(
         "[dim]valid action = the parsed action is one the agent is allowed to take "
-        "(INVALID covers a failed call or an answer outside the set). routing errors = "
+        "(INVALID is any action but ROLLBACK, INVESTIGATE_UPSTREAM and OBSERVE, such as the "
+        "INVALID_CHECK_<AGENT>_OUTPUT a lab INSERT writes for a failed call or an answer it can't use, "
+        "D-093). routing errors = "
         "the trigger belongs to another agent: ERROR_RATE_HIGH to release_agent, LATENCY_HIGH, "
         "TRAFFIC_HIGH and TRAFFIC_LOW to health_agent (D-072). Every answer from an agent that no "
         "longer exists, such as one from a statement an older lab 4.3 left running, is one. The "
@@ -925,7 +927,8 @@ def _render_lane(lane: LaneReport, title: str, priorities: str, insert: str) -> 
     console.print(
         f"[dim]verdict = the ticket's {TICKET_VERDICTS} severity. never classified = no {TICKET_VERDICTS} record "
         f"by the end of the range plus {CLASSIFY_GRACE_SECONDS:.0f} s, usually because the INSERT in {insert} "
-        f"isn't running. INVALID and never classified count as wrong.[/dim]\n"
+        f"isn't running. INVALID = any severity but HIGH or LOW, such as the lane's INVALID_CHECK_<AGENT>_OUTPUT "
+        f"(D-093). INVALID and never classified count as wrong.[/dim]\n"
     )
 
 

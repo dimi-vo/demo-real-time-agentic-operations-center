@@ -434,7 +434,7 @@ The three guards print their reason on the first line and the way out on the sec
 | `Your Global key sees no environment you're directly bound to.` | Your email is missing from `participant_emails`, the apply hasn't run, or you signed in with another account. |
 | The deploy prints no `Shared: yes` line, and the card has no "Shared environment" section | You landed in another environment, most likely your own per-developer one. Run `uv run destroy`, then `uv run deploy --track pre-provisioned --environment <name>`. |
 | Lab 6.2's `CREATE CONNECTION` fails: the connection already exists | Someone in the team already created it: the environment holds one. Run only 6.2's `CREATE TOOL`, or, to point it elsewhere, see [If the tunnel URL changes](#if-the-tunnel-url-changes). |
-| 6.4 writes `INVALID` decisions whose answer starts "Exception while initializing A2A client" | Flink can't reach the patch agent: it or its tunnel is down, or the tunnel's URL changed ([If the tunnel URL changes](#if-the-tunnel-url-changes)). |
+| 6.4 writes `INVALID_CHECK_SECURITY_AGENT_OUTPUT` decisions whose answer starts "Exception while initializing A2A client" | Flink can't reach the patch agent: it or its tunnel is down, or the tunnel's URL changed ([If the tunnel URL changes](#if-the-tunnel-url-changes)). |
 | `✗ table <name> is missing — ask your platform team to re-run their apply` | A statement didn't complete. The platform team re-runs the apply ([If the apply stops](../per-developer/README.md#if-the-apply-stops)). |
 | The ops wall's score table shows 0 anomalies while `ops-sim` runs | The progress `INSERT` isn't running: someone ran `reset-all --presenter`, or it went `FAILED`. The platform team re-applies, with the `-replace` above if it `FAILED`. |
 

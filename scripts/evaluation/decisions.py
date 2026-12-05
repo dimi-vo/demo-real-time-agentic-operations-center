@@ -12,9 +12,12 @@ service has one decision at most.
 Pure functions over plain data, so they're unit-tested offline. The definitions (D-032)
 are:
 
-- **Valid action.** The parsed `action` is one of the agent's allowed actions. The SQL
-  maps a failed agent call, or an answer outside the set, to `INVALID` (D-007), so
-  anything but `INVALID` is valid. Brief section 11 wants at least 95% valid.
+- **Valid action.** The parsed `action` is one of the agent's allowed actions, and anything
+  else, a blank included, is invalid (D-093). Each lab INSERT maps a failed agent call, or an
+  answer outside the set, to its agent's own `INVALID_CHECK_<AGENT>_OUTPUT` (D-007), and a
+  team's own INSERT may write anything, so no one value is tested. A row reads any action
+  outside the section 4 vocabulary as `INVALID`, the word `evaluate` prints for it. Brief
+  section 11 wants at least 95% valid.
 - **Routing.** One agent per use case (D-072): `ERROR_RATE_HIGH` (D-067), web-gateway's
   error-rate breach, belongs to the release agent; `LATENCY_HIGH`, `TRAFFIC_HIGH` and
   `TRAFFIC_LOW`, the anomalies the ARIMA detector flags on payments, to the health agent. A
@@ -83,7 +86,7 @@ HEALTH_AGENT = "health_agent"  # every payments anomaly (D-072)
 ROLLBACK = "ROLLBACK"
 INVESTIGATE_UPSTREAM = "INVESTIGATE_UPSTREAM"
 OBSERVE = "OBSERVE"
-INVALID = "INVALID"
+INVALID = "INVALID"  # how a row reads an action outside the vocabulary, a blank included (D-093)
 
 # The section 4 vocabulary (D-034, D-043); each agent is offered its own subset in its
 # prompt. Every incident type has exactly one correct action; OBSERVE answers a false alarm.
@@ -140,7 +143,7 @@ class DecisionRow:
             service_name=rec["service_name"],
             agent_name=rec.get("agent_name") or "",
             trigger=rec.get("trigger") or "",
-            action=(rec.get("action") or INVALID).strip().upper(),
+            action=_action(rec.get("action")),
             target=target.strip() if isinstance(target, str) else target,
             reason=rec.get("reason"),
             raw_response=rec.get("raw_response"),
@@ -153,11 +156,21 @@ class DecisionRow:
 
     @property
     def valid(self) -> bool:
+        """One of its own agent's allowed actions: an action of the vocabulary can still be
+        outside them, and INVALID always is (D-093)."""
         return self.action in ALLOWED_ACTIONS.get(self.agent_name, ())
 
     @property
     def routed_correctly(self) -> bool:
         return AGENT_FOR_TRIGGER.get(self.trigger) == self.agent_name
+
+
+def _action(value: str | None) -> str:
+    """A decision's action, trimmed and upper-cased, when it is one of the section 4 vocabulary,
+    and INVALID for anything else, a blank or a lab INSERT's INVALID_CHECK_<AGENT>_OUTPUT included
+    (D-093)."""
+    action = value.strip().upper() if isinstance(value, str) else ""
+    return action if action in ACTIONS else INVALID
 
 
 def expected_triggers(row: HealthRow) -> tuple[str, ...]:

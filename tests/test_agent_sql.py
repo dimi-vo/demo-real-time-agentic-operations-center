@@ -40,6 +40,11 @@ Every agent answers one JSON object and reads one (D-092), and D-092's four stat
 over every agent in CONTRACTS: each example answer is in its agent's contract, each INSERT reads
 only paths of that contract, the patch agent's reply has the keys of the security agent's patch,
 and each example input has the keys its INSERT's JSON_OBJECT builds.
+
+The four INSERTs into a decisions table build their JSON_OBJECT once, as the column agent_input of
+the derived table the LATERAL join reads, hand that column to AI_RUN_AGENT and carry it into
+their table's agent_input, just before raw_response, so a decision records what its agent was
+given (D-093). The two classifiers keep theirs inside the call: ticket_verdicts has no agent_input.
 """
 
 import difflib
@@ -142,15 +147,32 @@ ALLOWED_ANSWERS = {
 # Every action an agent may decide, in either decisions table (D-073): no INSERT may accept
 # another agent's.
 ACTIONS = (*METRIC_ACTIONS, SCALE_OUT)
+# What each agent's INSERT writes for a failed call or an answer it can't use (spec decision 1,
+# D-093): one value per agent, named after it, so a wrong decision says whose output to check.
+INVALID_VALUES = {
+    RELEASE_AGENT: "INVALID_CHECK_RELEASE_AGENT_OUTPUT",
+    HEALTH_AGENT: "INVALID_CHECK_HEALTH_AGENT_OUTPUT",
+    P1_CLASSIFIER: "INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT",
+    NON_P1_CLASSIFIER: "INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT",
+    TICKET_RESPONDER: "INVALID_CHECK_TICKET_RESPONDER_OUTPUT",
+    SECURITY_AGENT: "INVALID_CHECK_SECURITY_AGENT_OUTPUT",
+}
 # D-034's eight. D-068 added a ticket_id for the responder's decisions, and D-073 took them,
 # and it, to their own table.
+# D-093 added agent_input, the JSON object the agent was given, just before raw_response.
 DECISION_COLUMNS = (
     "window_end", "service_name", "agent_name", "trigger",
-    "action", "target", "reason", "raw_response",
+    "action", "target", "reason", "agent_input", "raw_response",
 )  # fmt: skip
 # D-073: the ticket as ticket_triage has it (when, which, from where, about what), then the
-# decision. No window, agent, trigger or target: a ticket has none of them.
-TICKET_DECISION_COLUMNS = ("event_time", "ticket_id", "source", "subject", "action", "reason", "raw_response")
+# decision. No window, agent, trigger or target: a ticket has none of them. D-093: then what the
+# responder was given, before its raw answer.
+TICKET_DECISION_COLUMNS = (
+    "event_time", "ticket_id", "source", "subject", "action", "reason", "agent_input", "raw_response",
+)  # fmt: skip
+# The INSERTs that write a decisions table, which keep their agent's input as agent_input (D-093),
+# each with the alias of the derived table its LATERAL join reads.
+AGENT_INPUT_INSERTS = {RELEASE_INSERT: "h", HEALTH_INSERT: "h", RESPONDER_INSERT: "tr", SECURITY_INSERT: "f"}
 
 
 def read(name: str) -> str:
@@ -192,10 +214,21 @@ def _select_items(sql: str) -> list[str]:
     return [*items, item.strip()]
 
 
-def _agent_input(sql: str) -> str:
-    """The expression an INSERT hands AI_RUN_AGENT after the agent's name: what the agent reads."""
+def _call_argument(sql: str) -> str:
+    """The expression an INSERT hands AI_RUN_AGENT after the agent's name, as written."""
     call = sql[sql.index("AI_RUN_AGENT(") : sql.index(")) AS a(")]
     return call[call.index("',") + 2 :]
+
+
+def _agent_input(sql: str) -> str:
+    """What the agent reads: the JSON_OBJECT an INSERT hands AI_RUN_AGENT. A decisions INSERT
+    hands it its derived table's agent_input column (D-093), so for those this is the JSON_OBJECT
+    that column is built from."""
+    argument = _call_argument(sql)
+    if not re.fullmatch(r"\s+\w+\.`agent_input`\s+", argument):
+        return argument
+    [built] = re.findall(r"\n(\s+JSON_OBJECT\(\n.*?\n\s+\)) AS `agent_input`\n", sql, re.DOTALL)
+    return built
 
 
 @pytest.fixture(scope="module", params=METRIC_INSERTS)
@@ -367,6 +400,55 @@ def test_a_json_insert_parses_once_and_its_outer_select_only_decides(name):
         assert "agent_response" not in item and "JSON_VALUE" not in item, item
         assert re.fullmatch(r"`\w+`|'[^']*'|(?:CASE\b|TO_TIMESTAMP\(`\w+`, ).*", item, re.DOTALL), item
         assert not item.startswith("CASE") or "WHEN `is_valid` AND " in item, item
+
+
+# --- agent_input: what the agent was given, kept with its decision (D-093) ------------------
+
+
+def test_exactly_the_four_decisions_inserts_write_an_agent_input():
+    """Spec decision 4: the four decisions tables have agent_input, and their four INSERTs are
+    the ones AGENT_INPUT_INSERTS names. The classifiers' ticket_verdicts has none, nor do the
+    router's two queues, and the classifier INSERTs keep their JSON_OBJECT inside the call."""
+    writes = {name for name in INSERTS if "agent_input" in _written_columns(read(name))}
+    assert writes == set(AGENT_INPUT_INSERTS)
+    for table in ("ticket_verdicts", "ticket_triage", "ticket_backlog"):
+        assert "agent_input" not in read(f"*_create_table_{table}.sql"), table
+    for name in CLASSIFIER_INSERTS:
+        assert "agent_input" not in read(name), name
+        assert _call_argument(read(name)).lstrip().startswith("JSON_OBJECT(\n"), name
+
+
+@pytest.mark.parametrize("name", AGENT_INPUT_INSERTS)
+def test_a_decisions_insert_gives_the_agent_and_its_table_the_same_agent_input(name):
+    """Spec decision 4: the JSON_OBJECT is built once, as the column agent_input of the derived
+    table the LATERAL join reads; AI_RUN_AGENT gets that column, and the levels above pass the same
+    column on, unchanged, to the sink's agent_input, just before raw_response. agent_input is
+    named five times and nowhere else: built, called with, passed on twice and written."""
+    alias = AGENT_INPUT_INSERTS[name]
+    sql = read(name)
+    body = sql[sql.index("INSERT INTO") :]
+    assert _call_argument(sql) == f"\n      {alias}.`agent_input`\n    "
+    derived = body[body.index("    FROM (\n      SELECT\n") : body.index(f"\n    ) {alias},\n    LATERAL TABLE(")]
+    assert derived.count("\n        JSON_OBJECT(\n") == 1 and derived.count("\n        ) AS `agent_input`\n") == 1
+    assert f", {alias}.`agent_input`,\n      a.`agent_status`, a.`agent_response`,\n" in body
+    assert _parse_level(sql).endswith("\n    r.`agent_input`,\n    r.`agent_response` AS `raw_response`")
+    written = dict(zip(_written_columns(sql), _select_items(sql), strict=True))
+    assert written["agent_input"] == "`agent_input`"
+    assert list(written)[-2:] == ["agent_input", "raw_response"]
+    assert body.count("agent_input") == body.count("`agent_input`") == 5
+
+
+@pytest.mark.parametrize("name", AGENT_INPUT_INSERTS)
+def test_a_decisions_table_keeps_agent_input_nullable_before_raw_response(name):
+    """Spec decision 4: `agent_input` STRING, nullable (a team's own INSERT must give the column,
+    but NULL will do), just before raw_response, its comment saying it is the JSON object the
+    agent was given."""
+    table = re.search(r"INSERT INTO `(\w+)`", read(name)).group(1)
+    ddl = read(f"*_create_table_{table}.sql")
+    line = re.search(r"^  `agent_input` (.+)$", ddl, re.MULTILINE).group(1)
+    assert re.fullmatch(r"STRING COMMENT 'The JSON object the [a-z ]+ was given, as the INSERT passed it to "
+                        r"AI_RUN_AGENT',", line), line  # fmt: skip
+    assert re.findall(r"^  `(\w+)` ", ddl, re.MULTILINE)[-2:] == ["agent_input", "raw_response"]
 
 
 # --- lab 4.2: the release agent and the health agent (D-072, D-092) -------------------------
@@ -750,10 +832,13 @@ def test_each_classifier_insert_writes_its_lanes_verdicts_to_ticket_verdicts(nam
 
 def test_the_two_classifier_inserts_differ_in_their_filter_and_their_agent_alone():
     """D-089 decision 5: the same columns, parsing and input, so the two lanes write one table in
-    one shape; 5.1.3's INSERT is 5.1.2's with the opposite filter and its own agent."""
+    one shape; 5.1.3's INSERT is 5.1.2's with the opposite filter and its own agent, whose invalid
+    value it writes (D-093)."""
     p1, non_p1 = (read(name)[read(name).index("INSERT INTO") :] for name in CLASSIFIER_INSERTS)
-    expected = p1.replace(CLASSIFIER_INSERTS[P1_INSERT], CLASSIFIER_INSERTS[NON_P1_INSERT]).replace(
-        f"'{P1_CLASSIFIER}'", f"'{NON_P1_CLASSIFIER}'"
+    expected = (
+        p1.replace(CLASSIFIER_INSERTS[P1_INSERT], CLASSIFIER_INSERTS[NON_P1_INSERT])
+        .replace(f"'{P1_CLASSIFIER}'", f"'{NON_P1_CLASSIFIER}'")
+        .replace(f"'{INVALID_VALUES[P1_CLASSIFIER]}'", f"'{INVALID_VALUES[NON_P1_CLASSIFIER]}'")
     )
     assert expected != p1
     assert non_p1 == expected
@@ -777,8 +862,8 @@ def test_a_section_5_insert_parses_the_answer_as_the_4_3_inserts_do(name):
     """Spec decisions 6 and 7 (D-092): the parse level reads the agent's first key, upper-cased and
     trimmed, and its reason, trimmed, once each with JSON_VALUE, then is_valid and the raw answer,
     with the very expressions the release INSERT uses for its action and reason. The outer CASE
-    keeps the parsed value when is_valid and it is one of the agent's answers, and INVALID
-    otherwise, so it is never null."""
+    keeps the parsed value when is_valid and it is one of the agent's answers, and the agent's
+    INVALID_CHECK_<AGENT>_OUTPUT otherwise (D-093), so it is never null."""
     agent, _ = INSERTS[name]
     first = next(iter(CONTRACTS[agent]))
     release = {n: e for e, n in re.findall(r"^    (.+) AS `(\w+)`,?$", _parse_level(read(RELEASE_INSERT)), re.M)}
@@ -792,7 +877,8 @@ def test_a_section_5_insert_parses_the_answer_as_the_4_3_inserts_do(name):
     assert f"'$.{first}'" in parsed[first]
     answers = ", ".join(f"'{answer}'" for answer in ALLOWED_ANSWERS[agent])
     [case] = [_flat(item) for item in _select_items(read(name)) if item.startswith("CASE")]
-    assert case == f"CASE WHEN `is_valid` AND `{first}` IN ({answers}) THEN `{first}` ELSE 'INVALID' END"
+    invalid = INVALID_VALUES[agent]
+    assert case == f"CASE WHEN `is_valid` AND `{first}` IN ({answers}) THEN `{first}` ELSE '{invalid}' END"
 
 
 @pytest.mark.parametrize("name", CLASSIFIER_INSERTS)
@@ -809,12 +895,13 @@ def test_each_classifier_input_is_the_ticket_as_one_json_object(name):
 @pytest.mark.parametrize("name", (*CLASSIFIER_INSERTS, RESPONDER_INSERT))
 def test_a_section_5_insert_header_tells_the_json_in_and_out(name):
     """The header says the ticket goes in as one JSON object, built with JSON_OBJECT, and the
-    answer is read with JSON_VALUE, INVALID when it is not one JSON object (D-092), and nothing in
-    the file is left of the regex parse, the CONCAT input or its N/A fallbacks. The P1 lane and
-    the responder explain is_valid and NULL ON NULL; the non-P1 lane refers to the P1 lane."""
+    answer is read with JSON_VALUE, the agent's invalid value when it is not one JSON object (D-092,
+    D-093), and nothing in the file is left of the regex parse, the CONCAT input or its N/A
+    fallbacks. The P1 lane and the responder explain is_valid and NULL ON NULL; the non-P1 lane
+    refers to the P1 lane."""
     sql = read(name)
     header = " ".join(line.removeprefix("--").strip() for line in sql[: sql.index("INSERT INTO")].splitlines())
-    for words in ("JSON_OBJECT", "JSON_VALUE", "D-092", "INVALID", "earliest offset"):
+    for words in ("JSON_OBJECT", "JSON_VALUE", "D-092", INVALID_VALUES[INSERTS[name][0]], "earliest offset"):
         assert words in header, words
     if name != NON_P1_INSERT:
         assert "is_valid" in header and "code fence" in header and "NULL ON NULL" in header
@@ -916,13 +1003,13 @@ def test_the_responder_insert_turns_every_high_verdict_into_a_decision():
 
 
 def test_the_responder_insert_writes_a_ticket_decision():
-    """D-073: checkout_decisions' seven columns, positionally: the ticket's time, id, source and
+    """D-073: checkout_decisions' eight columns, positionally: the ticket's time, id, source and
     subject as ticket_triage has them, passed on by the parse level, then the decided action, the
-    parsed reason and the raw answer (D-092)."""
+    parsed reason, the responder's input (D-093) and the raw answer (D-092)."""
     sql = read(RESPONDER_INSERT)
     written = dict(zip(_written_columns(sql), _select_items(sql), strict=True))
     assert list(written) == list(TICKET_DECISION_COLUMNS)
-    for column in ("event_time", "ticket_id", "source", "subject", "reason", "raw_response"):
+    for column in ("event_time", "ticket_id", "source", "subject", "reason", "agent_input", "raw_response"):
         assert written[column] == f"`{column}`", column
     assert "\n    r.`event_time`, r.`ticket_id`, r.`source`, r.`subject`,\n" in _parse_level(sql)
     assert written["action"].startswith("CASE") and "`action`" in written["action"]
@@ -934,7 +1021,7 @@ def test_the_responder_input_is_the_ticket_and_the_triage_reason():
     reason: no key of the input is a key of the answer. A null reason goes in as JSON null."""
     built = _built_keys(read(RESPONDER_INSERT))
     classifier = [key for key, _ in _built_keys(read(P1_INSERT))]
-    assert built == [*((key, f"tr.`{key}`") for key in classifier), ("classifier_said", "tr.`reason`")]
+    assert built == [*((key, f"`{key}`") for key in classifier), ("classifier_said", "`reason`")]
     assert not {key for key, _ in built} & set(CONTRACTS[TICKET_RESPONDER])
 
 
@@ -1201,16 +1288,16 @@ def test_the_security_insert_writes_a_decision_for_every_critical_finding():
 
 def test_the_security_insert_writes_the_code_security_decisions_columns_in_order():
     """Spec decisions 6 and 7: the finding's five columns as they came, then the decision, the
-    patch and the raw answer, in code_security_decisions' DDL order, each a name the parse level
-    gives, decided by a CASE or read by TO_TIMESTAMP."""
+    patch, the agent's input (D-093) and the raw answer, in code_security_decisions' DDL order,
+    each a name the parse level gives, decided by a CASE or read by TO_TIMESTAMP."""
     written = _security_items()
     assert list(written) == [
         "event_time", "finding_id", "repository", "cve_id", "cvss_score",
         "action", "reason", "patch_status", "commit_sha", "patch_started_at", "patch_finished_at",
-        "raw_response",
+        "agent_input", "raw_response",
     ]  # fmt: skip
     for column in ("event_time", "finding_id", "repository", "cve_id", "cvss_score", "reason", "commit_sha",
-                   "raw_response"):  # fmt: skip
+                   "agent_input", "raw_response"):  # fmt: skip
         assert written[column] == f"`{column}`", column
     assert set(list(written)[:5]) <= set(_columns("critical_cves"))
     for column in ("patch_started_at", "patch_finished_at"):
@@ -1223,11 +1310,12 @@ def _flat(sql: str) -> str:
 
 def test_the_security_insert_decides_the_action_and_the_patch_status():
     """Spec decision 7: the parsed action when the answer is valid and it is PATCH or DISMISS, else
-    INVALID, so never null. PATCHED for a valid PATCH with a commit, FAILED for any other valid
-    PATCH, N/A otherwise: worked out here, never by the agent."""
+    INVALID_CHECK_SECURITY_AGENT_OUTPUT (D-093), so never null. PATCHED for a valid PATCH with a
+    commit, FAILED for any other valid PATCH, N/A otherwise: worked out here, never by the agent."""
     written = _security_items()
     assert _flat(written["action"]) == (
-        "CASE WHEN `is_valid` AND `action` IN ('PATCH', 'DISMISS') THEN `action` ELSE 'INVALID' END"
+        "CASE WHEN `is_valid` AND `action` IN ('PATCH', 'DISMISS') THEN `action` "
+        f"ELSE '{INVALID_VALUES[SECURITY_AGENT]}' END"
     )
     assert _flat(written["patch_status"]) == (
         "CASE WHEN `is_valid` AND `action` = 'PATCH' AND `commit_sha` IS NOT NULL THEN 'PATCHED' "
@@ -1261,12 +1349,12 @@ def test_the_security_input_is_the_finding_as_one_json_object():
     reaches the agent."""
     built = _built_keys(read(SECURITY_INSERT))
     assert built == [
-        ("finding_id", "f.`finding_id`"), ("repository", "f.`repository`"), ("cve_id", "f.`cve_id`"),
-        ("cvss_score", "f.`cvss_score`"), ("package", "f.`package`"),
-        ("installed_version", "f.`installed_version`"), ("fixed_version", "f.`fixed_version`"),
-        ("scanner_said", "f.`finding`"),
+        ("finding_id", "`finding_id`"), ("repository", "`repository`"), ("cve_id", "`cve_id`"),
+        ("cvss_score", "`cvss_score`"), ("package", "`package`"),
+        ("installed_version", "`installed_version`"), ("fixed_version", "`fixed_version`"),
+        ("scanner_said", "`finding`"),
     ]  # fmt: skip
-    columns = {value.removeprefix("f.").strip("`") for _, value in built}
+    columns = {value.strip("`") for _, value in built}
     assert columns == set(_columns("critical_cves")) - {"event_time"}
     assert "WHERE `cvss_score` >= 9.0;" in read("04_insert_critical_cves.sql")
 
@@ -1370,12 +1458,35 @@ def test_insert_maps_a_failed_or_out_of_set_answer_to_invalid(name):
     agent, _ = INSERTS[name]
     sql = read(name)
     assert "`agent_status` = 'SUCCESS'" in sql
-    assert "ELSE 'INVALID'" in sql
+    assert f"ELSE '{INVALID_VALUES[agent]}'" in sql
     for answer in ALLOWED_ANSWERS[agent]:
         assert f"'{answer}'" in sql
     for action in set(ACTIONS) - set(ALLOWED_ANSWERS[agent]):
         assert f"'{action}'" not in sql, "an agent must not accept another agent's action"
     assert "a.`agent_response`" in sql, "the raw answer is always written"
+
+
+@pytest.mark.parametrize("name", INSERTS)
+def test_each_insert_writes_exactly_its_own_agents_invalid_value(name):
+    """Spec decision 1 (D-093): the one value an INSERT writes for a failed call, an answer that
+    is not one JSON object, or one whose answer is missing or not allowed is
+    INVALID_CHECK_<AGENT NAME IN CAPITALS>_OUTPUT, its own agent's: the one invalid value its CASE
+    writes, and no other agent's value, nor the bare INVALID of before, anywhere in the file."""
+    agent, _ = INSERTS[name]
+    value = INVALID_VALUES[agent]
+    assert value == f"INVALID_CHECK_{agent.upper()}_OUTPUT"
+    body = read(name)[read(name).index("INSERT INTO") :]
+    assert re.findall(r"ELSE '(INVALID\w*)'", body) == [value]
+    assert "'INVALID'" not in read(name)
+    for other, other_value in INVALID_VALUES.items():
+        if other != agent:
+            assert other_value not in read(name), other
+
+
+def test_the_six_invalid_values_are_one_per_agent():
+    """D-093: six agents, six different values, and every agent that has an INSERT has one."""
+    assert set(INVALID_VALUES) == {agent for agent, _ in INSERTS.values()} == set(AGENT_FILES)
+    assert len(set(INVALID_VALUES.values())) == len(INVALID_VALUES)
 
 
 def test_lab_4_is_one_agent_and_one_insert_per_use_case():
@@ -1412,26 +1523,29 @@ def test_the_release_input_is_the_breach_as_one_json_object():
     error rate in percent to one decimal and the threshold worked out here, the numbers as JSON
     numbers. Nulls go in as JSON null, with no N/A fallback. Every column it reads is
     service_error_rate's."""
-    built = _built_keys(read(RELEASE_INSERT))
+    sql = read(RELEASE_INSERT)
+    built = _built_keys(sql)
     assert built == [
-        ("service_name", "h.`service_name`"), ("trigger", "'ERROR_RATE_HIGH'"),
-        ("error_rate_pct", "ROUND(h.`error_rate` * 100, 1)"), ("threshold_pct", "25"),
-        ("error_count", "h.`error_count`"), ("traffic_count", "h.`traffic_count`"),
-        ("last_change", "h.`last_change`"), ("seconds_since_deploy", "h.`seconds_since_deploy`"),
-        ("previous_version", "h.`previous_version`"),
+        ("service_name", "`service_name`"), ("trigger", "'ERROR_RATE_HIGH'"),
+        ("error_rate_pct", "ROUND(`error_rate` * 100, 1)"), ("threshold_pct", "25"),
+        ("error_count", "`error_count`"), ("traffic_count", "`traffic_count`"),
+        ("last_change", "`last_change`"), ("seconds_since_deploy", "`seconds_since_deploy`"),
+        ("previous_version", "`previous_version`"),
     ]  # fmt: skip
-    read_columns = set(re.findall(r"h\.`(\w+)`", read(RELEASE_INSERT)))
+    derived = sql[sql.index("    FROM (\n      SELECT\n") : sql.index("      FROM `service_error_rate`")]
+    read_columns = set(re.findall(r"`(\w+)`", derived)) - {"agent_input"}
     assert read_columns <= set(_columns("service_error_rate")), read_columns - set(_columns("service_error_rate"))
 
 
 @pytest.mark.parametrize("name", METRIC_INSERTS)
 def test_a_metric_insert_header_tells_the_json_in_and_out(name):
     """The header says the input is built with JSON_OBJECT and the answer read with JSON_VALUE
-    (D-092), and nothing in the file is left of the regex parse or the CONCAT input. The
-    web-gateway header explains is_valid and the fenced answer; payments refers to it."""
+    (D-092), names the agent's invalid value (D-093), and nothing in the file is left of the regex
+    parse or the CONCAT input. The web-gateway header explains is_valid and the fenced answer;
+    payments refers to it."""
     sql = read(name)
     header = " ".join(line.removeprefix("--").strip() for line in sql[: sql.index("INSERT INTO")].splitlines())
-    for words in ("JSON_OBJECT", "JSON_VALUE", "D-092", "INVALID", "earliest offset"):
+    for words in ("JSON_OBJECT", "JSON_VALUE", "D-092", INVALID_VALUES[INSERTS[name][0]], "earliest offset"):
         assert words in header, words
     if name == RELEASE_INSERT:
         assert "is_valid" in header and "code fence" in header and "NULL ON NULL" in header
@@ -1445,25 +1559,29 @@ def test_the_health_insert_takes_every_payments_anomaly():
     sql = read(HEALTH_INSERT)
     body = sql[sql.index("INSERT INTO") :]
     assert body.count("WHERE") == 1
-    assert "      WHERE `latency_status` = 'HIGH' OR `traffic_status` IN ('HIGH', 'LOW')\n    ) h,\n" in body
+    assert (
+        "        WHERE `latency_status` = 'HIGH' OR `traffic_status` IN ('HIGH', 'LOW')\n      ) s\n    ) h,\n" in body
+    )
     assert body.count(";") == 1 and body.rstrip().endswith("\n) p;")
 
 
 def _health_trigger() -> str:
-    """The CASE the health INSERT's derived table names `trigger`."""
-    return re.search(r"\n        (CASE\n.*?\n        END) AS `trigger`\n", read(HEALTH_INSERT), re.DOTALL).group(1)
+    """The CASE the health INSERT's innermost derived table names `trigger`."""
+    return re.search(r"\n {10}(CASE\n.*?\n {10}END) AS `trigger`\n", read(HEALTH_INSERT), re.DOTALL).group(1)
 
 
 def test_the_health_insert_works_out_the_trigger_once_and_uses_it_twice():
-    """Spec decision 5: one CASE, in the derived table, written to the trigger column and given to
-    the agent under its trigger key (D-092), so the two cannot disagree."""
+    """Spec decision 5: one CASE, in the innermost derived table, written to the trigger column and
+    given to the agent under its trigger key (D-092), so the two cannot disagree. The derived
+    table above it passes the trigger on and builds agent_input from it (D-093)."""
     sql = read(HEALTH_INSERT)
     body = sql[sql.index("INSERT INTO") :]
     written = dict(zip(_written_columns(sql), _select_items(sql), strict=True))
     assert written["agent_name"] == f"'{HEALTH_AGENT}'"
     assert written["trigger"] == "`trigger`"
     assert "\n    r.`window_end`, r.`service_name`, r.`trigger`,\n" in _parse_level(sql)
-    assert ("trigger", "h.`trigger`") in _built_keys(sql)
+    assert ("trigger", "`trigger`") in _built_keys(sql)
+    assert "\n      h.`window_end`, h.`service_name`, h.`trigger`, h.`agent_input`,\n" in sql
     for trigger in ("TRAFFIC_LOW", "TRAFFIC_HIGH", "LATENCY_HIGH"):
         assert body.count(trigger) == 1 and f"'{trigger}'" in _health_trigger(), trigger
 
@@ -1473,25 +1591,26 @@ def test_the_health_input_has_one_shape_for_every_trigger():
     object, each under its column's name: the service and its tier, the trigger, the latency
     against its forecast and upper bound, the request count against its forecast and band, the
     last change and the previous version, rounded as before, nulls as JSON null. Every column it
-    reads is one the derived table names, and every one of those is service_health's."""
+    reads is one the innermost derived table names, and every one of those but the window is read
+    by it or is service_health's."""
     sql = read(HEALTH_INSERT)
     assert _built_keys(sql) == [
-        ("service_name", "h.`service_name`"), ("tier", "h.`tier`"), ("trigger", "h.`trigger`"),
-        ("avg_latency_ms", "ROUND(h.`avg_latency_ms`, 1)"),
-        ("expected_latency_ms", "ROUND(h.`expected_latency_ms`, 1)"),
-        ("latency_upper_bound", "ROUND(h.`latency_upper_bound`, 1)"),
-        ("traffic_count", "h.`traffic_count`"),
-        ("expected_traffic_count", "ROUND(h.`expected_traffic_count`, 0)"),
-        ("traffic_lower_bound", "ROUND(h.`traffic_lower_bound`, 0)"),
-        ("traffic_upper_bound", "ROUND(h.`traffic_upper_bound`, 0)"),
-        ("last_change", "h.`last_change`"), ("seconds_since_deploy", "h.`seconds_since_deploy`"),
-        ("previous_version", "h.`previous_version`"),
+        ("service_name", "`service_name`"), ("tier", "`tier`"), ("trigger", "`trigger`"),
+        ("avg_latency_ms", "ROUND(`avg_latency_ms`, 1)"),
+        ("expected_latency_ms", "ROUND(`expected_latency_ms`, 1)"),
+        ("latency_upper_bound", "ROUND(`latency_upper_bound`, 1)"),
+        ("traffic_count", "`traffic_count`"),
+        ("expected_traffic_count", "ROUND(`expected_traffic_count`, 0)"),
+        ("traffic_lower_bound", "ROUND(`traffic_lower_bound`, 0)"),
+        ("traffic_upper_bound", "ROUND(`traffic_upper_bound`, 0)"),
+        ("last_change", "`last_change`"), ("seconds_since_deploy", "`seconds_since_deploy`"),
+        ("previous_version", "`previous_version`"),
     ]  # fmt: skip
     built = _agent_input(sql)
     assert "CASE" not in built and "IF(" not in built, "the input does not change with the trigger"
-    derived = sql[sql.index("    FROM (\n      SELECT\n") : sql.index("      FROM `service_health`")]
-    named = re.findall(r"^        `(\w+)`,$", derived, re.MULTILINE)
-    assert set(re.findall(r"h\.`(\w+)`", sql)) == {*named, "trigger"}
+    innermost = sql[sql.index("      FROM (\n        SELECT\n") : sql.index("        FROM `service_health`")]
+    named = re.findall(r"^          `(\w+)`,$", innermost, re.MULTILINE)
+    assert set(re.findall(r"`(\w+)`", built)) == {*named, "trigger"} - {"window_end"}
     assert set(named) <= set(_columns("service_health"))
 
 
@@ -1509,8 +1628,8 @@ def test_both_metric_inserts_parse_the_answer_the_same_way():
     """D-091 and D-092: one shape. The parse level reads the action, the target and the reason
     once each with JSON_VALUE, a target of N/A read as null, then is_valid and the raw answer, and
     the health INSERT passes its trigger on too. The outer SELECT is the same but for the table,
-    the agent, the trigger (a literal for web-gateway, worked out for payments) and each agent's
-    actions."""
+    the agent, the trigger (a literal for web-gateway, worked out for payments), each agent's
+    actions and its invalid value (D-093)."""
     release, health = read(RELEASE_INSERT), read(HEALTH_INSERT)
     parse = _parse_level(release)
     assert "\n    r.`window_end`, r.`service_name`,\n" in parse
@@ -1528,6 +1647,7 @@ def test_both_metric_inserts_parse_the_answer_the_same_way():
         .replace(f"'{RELEASE_AGENT}'", f"'{HEALTH_AGENT}'")
         .replace("'ERROR_RATE_HIGH'", "`trigger`")
         .replace("IN ('ROLLBACK', 'OBSERVE')", "IN ('ROLLBACK', 'INVESTIGATE_UPSTREAM', 'OBSERVE')")
+        .replace(f"'{INVALID_VALUES[RELEASE_AGENT]}'", f"'{INVALID_VALUES[HEALTH_AGENT]}'")
     )
     assert expected != _outer_select(release) and _outer_select(health) == expected
     assert "WHEN `is_valid` AND `action` IN ('ROLLBACK', 'OBSERVE') THEN `action`" in _outer_select(release)
@@ -1618,7 +1738,7 @@ def test_the_column_comments_name_the_agent_that_writes_and_nothing_else(metric_
     assert _comment(table_sql, "agent_name") == agent
     triggers = {t for t, owner in AGENT_FOR_TRIGGER.items() if owner == agent}
     assert _named(_comment(table_sql, "trigger")) == triggers
-    assert _named(_comment(table_sql, "action")) == {*ALLOWED_ACTIONS[agent], "INVALID"}
+    assert _named(_comment(table_sql, "action")) == {*ALLOWED_ACTIONS[agent], INVALID_VALUES[agent]}
     assert _comment(table_sql, "window_end") == f"End of the {source} window the decision was made on"
 
 
@@ -1655,10 +1775,13 @@ def test_the_ticket_table_is_created_by_the_platform_team_and_can_be_emptied(tic
 
 def test_the_ticket_action_is_never_null_and_names_the_responders_answers(ticket_table_sql):
     """Like ticket_triage.severity: lab 5.3 always writes an action, the responder's three or
-    INVALID."""
+    its invalid value (D-093)."""
     line = re.search(r"^\s+`action` (.+)$", ticket_table_sql, re.MULTILINE).group(1)
     assert line.startswith("STRING NOT NULL COMMENT ")
-    assert _named(_comment(ticket_table_sql, "action")) == {*ALLOWED_ANSWERS[TICKET_RESPONDER], "INVALID"}
+    assert _named(_comment(ticket_table_sql, "action")) == {
+        *ALLOWED_ANSWERS[TICKET_RESPONDER],
+        INVALID_VALUES[TICKET_RESPONDER],
+    }
 
 
 def test_no_select_star_with_extra_expressions():

@@ -22,6 +22,11 @@ decision by ``finding_id``. What the decision closed opens again, since the snap
 and the replay's record for the same key counts like a first one. Between two live records for
 one key, the first write time is kept and the newer content wins, as before (D-063).
 
+An agent's answer (a verdict or an action) is kept as it came when it is one of that agent's
+allowed answers, and as ``INVALID`` otherwise, a blank included (D-093): a lab INSERT writes its
+agent's own ``INVALID_CHECK_<AGENT>_OUTPUT`` for a failed call or an answer it can't use, and a
+team's own INSERT may write anything. The page reads every ``INVALID`` as "Invalid".
+
 - The **answer key** is one topic for every use case, ``answer_key`` (D-076), with one record
   per anomaly and nothing for a negative. ``apply_answer_key`` sends each record on by its
   ``service_name``: for web-gateway and payments it is an injected incident (two records, its
@@ -246,7 +251,16 @@ JUDGED = {"latency_status": "avg_latency_ms", "traffic_status": "traffic_count"}
 # keeps the two in step.
 ERROR_RATE_THRESHOLD_PCT = 25.0
 DEPLOY_CHANGES = ("DEPLOY", "ROLLBACK")
-INVALID = "INVALID"  # what the labs' INSERTs write for an answer they can't parse
+# Each agent's allowed answers (D-093). The wall keeps any other value, a blank included, as
+# INVALID, which the page reads "Invalid" (the module docstring says why no one value is tested).
+INVALID = "INVALID"
+VERDICTS = (HIGH, LOW)  # either classifier's (lab 5.1, D-089)
+RESPONDER_ACTIONS = ("ROLLBACK", "SCALE_OUT", "INVESTIGATE_UPSTREAM")  # the ticket responder's (lab 5.3)
+SECURITY_ACTIONS = (PATCH, DISMISS)  # the security agent's (lab 6.4)
+METRIC_ACTIONS = {  # by service, its use case's agent's (lab 4.3, D-072)
+    "web-gateway": ("ROLLBACK", "OBSERVE"),  # the release agent's
+    "payments": ("ROLLBACK", "INVESTIGATE_UPSTREAM", "OBSERVE"),  # the health agent's
+}
 # Lab 6.1's rule (sql/code-security/04_insert_critical_cves.sql), CVSS's Critical band; a test keeps them in
 # step.
 CRITICAL_CVSS = 9.0
@@ -618,7 +632,7 @@ class OpsWallState:
             ticket = self._ticket(record)
             if ticket is not None:
                 _fill(ticket, record, TICKET_FIELDS)
-                ticket.verdict = record.get("severity") or INVALID
+                ticket.verdict = _answer(record.get("severity"), VERDICTS)
                 ticket.verdict_reason = record.get("reason")
                 ticket.classified_at = _earliest(ticket.classified_at, _written(kafka_ts, ticket))
 
@@ -644,7 +658,7 @@ class OpsWallState:
             if ticket is not None:
                 if ticket.event_time is None:
                     ticket.event_time = _to_seconds(record.get("event_time"))
-                ticket.action = record.get("action") or INVALID
+                ticket.action = _answer(record.get("action"), RESPONDER_ACTIONS)
                 ticket.action_reason = record.get("reason")
                 ticket.answered_at = _earliest(ticket.answered_at, _written(kafka_ts, ticket))
 
@@ -702,7 +716,7 @@ class OpsWallState:
             finding = self._finding(record)
             if finding is not None:
                 _fill(finding, record, FINDING_FIELDS)
-                finding.action = record.get("action") or INVALID
+                finding.action = _answer(record.get("action"), SECURITY_ACTIONS)
                 finding.reason = record.get("reason")
                 finding.patch_status = record.get("patch_status")
                 finding.commit_sha = record.get("commit_sha")
@@ -1417,7 +1431,8 @@ DECIDED_WORDS = {PATCH: "Patched", DISMISS: "Dismissed"}  # our closed bar: "Pat
 DECIDED_TONES = {PATCH: "good", DISMISS: "muted"}         # and the colour the page draws those words in
 PATCHED, FAILED = "PATCHED", "FAILED"  # lab 6.4's patch_status, besides N/A
 # How Flink's answer starts when it can't fetch the patch agent's card: the whole agent call
-# fails before the model answers, so lab 6.4 writes INVALID (issue 02's step 5, a stopped patch agent).
+# fails before the model answers, so lab 6.4 writes INVALID_CHECK_SECURITY_AGENT_OUTPUT, an
+# INVALID here (issue 02's step 5, a stopped patch agent).
 CARD_FAILED_ANSWER = "Exception while initializing A2A client"
 
 
@@ -1768,12 +1783,18 @@ def _decision(record: dict, window_end: float | None, at: float, agent: str) -> 
     return DecisionMark(
         at=at,
         window_end=window_end or at,
-        action=record.get("action") or INVALID,
+        action=_answer(record.get("action"), METRIC_ACTIONS.get(record.get("service_name"), ())),
         trigger=record.get("trigger") or "",
         target=record.get("target"),
         reason=record.get("reason"),
         agent=agent,
     )
+
+
+def _answer(value, allowed: tuple[str, ...]) -> str:
+    """An agent's answer as the wall keeps it: the value when it is one of the agent's allowed
+    answers, INVALID for anything else, a blank included (D-093)."""
+    return value if value in allowed else INVALID
 
 
 def _incident_end(inc: IncidentEvent, now: float) -> float:

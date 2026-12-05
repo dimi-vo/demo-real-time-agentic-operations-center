@@ -379,9 +379,10 @@ resource "confluent_flink_statement" "create_web_gateway_decisions_table" {
       `service_name` STRING NOT NULL,
       `agent_name` STRING NOT NULL COMMENT 'release_agent',
       `trigger` STRING NOT NULL COMMENT 'ERROR_RATE_HIGH',
-      `action` STRING NOT NULL COMMENT 'ROLLBACK, OBSERVE, or INVALID',
+      `action` STRING NOT NULL COMMENT 'ROLLBACK, OBSERVE, or INVALID_CHECK_RELEASE_AGENT_OUTPUT',
       `target` STRING COMMENT 'Version for a ROLLBACK, otherwise null',
       `reason` STRING COMMENT 'The agent explanation, one or two sentences',
+      `agent_input` STRING COMMENT 'The JSON object the agent was given, as the INSERT passed it to AI_RUN_AGENT',
       `raw_response` STRING COMMENT 'The full agent answer, kept for debugging when parsing returns null',
       PRIMARY KEY (`window_end`, `service_name`) NOT ENFORCED
     )
@@ -422,9 +423,10 @@ resource "confluent_flink_statement" "create_payments_decisions_table" {
       `service_name` STRING NOT NULL,
       `agent_name` STRING NOT NULL COMMENT 'health_agent',
       `trigger` STRING NOT NULL COMMENT 'LATENCY_HIGH, TRAFFIC_HIGH or TRAFFIC_LOW',
-      `action` STRING NOT NULL COMMENT 'ROLLBACK, INVESTIGATE_UPSTREAM, OBSERVE, or INVALID',
+      `action` STRING NOT NULL COMMENT 'ROLLBACK, INVESTIGATE_UPSTREAM, OBSERVE, or INVALID_CHECK_HEALTH_AGENT_OUTPUT',
       `target` STRING COMMENT 'Version for a ROLLBACK, otherwise null',
       `reason` STRING COMMENT 'The agent explanation, one or two sentences',
+      `agent_input` STRING COMMENT 'The JSON object the agent was given, as the INSERT passed it to AI_RUN_AGENT',
       `raw_response` STRING COMMENT 'The full agent answer, kept for debugging when parsing returns null',
       PRIMARY KEY (`window_end`, `service_name`) NOT ENFORCED
     )
@@ -470,7 +472,7 @@ resource "confluent_flink_statement" "create_ticket_verdicts_table" {
       `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it: lab 5.1 writes the P1 rows from its P1 lane and the others from its non-P1 lane',
       `subject` STRING COMMENT 'The ticket subject line',
       `description` STRING COMMENT 'The ticket text: one to three sentences in English',
-      `severity` STRING NOT NULL COMMENT 'The classifier verdict: HIGH or LOW, or INVALID when the call failed or the answer did not parse',
+      `severity` STRING NOT NULL COMMENT 'The classifier verdict: HIGH or LOW, or INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT or INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT, by lane, when the call failed or the answer did not parse',
       `reason` STRING COMMENT 'The classifier explanation, one or two sentences; lab 5.3 passes it to the responder',
       `raw_response` STRING COMMENT 'The full classifier answer, kept for debugging when parsing returns null',
       WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
@@ -516,7 +518,7 @@ resource "confluent_flink_statement" "create_ticket_triage_table" {
       `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it, copied from ticket_verdicts',
       `subject` STRING COMMENT 'The ticket subject line',
       `description` STRING COMMENT 'The ticket text: one to three sentences in English',
-      `severity` STRING NOT NULL COMMENT 'The classifier verdict: HIGH, or INVALID when the call failed or the answer did not parse; lab 5.2 routes LOW to ticket_backlog',
+      `severity` STRING NOT NULL COMMENT 'The classifier verdict: HIGH, or INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT or INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT, by lane, when the call failed or the answer did not parse; lab 5.2 routes LOW to ticket_backlog',
       `reason` STRING COMMENT 'The classifier explanation, one or two sentences; lab 5.3 passes it to the responder',
       `raw_response` STRING COMMENT 'The full classifier answer, kept for debugging when parsing returns null',
       WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
@@ -603,8 +605,9 @@ resource "confluent_flink_statement" "create_checkout_decisions_table" {
       `ticket_id` STRING COMMENT 'The ticket id in its source: ZD-48215 for Zendesk, INC0041872 for ServiceNow',
       `source` STRING COMMENT 'Where the ticket was filed: ZENDESK or SERVICENOW',
       `subject` STRING COMMENT 'The ticket subject line',
-      `action` STRING NOT NULL COMMENT 'The responder decision: ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM, or INVALID when the call failed or the answer did not parse',
+      `action` STRING NOT NULL COMMENT 'The responder decision: ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM, or INVALID_CHECK_TICKET_RESPONDER_OUTPUT when the call failed or the answer did not parse',
       `reason` STRING COMMENT 'The responder explanation, one or two sentences',
+      `agent_input` STRING COMMENT 'The JSON object the responder was given, as the INSERT passed it to AI_RUN_AGENT',
       `raw_response` STRING COMMENT 'The full responder answer, kept for debugging when parsing returns null',
       WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND,
       PRIMARY KEY (`event_time`, `ticket_id`) NOT ENFORCED
@@ -737,12 +740,13 @@ resource "confluent_flink_statement" "create_code_security_decisions_table" {
       `repository` STRING COMMENT 'The repository: web-gateway, checkout, payments, ci-tools or storefront-legacy (archived)',
       `cve_id` STRING COMMENT 'The CVE, fictional: CVE-2026-4xxxx',
       `cvss_score` DOUBLE COMMENT 'CVSS score, 9.0 or more, as in critical_cves',
-      `action` STRING NOT NULL COMMENT 'The security agent decision: PATCH or DISMISS, or INVALID when the call failed or the answer did not parse',
+      `action` STRING NOT NULL COMMENT 'The security agent decision: PATCH or DISMISS, or INVALID_CHECK_SECURITY_AGENT_OUTPUT when the call failed or the answer did not parse',
       `reason` STRING COMMENT 'The security agent explanation, one or two sentences',
       `patch_status` STRING NOT NULL COMMENT 'PATCHED for a PATCH that came back with a commit, FAILED for a PATCH without one, N/A otherwise; worked out by lab 6.4, not the agent',
       `commit_sha` STRING COMMENT 'The commit the patch agent answered with, 7 hex digits; null unless parsed',
       `patch_started_at` TIMESTAMP(3) COMMENT 'When the patch agent started, from its reply; null unless parsed',
       `patch_finished_at` TIMESTAMP(3) COMMENT 'When the patch agent finished, from its reply; null unless parsed',
+      `agent_input` STRING COMMENT 'The JSON object the security agent was given, as the INSERT passed it to AI_RUN_AGENT',
       `raw_response` STRING COMMENT 'The full security agent answer, kept for debugging when parsing returns null',
       WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND,
       PRIMARY KEY (`event_time`, `finding_id`) NOT ENFORCED
@@ -809,7 +813,7 @@ resource "confluent_flink_statement" "create_progress_table" {
       `service_name` STRING NOT NULL COMMENT 'The use case this row scores, as answer_key names it: web-gateway, payments, checkout or code-security',
       `anomalies` INT NOT NULL COMMENT 'Anomalies in answer_key, each counted once by its first record, answered or not',
       `correct` INT NOT NULL COMMENT 'Anomalies whose decision has the expected action; a PATCH only if the patch did not fail',
-      `wrong_action` INT NOT NULL COMMENT 'Anomalies whose decision has another action: INVALID, OBSERVE on an incident, or a PATCH whose patch failed',
+      `wrong_action` INT NOT NULL COMMENT 'Anomalies whose decision has another action: an INVALID_CHECK_<AGENT>_OUTPUT value, OBSERVE on an incident, or a PATCH whose patch failed',
       `false_alarms` INT NOT NULL COMMENT 'Decisions that match no anomaly and do something: ROLLBACK, INVESTIGATE_UPSTREAM, SCALE_OUT or PATCH',
       PRIMARY KEY (`service_name`) NOT ENFORCED
     )
@@ -1413,10 +1417,11 @@ resource "confluent_flink_statement" "insert_release_agent" {
       'ERROR_RATE_HIGH',
       CASE
         WHEN `is_valid` AND `action` IN ('ROLLBACK', 'OBSERVE') THEN `action`
-        ELSE 'INVALID'
+        ELSE 'INVALID_CHECK_RELEASE_AGENT_OUTPUT'
       END,
       `target`,
       `reason`,
+      `agent_input`,
       `raw_response`
     FROM (
       SELECT
@@ -1425,30 +1430,34 @@ resource "confluent_flink_statement" "insert_release_agent" {
         NULLIF(TRIM(JSON_VALUE(r.`answer`, '$.target')), 'N/A') AS `target`,
         TRIM(JSON_VALUE(r.`answer`, '$.reason')) AS `reason`,
         (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
+        r.`agent_input`,
         r.`agent_response` AS `raw_response`
       FROM (
         SELECT
-          h.`window_end`, h.`service_name`,
+          h.`window_end`, h.`service_name`, h.`agent_input`,
           a.`agent_status`, a.`agent_response`,
           REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
         FROM (
-          SELECT *
+          SELECT
+            `window_end`,
+            `service_name`,
+            JSON_OBJECT(
+              KEY 'service_name' VALUE `service_name`,
+              KEY 'trigger' VALUE 'ERROR_RATE_HIGH',
+              KEY 'error_rate_pct' VALUE ROUND(`error_rate` * 100, 1),
+              KEY 'threshold_pct' VALUE 25,
+              KEY 'error_count' VALUE `error_count`,
+              KEY 'traffic_count' VALUE `traffic_count`,
+              KEY 'last_change' VALUE `last_change`,
+              KEY 'seconds_since_deploy' VALUE `seconds_since_deploy`,
+              KEY 'previous_version' VALUE `previous_version`
+            ) AS `agent_input`
           FROM `service_error_rate` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
           WHERE `error_status` = 'HIGH'
         ) h,
         LATERAL TABLE(AI_RUN_AGENT(
           'release_agent',
-          JSON_OBJECT(
-            KEY 'service_name' VALUE h.`service_name`,
-            KEY 'trigger' VALUE 'ERROR_RATE_HIGH',
-            KEY 'error_rate_pct' VALUE ROUND(h.`error_rate` * 100, 1),
-            KEY 'threshold_pct' VALUE 25,
-            KEY 'error_count' VALUE h.`error_count`,
-            KEY 'traffic_count' VALUE h.`traffic_count`,
-            KEY 'last_change' VALUE h.`last_change`,
-            KEY 'seconds_since_deploy' VALUE h.`seconds_since_deploy`,
-            KEY 'previous_version' VALUE h.`previous_version`
-          )
+          h.`agent_input`
         )) AS a(`agent_status`, `agent_response`)
       ) r
     ) p;
@@ -1487,10 +1496,11 @@ resource "confluent_flink_statement" "insert_health_agent" {
       `trigger`,
       CASE
         WHEN `is_valid` AND `action` IN ('ROLLBACK', 'INVESTIGATE_UPSTREAM', 'OBSERVE') THEN `action`
-        ELSE 'INVALID'
+        ELSE 'INVALID_CHECK_HEALTH_AGENT_OUTPUT'
       END,
       `target`,
       `reason`,
+      `agent_input`,
       `raw_response`
     FROM (
       SELECT
@@ -1499,52 +1509,60 @@ resource "confluent_flink_statement" "insert_health_agent" {
         NULLIF(TRIM(JSON_VALUE(r.`answer`, '$.target')), 'N/A') AS `target`,
         TRIM(JSON_VALUE(r.`answer`, '$.reason')) AS `reason`,
         (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
+        r.`agent_input`,
         r.`agent_response` AS `raw_response`
       FROM (
         SELECT
-          h.`window_end`, h.`service_name`, h.`trigger`,
+          h.`window_end`, h.`service_name`, h.`trigger`, h.`agent_input`,
           a.`agent_status`, a.`agent_response`,
           REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
         FROM (
           SELECT
             `window_end`,
             `service_name`,
-            `tier`,
-            `avg_latency_ms`,
-            `expected_latency_ms`,
-            `latency_upper_bound`,
-            `traffic_count`,
-            `expected_traffic_count`,
-            `traffic_lower_bound`,
-            `traffic_upper_bound`,
-            `last_change`,
-            `seconds_since_deploy`,
-            `previous_version`,
-            CASE
-              WHEN `traffic_status` = 'LOW' THEN 'TRAFFIC_LOW'
-              WHEN `traffic_status` = 'HIGH' THEN 'TRAFFIC_HIGH'
-              ELSE 'LATENCY_HIGH'
-            END AS `trigger`
-          FROM `service_health` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
-          WHERE `latency_status` = 'HIGH' OR `traffic_status` IN ('HIGH', 'LOW')
+            `trigger`,
+            JSON_OBJECT(
+              KEY 'service_name' VALUE `service_name`,
+              KEY 'tier' VALUE `tier`,
+              KEY 'trigger' VALUE `trigger`,
+              KEY 'avg_latency_ms' VALUE ROUND(`avg_latency_ms`, 1),
+              KEY 'expected_latency_ms' VALUE ROUND(`expected_latency_ms`, 1),
+              KEY 'latency_upper_bound' VALUE ROUND(`latency_upper_bound`, 1),
+              KEY 'traffic_count' VALUE `traffic_count`,
+              KEY 'expected_traffic_count' VALUE ROUND(`expected_traffic_count`, 0),
+              KEY 'traffic_lower_bound' VALUE ROUND(`traffic_lower_bound`, 0),
+              KEY 'traffic_upper_bound' VALUE ROUND(`traffic_upper_bound`, 0),
+              KEY 'last_change' VALUE `last_change`,
+              KEY 'seconds_since_deploy' VALUE `seconds_since_deploy`,
+              KEY 'previous_version' VALUE `previous_version`
+            ) AS `agent_input`
+          FROM (
+            SELECT
+              `window_end`,
+              `service_name`,
+              `tier`,
+              `avg_latency_ms`,
+              `expected_latency_ms`,
+              `latency_upper_bound`,
+              `traffic_count`,
+              `expected_traffic_count`,
+              `traffic_lower_bound`,
+              `traffic_upper_bound`,
+              `last_change`,
+              `seconds_since_deploy`,
+              `previous_version`,
+              CASE
+                WHEN `traffic_status` = 'LOW' THEN 'TRAFFIC_LOW'
+                WHEN `traffic_status` = 'HIGH' THEN 'TRAFFIC_HIGH'
+                ELSE 'LATENCY_HIGH'
+              END AS `trigger`
+            FROM `service_health` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+            WHERE `latency_status` = 'HIGH' OR `traffic_status` IN ('HIGH', 'LOW')
+          ) s
         ) h,
         LATERAL TABLE(AI_RUN_AGENT(
           'health_agent',
-          JSON_OBJECT(
-            KEY 'service_name' VALUE h.`service_name`,
-            KEY 'tier' VALUE h.`tier`,
-            KEY 'trigger' VALUE h.`trigger`,
-            KEY 'avg_latency_ms' VALUE ROUND(h.`avg_latency_ms`, 1),
-            KEY 'expected_latency_ms' VALUE ROUND(h.`expected_latency_ms`, 1),
-            KEY 'latency_upper_bound' VALUE ROUND(h.`latency_upper_bound`, 1),
-            KEY 'traffic_count' VALUE h.`traffic_count`,
-            KEY 'expected_traffic_count' VALUE ROUND(h.`expected_traffic_count`, 0),
-            KEY 'traffic_lower_bound' VALUE ROUND(h.`traffic_lower_bound`, 0),
-            KEY 'traffic_upper_bound' VALUE ROUND(h.`traffic_upper_bound`, 0),
-            KEY 'last_change' VALUE h.`last_change`,
-            KEY 'seconds_since_deploy' VALUE h.`seconds_since_deploy`,
-            KEY 'previous_version' VALUE h.`previous_version`
-          )
+          h.`agent_input`
         )) AS a(`agent_status`, `agent_response`)
       ) r
     ) p;
@@ -1699,7 +1717,7 @@ resource "confluent_flink_statement" "insert_p1_ticket_classifier" {
       `event_time`, `ticket_id`, `source`, `service_name`, `priority`, `subject`, `description`,
       CASE
         WHEN `is_valid` AND `severity` IN ('HIGH', 'LOW') THEN `severity`
-        ELSE 'INVALID'
+        ELSE 'INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT'
       END,
       `reason`,
       `raw_response`
@@ -1764,7 +1782,7 @@ resource "confluent_flink_statement" "insert_non_p1_ticket_classifier" {
       `event_time`, `ticket_id`, `source`, `service_name`, `priority`, `subject`, `description`,
       CASE
         WHEN `is_valid` AND `severity` IN ('HIGH', 'LOW') THEN `severity`
-        ELSE 'INVALID'
+        ELSE 'INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT'
       END,
       `reason`,
       `raw_response`
@@ -1807,8 +1825,8 @@ resource "confluent_flink_statement" "insert_non_p1_ticket_classifier" {
   depends_on = [confluent_flink_statement.insert_p1_ticket_classifier]
 }
 
-# Lab 5.2 (sql/checkout/08_insert_ticket_triage_and_backlog.sql): the router, one statement set, HIGH and INVALID to
-# ticket_triage and LOW to ticket_backlog (D-089). Its one statement runs both INSERTs. Not
+# Lab 5.2 (sql/checkout/08_insert_ticket_triage_and_backlog.sql): the router, one statement set, HIGH and invalid
+# verdicts (a classifier's INVALID_CHECK_..._OUTPUT value, D-093) to ticket_triage and LOW to ticket_backlog (D-089). Its one statement runs both INSERTs. Not
 # checked live: that the provider accepts a statement set (Confluent Cloud ran one on
 # 2026-12-03).
 resource "confluent_flink_statement" "insert_ticket_triage_and_backlog" {
@@ -1932,9 +1950,10 @@ resource "confluent_flink_statement" "insert_ticket_responder" {
       `subject`,
       CASE
         WHEN `is_valid` AND `action` IN ('ROLLBACK', 'SCALE_OUT', 'INVESTIGATE_UPSTREAM') THEN `action`
-        ELSE 'INVALID'
+        ELSE 'INVALID_CHECK_TICKET_RESPONDER_OUTPUT'
       END,
       `reason`,
+      `agent_input`,
       `raw_response`
     FROM (
       SELECT
@@ -1942,27 +1961,33 @@ resource "confluent_flink_statement" "insert_ticket_responder" {
         UPPER(TRIM(JSON_VALUE(r.`answer`, '$.action'))) AS `action`,
         TRIM(JSON_VALUE(r.`answer`, '$.reason')) AS `reason`,
         (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
+        r.`agent_input`,
         r.`agent_response` AS `raw_response`
       FROM (
         SELECT
-          tr.`event_time`, tr.`ticket_id`, tr.`source`, tr.`subject`,
+          tr.`event_time`, tr.`ticket_id`, tr.`source`, tr.`subject`, tr.`agent_input`,
           a.`agent_status`, a.`agent_response`,
           REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
         FROM (
-          SELECT *
+          SELECT
+            `event_time`,
+            `ticket_id`,
+            `source`,
+            `subject`,
+            JSON_OBJECT(
+              KEY 'ticket_id' VALUE `ticket_id`,
+              KEY 'source' VALUE `source`,
+              KEY 'priority' VALUE `priority`,
+              KEY 'subject' VALUE `subject`,
+              KEY 'description' VALUE `description`,
+              KEY 'classifier_said' VALUE `reason`
+            ) AS `agent_input`
           FROM `ticket_triage` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
           WHERE `severity` = 'HIGH'
         ) tr,
         LATERAL TABLE(AI_RUN_AGENT(
           'ticket_responder',
-          JSON_OBJECT(
-            KEY 'ticket_id' VALUE tr.`ticket_id`,
-            KEY 'source' VALUE tr.`source`,
-            KEY 'priority' VALUE tr.`priority`,
-            KEY 'subject' VALUE tr.`subject`,
-            KEY 'description' VALUE tr.`description`,
-            KEY 'classifier_said' VALUE tr.`reason`
-          )
+          tr.`agent_input`
         )) AS a(`agent_status`, `agent_response`)
       ) r
     ) p;
@@ -2235,7 +2260,7 @@ resource "confluent_flink_statement" "insert_security_agent" {
       `event_time`, `finding_id`, `repository`, `cve_id`, `cvss_score`,
       CASE
         WHEN `is_valid` AND `action` IN ('PATCH', 'DISMISS') THEN `action`
-        ELSE 'INVALID'
+        ELSE 'INVALID_CHECK_SECURITY_AGENT_OUTPUT'
       END,
       `reason`,
       CASE
@@ -2246,6 +2271,7 @@ resource "confluent_flink_statement" "insert_security_agent" {
       `commit_sha`,
       TO_TIMESTAMP(`patch_started_at`, 'yyyy-MM-dd''T''HH:mm:ss.SSS''Z'''),
       TO_TIMESTAMP(`patch_finished_at`, 'yyyy-MM-dd''T''HH:mm:ss.SSS''Z'''),
+      `agent_input`,
       `raw_response`
     FROM (
       SELECT
@@ -2256,28 +2282,35 @@ resource "confluent_flink_statement" "insert_security_agent" {
         JSON_VALUE(r.`answer`, '$.patch.started_at') AS `patch_started_at`,
         JSON_VALUE(r.`answer`, '$.patch.finished_at') AS `patch_finished_at`,
         (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
+        r.`agent_input`,
         r.`agent_response` AS `raw_response`
       FROM (
         SELECT
-          f.`event_time`, f.`finding_id`, f.`repository`, f.`cve_id`, f.`cvss_score`,
+          f.`event_time`, f.`finding_id`, f.`repository`, f.`cve_id`, f.`cvss_score`, f.`agent_input`,
           a.`agent_status`, a.`agent_response`,
           REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
         FROM (
-          SELECT *
+          SELECT
+            `event_time`,
+            `finding_id`,
+            `repository`,
+            `cve_id`,
+            `cvss_score`,
+            JSON_OBJECT(
+              KEY 'finding_id' VALUE `finding_id`,
+              KEY 'repository' VALUE `repository`,
+              KEY 'cve_id' VALUE `cve_id`,
+              KEY 'cvss_score' VALUE `cvss_score`,
+              KEY 'package' VALUE `package`,
+              KEY 'installed_version' VALUE `installed_version`,
+              KEY 'fixed_version' VALUE `fixed_version`,
+              KEY 'scanner_said' VALUE `finding`
+            ) AS `agent_input`
           FROM `critical_cves` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
         ) f,
         LATERAL TABLE(AI_RUN_AGENT(
           'security_agent',
-          JSON_OBJECT(
-            KEY 'finding_id' VALUE f.`finding_id`,
-            KEY 'repository' VALUE f.`repository`,
-            KEY 'cve_id' VALUE f.`cve_id`,
-            KEY 'cvss_score' VALUE f.`cvss_score`,
-            KEY 'package' VALUE f.`package`,
-            KEY 'installed_version' VALUE f.`installed_version`,
-            KEY 'fixed_version' VALUE f.`fixed_version`,
-            KEY 'scanner_said' VALUE f.`finding`
-          )
+          f.`agent_input`
         )) AS a(`agent_status`, `agent_response`)
       ) r
     ) p;

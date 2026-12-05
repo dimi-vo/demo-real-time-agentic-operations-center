@@ -11,7 +11,7 @@
 -- and so does starting it again after a stop.
 --
 -- Every verdict is written, LOW ones included, so the ops wall and `uv run evaluate` see each
--- one, not only the tickets that go on. The router (5.2) then sends the HIGH and INVALID
+-- one, not only the tickets that go on. The router (5.2) then sends the HIGH and the invalid
 -- verdicts to ticket_triage and the LOW ones to ticket_backlog. The seven ticket columns are
 -- copied as they came, so the router and the responder read one table without a join.
 --
@@ -25,8 +25,9 @@
 -- fence once, and the SELECT above it reads severity and reason with JSON_VALUE, the severity
 -- upper-cased and trimmed, the reason trimmed, and is_valid, which says the call succeeded and the
 -- answer is one JSON object and nothing else. The outer SELECT only decides: severity is the
--- parsed severity when is_valid and it is HIGH or LOW, and INVALID otherwise (a failed call, or
--- an answer with any other text around the object), so it is never null. raw_response always keeps the full answer.
+-- parsed severity when is_valid and it is HIGH or LOW, and INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT
+-- otherwise (a failed call, or an answer with any other text around the object), so it is never
+-- null; the value names this lane's agent (D-093). raw_response always keeps the full answer.
 --
 -- Running it twice classifies every P1 twice. To start clean, run `uv run reset`: it deletes
 -- every lab statement and drops the agents, so run 5.1.0 to 5.3.1 again in the order of their
@@ -36,7 +37,7 @@ SELECT
   `event_time`, `ticket_id`, `source`, `service_name`, `priority`, `subject`, `description`,
   CASE
     WHEN `is_valid` AND `severity` IN ('HIGH', 'LOW') THEN `severity`
-    ELSE 'INVALID'
+    ELSE 'INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT'
   END,
   `reason`,
   `raw_response`

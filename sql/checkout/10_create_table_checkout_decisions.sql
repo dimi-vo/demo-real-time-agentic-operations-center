@@ -15,14 +15,18 @@
 -- the two kinds of row apart. The security agent got its own code_security_decisions for the
 -- same reason (D-070).
 --
--- The ticket comes first, copied from ticket_triage: enough to say which ticket, from where,
--- about what, without a join. Not service_name (always checkout), and not the priority, the
--- description or the classifier's reason, which ticket_triage holds for the same ticket_id: the
--- ops wall and `uv run evaluate` know each ticket's priority from support_tickets (D-089). Then the decision: action is ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM when the
--- call succeeded and the answer parsed to one of them, and INVALID otherwise (never null, like
--- ticket_triage.severity); reason is the responder's explanation; raw_response keeps the full
--- answer. Nothing here says what the ticket really called for: that is in answer_key (D-076),
--- which no agent reads.
+-- The ticket comes first, copied from ticket_triage: enough to say which ticket, from where, about
+-- what, without a join. Not service_name (always checkout), and not the priority, the description
+-- or the classifier's reason as columns, which ticket_triage holds for the same ticket_id: the ops
+-- wall and `uv run evaluate` know each ticket's priority from support_tickets (D-089). Then the
+-- decision: action is ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM when the call succeeded and the
+-- answer parsed to one of them, and INVALID_CHECK_TICKET_RESPONDER_OUTPUT otherwise (D-093; never
+-- null, like ticket_triage.severity); reason is the responder's explanation; agent_input is the
+-- JSON object the responder was given, exactly as lab 5.3 handed it to AI_RUN_AGENT, the priority,
+-- the description and the classifier's reason among its keys (D-093); raw_response keeps the full
+-- answer. agent_input may be null: an INSERT is positional, so a team's own INSERT must give the
+-- column a value, but NULL will do. Nothing here says what the ticket really called for: that is
+-- in answer_key (D-076), which no agent reads.
 --
 -- No Real-Time Context Engine, unlike code_security_decisions: nothing asks about the ticket
 -- decisions over MCP, so Terraform turns none on for this topic (D-073).
@@ -56,8 +60,9 @@ CREATE TABLE IF NOT EXISTS `checkout_decisions` (
   `ticket_id` STRING COMMENT 'The ticket id in its source: ZD-48215 for Zendesk, INC0041872 for ServiceNow',
   `source` STRING COMMENT 'Where the ticket was filed: ZENDESK or SERVICENOW',
   `subject` STRING COMMENT 'The ticket subject line',
-  `action` STRING NOT NULL COMMENT 'The responder decision: ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM, or INVALID when the call failed or the answer did not parse',
+  `action` STRING NOT NULL COMMENT 'The responder decision: ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM, or INVALID_CHECK_TICKET_RESPONDER_OUTPUT when the call failed or the answer did not parse',
   `reason` STRING COMMENT 'The responder explanation, one or two sentences',
+  `agent_input` STRING COMMENT 'The JSON object the responder was given, as the INSERT passed it to AI_RUN_AGENT',
   `raw_response` STRING COMMENT 'The full responder answer, kept for debugging when parsing returns null',
   WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND,
   PRIMARY KEY (`event_time`, `ticket_id`) NOT ENFORCED

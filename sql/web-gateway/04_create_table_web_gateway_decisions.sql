@@ -17,10 +17,13 @@
 -- statement read them as one, so agent_name, trigger and service_name stay, though each is the
 -- same on every row here.
 --
--- Deliberately small (D-034): what happened, who answered, what to do. Everything the
--- agent was told is already in `service_error_rate` for the same (service_name, window_end),
--- so the dashboard and `uv run evaluate` join it there instead of storing it twice. Only a
--- ROLLBACK carries a target.
+-- Deliberately small (D-034): what happened, who answered, what to do. Only a ROLLBACK
+-- carries a target. The columns the agent read stay in `service_error_rate` for the same
+-- (service_name, window_end), where the dashboard and `uv run evaluate` join them, but the JSON
+-- object built from them is kept here too, as agent_input, just before raw_response: exactly
+-- what lab 4.3 handed AI_RUN_AGENT, so a decision can be read next to what its agent was given
+-- (D-093). It may be null: an INSERT is positional, so a team's own INSERT must give the column
+-- a value, but NULL will do.
 --
 -- `trigger` and `action` are quoted because they are reserved words in Flink SQL.
 --
@@ -48,9 +51,10 @@ CREATE TABLE IF NOT EXISTS `web_gateway_decisions` (
   `service_name` STRING NOT NULL,
   `agent_name` STRING NOT NULL COMMENT 'release_agent',
   `trigger` STRING NOT NULL COMMENT 'ERROR_RATE_HIGH',
-  `action` STRING NOT NULL COMMENT 'ROLLBACK, OBSERVE, or INVALID',
+  `action` STRING NOT NULL COMMENT 'ROLLBACK, OBSERVE, or INVALID_CHECK_RELEASE_AGENT_OUTPUT',
   `target` STRING COMMENT 'Version for a ROLLBACK, otherwise null',
   `reason` STRING COMMENT 'The agent explanation, one or two sentences',
+  `agent_input` STRING COMMENT 'The JSON object the agent was given, as the INSERT passed it to AI_RUN_AGENT',
   `raw_response` STRING COMMENT 'The full agent answer, kept for debugging when parsing returns null',
   PRIMARY KEY (`window_end`, `service_name`) NOT ENFORCED
 )

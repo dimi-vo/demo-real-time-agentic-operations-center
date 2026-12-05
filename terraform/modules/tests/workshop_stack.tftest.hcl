@@ -509,6 +509,20 @@ run "the_decision_tables_are_upsert_tables" {
     ]) && !strcontains(confluent_flink_statement.create_web_gateway_decisions_table.statement, "WATERMARK") && !strcontains(confluent_flink_statement.create_payments_decisions_table.statement, "WATERMARK")
     error_message = "checkout_decisions and code_security_decisions must keep their 5 s watermark, and web_gateway_decisions and payments_decisions must still have no watermark"
   }
+
+  # Each keeps the JSON object its agent was given as agent_input, a nullable STRING just before
+  # raw_response (D-093).
+  assert {
+    condition = alltrue([
+      for s in [
+        confluent_flink_statement.create_web_gateway_decisions_table,
+        confluent_flink_statement.create_payments_decisions_table,
+        confluent_flink_statement.create_checkout_decisions_table,
+        confluent_flink_statement.create_code_security_decisions_table,
+      ] : can(regex("\n  `agent_input` STRING COMMENT '[^']*',\n  `raw_response` STRING ", s.statement))
+    ])
+    error_message = "web_gateway_decisions, payments_decisions, checkout_decisions and code_security_decisions must each carry a nullable agent_input STRING just before raw_response"
+  }
 }
 
 # The Real-Time Context Engine serves code_security_decisions (D-070, spec decision 12), in the

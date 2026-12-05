@@ -325,11 +325,19 @@ def test_the_ticket_output_tables_take_support_tickets_options(table):
     assert _without_the_key(tail(f"*_create_table_{table}.sql"), table) == tail("source_support_tickets.sql")
 
 
+# What either classifier lane writes for a failed call or an answer it can't use (D-093).
+CLASSIFIER_INVALID_VALUES = (
+    "INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT",
+    "INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT",
+)
+
+
 @pytest.mark.parametrize(
     ("table", "values"),
     [
-        ("ticket_verdicts", ("HIGH", "LOW", "INVALID")),
-        ("ticket_triage", ("HIGH", "INVALID")),  # the router's other leg takes LOW (D-089)
+        # D-093: each lane's own invalid value
+        ("ticket_verdicts", ("HIGH", "LOW", *CLASSIFIER_INVALID_VALUES)),
+        ("ticket_triage", ("HIGH", *CLASSIFIER_INVALID_VALUES)),  # the router's other leg takes LOW (D-089)
         ("ticket_backlog", ("LOW",)),
     ],
 )
@@ -363,7 +371,8 @@ def _not_null_columns(sql: str) -> list[str]:
 def test_checkout_decisions_carries_the_ticket_then_the_decision():
     # D-073: lab 5.3's own table. The ticket's time, id, source and subject, typed as
     # ticket_triage has them, then the responder's decision, which is never null. A ticket has
-    # no window, agent, trigger or target, and service_name and priority never change.
+    # no window, agent, trigger or target, and service_name and priority never change. D-093:
+    # agent_input, what the responder was given, nullable, just before raw_response.
     sql = (ROOT / "sql/checkout/10_create_table_checkout_decisions.sql").read_text()
     columns = _ddl_columns(sql)
     assert list(columns.items()) == [
@@ -373,6 +382,7 @@ def test_checkout_decisions_carries_the_ticket_then_the_decision():
         ("subject", "string"),
         ("action", "string"),
         ("reason", "string"),
+        ("agent_input", "string"),
         ("raw_response", "string"),
     ]
     triage = _ddl_columns((ROOT / "sql/checkout/06_create_table_ticket_triage.sql").read_text())
@@ -416,9 +426,11 @@ def test_code_security_decisions_carries_the_finding_then_the_decision_then_the_
         ("commit_sha", "string"),
         ("patch_started_at", "local-timestamp-millis"),
         ("patch_finished_at", "local-timestamp-millis"),
+        ("agent_input", "string"),  # D-093: what the security agent was given
         ("raw_response", "string"),
     ]
-    # Lab 6.4 always writes an action and a patch status; everything it parses can be null.
+    # Lab 6.4 always writes an action and a patch status; everything it parses can be null, and so
+    # can agent_input, which a team's own INSERT may leave null (D-093).
     assert _not_null_columns(sql) == ["action", "patch_status"]
     for column in ("patch_started_at", "patch_finished_at"):
         assert re.search(rf"^\s+`{column}` TIMESTAMP\(3\) COMMENT ", sql, re.MULTILINE), column
@@ -426,7 +438,10 @@ def test_code_security_decisions_carries_the_finding_then_the_decision_then_the_
 
 @pytest.mark.parametrize(
     ("column", "values"),
-    [("action", ("PATCH", "DISMISS", "INVALID")), ("patch_status", ("PATCHED", "FAILED", "N/A"))],
+    [
+        ("action", ("PATCH", "DISMISS", "INVALID_CHECK_SECURITY_AGENT_OUTPUT")),  # D-093
+        ("patch_status", ("PATCHED", "FAILED", "N/A")),
+    ],
 )
 def test_the_decision_and_the_patch_status_name_their_three_values(column, values):
     sql = (ROOT / "sql/code-security/08_create_table_code_security_decisions.sql").read_text()
