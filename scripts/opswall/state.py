@@ -442,11 +442,14 @@ class _Block:
 class OpsWallState:
     """Thread-safe collector + snapshotter for the dashboard."""
 
-    def __init__(self, history_seconds: int = HISTORY_SECONDS, demo: bool = False) -> None:
+    def __init__(self, history_seconds: int = HISTORY_SECONDS, demo: bool = False, diagram: bool = False) -> None:
         self.history_seconds = history_seconds
         # The demo view (D-090): today's wall over the reference pipeline's intermediate tables.
         # The consumer reads it too, to know which topics to tail.
         self.demo = demo
+        # The data-flow diagram, the presenter's wall's only (`--presenter` and its password,
+        # D-104), in either view: it draws the reference pipeline, which a team shouldn't be handed.
+        self.diagram = diagram
         self._lock = threading.RLock()
         self._services = _seeded_services()
         self._tickets: dict[str, Ticket] = {}  # by ticket_id
@@ -860,6 +863,7 @@ class OpsWallState:
                 times = {name: ([], to_remediate) for name, (_, to_remediate) in times.items()}
             return {
                 "view": DEMO_VIEW if self.demo else HACKATHON_VIEW,  # which wall the page draws (D-090)
+                "diagram": self.diagram,  # whether the page shows the data-flow link (D-104)
                 "chartSeconds": CHART_SECONDS,  # every row's time axis
                 "errorThresholdPct": ERROR_RATE_THRESHOLD_PCT,
                 "actionWords": dict(ACTION_WORDS),  # how the page names an action, in every tooltip

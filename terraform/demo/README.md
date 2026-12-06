@@ -60,7 +60,8 @@ the [user](../per-developer/README.md#3-check-that-every-developer-is-a-user-in-
     your API secret in plain text, hence the `rm`.
 4. **The presenter** runs `uv run deploy --environment <environment_name>` (the line
    `terraform output -raw demo` prints), then `uv run ops-sim` and `uv run ops-wall --demo`, as in
-   the walkthrough. `--environment` matters: an OrganizationAdmin sees every environment.
+   the walkthrough. `--environment` matters: an OrganizationAdmin sees every environment. For the
+   wall's "Data flow" diagram, add `--presenter`: it asks for the presenter's password.
 
 `confluent flink statement list` then shows twelve statements `RUNNING`, the labs' eleven (5.2's
 router among them) and the progress `INSERT`, and the other 28 statements `COMPLETED`.

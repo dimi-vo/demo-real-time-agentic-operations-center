@@ -6096,7 +6096,7 @@ branches that mattered:
   - Payments' row shows its raw `service_metrics` records where its windows were, every 5th
     second's, with a packet and a push per record, as web-gateway's Releases list has.
   - Checkout has one "Decisions" lane, and security no open runs.
-  - No time-to-detect, and no data-flow link.
+  - No time-to-detect, and no data-flow link. (`--presenter` shows it, D-104.)
 - **Checkout's medians:** they cover every truly HIGH ticket, any priority, in both views.
 - **`answer_key`:** it stays. `progress` scores against it. Teams are asked not to read it.
 **Why.** A team handed the reference pipeline's tables would build the reference pipeline. The
@@ -6936,3 +6936,26 @@ Operations.
 **Impact.** Earlier entries and `checkpoints/` keep the old names as history. Re-apply Terraform:
 the cluster and the pools take the new names, and the agents' prompts change.
 Supersedes D-003.
+
+### D-104 · DECISION · `ops-wall --presenter`: the data-flow diagram behind a password
+**What.** D-090 kept the data-flow link (and its `/` key) to the demo view: the diagram draws the
+reference pipeline, which a team building its own shouldn't be handed. The presenter wants to show
+it on their own wall during the hackathon, and no one else to be able to.
+**Choice.** The user's: a flag, `uv run ops-wall --presenter`, like `reset-all --presenter`
+(D-079), that asks for a password (no echo) before anything starts; a wrong one stops the wall
+(`ops-wall: wrong presenter password`, exit 1).
+- The diagram is the presenter's wall's only, in either view: `--presenter` shows it in the
+  hackathon view, `--demo --presenter` in the demo view, and `--demo` alone no longer does.
+  Otherwise `--demo` would show it without the password.
+- A wall without it doesn't serve `/data-flow` either (404), so typing the URL doesn't get it.
+- The code holds a salted PBKDF2-SHA256 hash (600 000 rounds), `PRESENTER_PASSWORD_HASH` in
+  `scripts/opswall/app.py`, not the password; the user has it. To change it, replace the hash
+  with `_password_hash("<new>")`.
+- `OpsWallState(diagram=...)` puts `diagram` in the snapshot, and the page shows the link and
+  takes `/` while it is true (`opswall.js`, `render()`).
+**Impact.** `scripts/opswall/app.py`, `server.py`, `state.py`, `static/opswall.js`;
+`terraform/demo/README.md` (the presenter's `--demo` takes `--presenter` for the diagram);
+`test_opswall_server.py`, `test_opswall_state.py`. The password guards the wall, not the
+drawing: `docs/data-flow.html` is in the repo (and on its GitHub Pages), and anyone with the code
+can edit the check out.
+Amends D-090.

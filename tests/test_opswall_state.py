@@ -2574,6 +2574,15 @@ def test_the_snapshot_says_its_view_the_hackathon_view_unless_demo():
     assert OpsWallState().snapshot(now=NOW)["view"] == "demo"
 
 
+def test_the_snapshot_shows_the_diagram_on_the_presenters_wall_only():
+    # docs/data-flow.html draws the reference pipeline: only the presenter's wall shows it
+    # (`ops-wall --presenter` and its password), in either view (D-104).
+    assert _hackathon().snapshot(now=NOW)["diagram"] is False
+    assert OpsWallState().snapshot(now=NOW)["diagram"] is False
+    assert _hackathon(diagram=True).snapshot(now=NOW)["diagram"] is True
+    assert OpsWallState(diagram=True).snapshot(now=NOW)["diagram"] is True
+
+
 def test_a_hackathon_metric_row_keeps_its_charts_samples_deploys_version_and_releases():
     st = _hackathon()
     for service in ("web-gateway", "payments"):

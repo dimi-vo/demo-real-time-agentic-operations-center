@@ -151,6 +151,7 @@ const clip = (text, n) => text.length > n ? `${text.slice(0, n - 1).trimEnd()}â€
 
 let ACTION = {};  // the snapshot's actionWords: every action in words, as the responder's bars read it (actionSummary)
 let VIEW = "hackathon";  // D.view: "hackathon" (the default) or "demo" (D-090)
+let DIAGRAM = false;     // D.diagram: the data-flow link, the presenter's wall's only (D-104)
 
 // ---------- Model ----------
 // A chart's model is a filter of the snapshot: one service's incidents and blocks for one
@@ -2317,8 +2318,9 @@ document.addEventListener("keydown", e => {
 // click or "/" opens it; a click with a modifier still follows the link, to a new tab. "/"
 // takes Shift, which some layouts need for it, but no other modifier. The Ã— or Esc closes
 // it, Esc in the iframe too: after a click in the diagram, keys go to its window. The diagram
-// draws the reference pipeline, so the link and "/" are the demo view's only (D-090): the link is
-// hidden until a snapshot says "demo" (render()).
+// draws the reference pipeline, so the link and "/" are the presenter's wall's only, in either view
+// (`ops-wall --presenter` and its password, D-104): the link is hidden until a snapshot says
+// "diagram" (render()).
 const diagram = document.getElementById("diagram");
 const diagramLink = document.getElementById("diagram-link");
 function openDiagram() {
@@ -2342,7 +2344,7 @@ diagramLink.addEventListener("click", e => {
   openDiagram();
 });
 document.addEventListener("keydown", e => {
-  if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || diagram.open || VIEW !== "demo") return;
+  if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || diagram.open || !DIAGRAM) return;
   e.preventDefault();  // Firefox's Quick Find
   openDiagram();
 });
@@ -2443,7 +2445,8 @@ function render(D) {
   }
   VIEW = view;
   setAttr(document.body, "data-view", VIEW);  // the view the page draws, for CSS
-  if (diagramLink.hidden !== (VIEW !== "demo")) diagramLink.hidden = VIEW !== "demo";
+  DIAGRAM = !!D.diagram;
+  if (diagramLink.hidden === DIAGRAM) diagramLink.hidden = !DIAGRAM;
   sync(document.getElementById("rows"), D.services || [], svc => svc.name, createRow, updateRow);
   renderScore(D.score);
   setText(document.getElementById("updated"), clockText(D.updatedAt || Date.now() / 1000));
