@@ -31,22 +31,16 @@
           <header class="sec-head"><h3 id="s-story">The story</h3></header>
           <div class="prose">
             <p>Agents write code, and releases ship many times an hour. Most are fine. A bad one breaks things the
-              moment it goes live, and the fastest fix is to put back the version before it. But errors also rise for
-              reasons a rollback won't fix. Telling the two apart takes context, and that's where agents come in.</p>
-            <p>At River Shop, every request passes through web-gateway, and it's released many times an hour. Its
-              errors come and go between releases. The team's line is the breach: a quarter or more of web-gateway's
-              requests failing in a 10-second window, counted from the clock's 10-second marks. Under that line is
-              noise, however it looks second by second.</p>
-            <p>You run the release automation: every bad release is rolled back, and nothing else is. A
-              <code>ROLLBACK</code> that lands while the bad release is still live is carried out at once, and you'll
-              see it on the ops wall.</p>
+              moment it goes live, and the fastest fix is to <code>ROLLBACK</code>.</p>
+            <p>River Shop's web-gateway is released many times an hour (who let the intern push to prod?). Its errors
+              come and go between releases. A quarter or more of web-gateway's requests failing is a breach! Action
+              is needed in real-time! But how do you distinguish a burst from an actual issue?</p>
           </div>
         </div>
 
         <figure class="viz panel frame" aria-labelledby="f-errors">
           <header class="viz-head"><span class="eyebrow">The errors</span><h4 id="f-errors">Seconds against windows</h4></header>
           <ul class="legend" aria-label="Legend">
-            <li class="second">Each second</li>
             <li class="breach">A window in breach</li>
             <li class="under">A window under the line</li>
           </ul>
