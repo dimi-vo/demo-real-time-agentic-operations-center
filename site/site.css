@@ -36,7 +36,6 @@
   --dots: #171A1F;        /* the page's dot grid */
   --outage: #E76624;      /* the charts' real outages and breaches */
   --calm: #626A75;        /* ... and the rest */
-  --on-outage: var(--bg); /* a label on an outage's bar */
   --pill: #F5B544;        /* the header's Hints pill, the bright amber in both themes */
   --on-pill: #15171B;
   --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
@@ -44,8 +43,7 @@
   font-family: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   box-sizing: border-box;
 }
-/* The light theme, the wall's light tokens (D-101). The outage orange stays (3.3:1 on white), its label
-   goes dark; the calm grey lightens under the dark text. */
+/* The light theme, the wall's light tokens (D-101). The outage orange stays; the calm grey lightens. */
 :root[data-theme="light"] {
   color-scheme: light;
   --bg: #F4F5F7;
@@ -63,7 +61,6 @@
   --corner: #A1A7B0;
   --dots: #D9DCE1;
   --calm: #A9AFB8;
-  --on-outage: var(--text);
 }
 *, *::before, *::after { box-sizing: inherit; }
 html { background: var(--bg); }
@@ -90,6 +87,7 @@ a { color: inherit; }
 .top .logo { width: 28px; height: 28px; flex: none; }
 .top h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
 .top h1 a { text-decoration: none; }
+.top h1 .acro { color: var(--accent); }  /* the capitals spell R-TACO */
 /* The header's link to the hints, at the right: an amber pill, as the wall's Exercises link. The pill
    keeps the bright amber in both themes, its text dark; a hover moves it toward the text colour. */
 .top .nav-link {
@@ -274,8 +272,6 @@ a { color: inherit; }
 .d-note { fill: var(--text-2); font-size: 12px; }
 .d-band { fill: color-mix(in srgb, var(--text-2) 24%, transparent); }
 .d-out { fill: var(--outage); stroke: var(--surface); stroke-width: 2; }
-.d-in-outage { fill: var(--on-outage); font-size: 12px; font-weight: 600; }
-.d-in-calm { fill: var(--text); font-size: 12px; font-weight: 500; }
 
 /* The runbook: an action in an amber box, then what points to it */
 .runbook { margin: 0; display: flex; flex-direction: column; gap: 16px; }

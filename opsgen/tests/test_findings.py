@@ -51,7 +51,7 @@ def test_the_mix_is_6_patch_6_dismiss_two_per_reason_and_8_non_critical():
     assert DISMISS_REASONS == ("dev_only", "archived", "not_called")
 
 
-def test_the_repositories_are_river_shops_three_services_ci_tools_and_storefront_legacy():
+def test_the_repositories_are_r_tacos_three_services_ci_tools_and_storefront_legacy():
     assert REPOSITORIES == ("web-gateway", "checkout", "payments", "ci-tools", "storefront-legacy")
 
 
@@ -531,7 +531,7 @@ def _everything_else(sim, seconds):
     """Everything but the findings: metrics, deploy records, events and tickets, tick by tick."""
     out = []
     for k in range(seconds):
-        metrics, deps, events, new_tickets, _ = sim.tick(float(k))
+        metrics, deps, events, new_tickets, *_ = sim.tick(float(k))
         events = [(e.kind, e.service_name, e.old_version, e.new_version) for e in events]
         out.append((metrics, deps, events, new_tickets))
     return out

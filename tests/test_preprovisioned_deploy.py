@@ -27,7 +27,7 @@ EMAIL = "jane.doe@example.com"
 MINE = lookup.Environment("env-2", "jane-doe-7f3a_env")  # what the email's pattern picks
 SHARED = lookup.Environment("env-3", "aiops-workshop")
 OTHER = lookup.Environment("env-1", "someone-else-0000_env")
-TEAM_POOLS = ("RIVER-OOPS-DEMO-red-pool", "RIVER-OOPS-DEMO-blue-pool")
+TEAM_POOLS = ("R-TACO-DEMO-red-pool", "R-TACO-DEMO-blue-pool")
 OPS_SIM_HINT = "  uv run ops-sim"
 PRESENTER_HINT = "the presenter runs the generator"
 
@@ -146,7 +146,7 @@ def test_a_shared_deploy_writes_the_line_and_never_starts_the_generator(cloud, c
     assert cloud.popen == []
     assert "ops-sim" not in out
     assert PRESENTER_HINT in out
-    assert "RIVER-OOPS-DEMO-<team>-pool" in out
+    assert "R-TACO-DEMO-<team>-pool" in out
 
 
 def test_a_reused_shared_card_never_starts_the_generator_either(cloud, capsys):

@@ -4,7 +4,7 @@
 -- If a decision looks wrong: `uv run debug-agent --use-case checkout` (D-093).
 --
 -- The filter on HIGH lives here, in a derived table below the LATERAL join, the way
--- web-gateway/05_insert_web_gateway_decisions.sql reads error_status = 'HIGH'. Lab 5.2's router
+-- web-gateway/07_insert_web_gateway_decisions.sql reads error_status = 'HIGH'. Lab 5.2's router
 -- writes the HIGH and the invalid verdicts to ticket_triage: an invalid one (any severity but HIGH
 -- or LOW, a null one included, D-097) goes there to fail safe, for people to look at, but a
 -- failed classifier call gives the responder nothing to start from. So the responder is called
@@ -43,7 +43,7 @@
 -- each decision records exactly what the responder was given (D-093).
 --
 -- The agent answers one JSON object too (D-092), parsed as the 4.3 INSERTs parse theirs (see
--- web-gateway/05_insert_web_gateway_decisions.sql): the level that calls the agent strips a
+-- web-gateway/07_insert_web_gateway_decisions.sql): the level that calls the agent strips a
 -- ```json code fence once, and the outer SELECT reads action and reason with JSON_VALUE and
 -- writes them as they parsed, the action upper-cased and trimmed, the reason trimmed. An answer
 -- JSON_VALUE cannot parse, a failed call among them, reads as null. Nothing here checks the action

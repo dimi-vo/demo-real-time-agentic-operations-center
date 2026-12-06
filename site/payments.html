@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>payments — Real Time Agentic Operations Center</title>
+  <title>payments — R-Taco</title>
   <link rel="icon" type="image/svg+xml" href="confluent-mark.svg" />
   <link rel="stylesheet" href="site.css" />
   <script src="theme.js"></script>
@@ -12,7 +12,7 @@
   <div class="page">
     <header class="top">
       <img class="logo" src="confluent-mark.svg" alt="Confluent" />
-      <h1><a href="index.html">Real Time Agentic Operations Center</a></h1>
+      <h1><a href="index.html" aria-label="R-Taco: Real Time Agentic Center of Operations"><span class="acro">R</span>eal <span class="acro">T</span>ime <span class="acro">A</span>gentic <span class="acro">C</span>enter of <span class="acro">O</span>perations</a></h1>
       <a class="nav-link" href="hints.html#payments">Hints</a>
       <span class="theme-choice" role="group" aria-label="Theme">
         <button type="button" data-theme-choice="dark" aria-pressed="true">Dark</button>
@@ -34,7 +34,7 @@
               and the fix is to put back the version before it. A caller that stops sending makes it quiet, and no
               rollback brings those requests back: someone has to look upstream. Both show up in the same few
               numbers, and telling them apart takes context. That's where agents come in.</p>
-            <p>At River Shop, payments takes every order's payment. Its traffic and latency hover around their usual
+            <p>At R-Taco, payments takes every order's payment. Its traffic and latency hover around their usual
               levels, and there's no fixed line for either: what's normal is what payments usually does. An anomaly
               is a 10-second window, counted from the clock's 10-second marks, whose latency is far above usual or
               whose traffic is far below it.</p>
@@ -86,7 +86,7 @@
         <div class="prose">
           <p>Write a row into <code>payments_decisions</code> for every window that looks out of the ordinary, with
             the action it needs: <code>ROLLBACK</code>, <code>INVESTIGATE_UPSTREAM</code> or <code>OBSERVE</code>.
-            An agent picks that action. What sits between the tables is yours to design.</p>
+            An agent picks that action.</p>
         </div>
         <figure class="viz panel frame" aria-labelledby="f-job">
           <h4 id="f-job" hidden>From service_metrics and service_deployments to payments_decisions</h4>
@@ -152,7 +152,7 @@
             <div class="sql">
               <span class="l">CREATE TABLE IF NOT EXISTS `service_metrics` (</span>
               <span class="l">  `event_time` TIMESTAMP(3) <span class="cmt">COMMENT 'End of the second this sample covers (tick + 999 ms); also the Kafka record timestamp'</span>,</span>
-              <span class="l">  `service_name` STRING <span class="cmt">COMMENT 'Which River Shop service the sample describes (foreign key to service_deployments)'</span>,</span>
+              <span class="l">  `service_name` STRING <span class="cmt">COMMENT 'Which R-Taco service the sample describes (foreign key to service_deployments)'</span>,</span>
               <span class="l">  `traffic_count` INT <span class="cmt">COMMENT 'Requests served in that second'</span>,</span>
               <span class="l">  `latency_ms` DOUBLE <span class="cmt">COMMENT 'Mean latency of the requests in that second, in milliseconds; set even when traffic_count is 0'</span>,</span>
               <span class="l">  `error_count` INT <span class="cmt">COMMENT 'Failed requests in that second'</span>,</span>
@@ -328,7 +328,7 @@
               The recent change is in sight but isn't the cause, and rolling back the rollback would bring the bad
               release back.</li>
             <li><strong>Busy after a drop.</strong> Traffic comes back a little above usual for a window. →
-              <strong>No fix.</strong> More requests than usual never needs one at River Shop.</li>
+              <strong>No fix.</strong> More requests than usual never needs one at R-Taco.</li>
             <li><strong>Barely out of range.</strong> Latency just over the top of its usual range, with no release in
               sight. → <strong>No fix.</strong> Barely out isn't far out.</li>
             <li><strong>The echo.</strong> In the window after an anomaly, your detector flags payments, though it's

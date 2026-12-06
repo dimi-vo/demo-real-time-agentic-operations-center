@@ -250,15 +250,16 @@ def test_a_rollback_target_is_judged_against_the_health_row_it_answered():
     """D-045: the right target is the Previous Version the agent was given, read from the
     service_health row with the decision's (service_name, window_end); no ground truth."""
     rows = _series("payments", 60, {40: {"lat": "HIGH", "version": "2.0.5", "prev": "2.0.4"}})
-    right = _score([_dec("payments", 40, target="2.0.4")], rows, [])
+    incidents = [_inc("payments", 40), _inc("payments", 99)]  # inside an incident: no false alarm (D-102)
+    right = _score([_dec("payments", 40, target="2.0.4")], rows, incidents)
     assert right.bad_targets == []
-    wrong = _score([_dec("payments", 40, target="1.0.0")], rows, [])
+    wrong = _score([_dec("payments", 40, target="1.0.0")], rows, incidents)
     assert len(wrong.bad_targets) == 1
     # no health row (or no previous version): nothing to check, unless the target is missing
-    assert _score([_dec("payments", 99, target="2.0.4")], rows, []).bad_targets == []
-    assert len(_score([_dec("payments", 99)], rows, []).bad_targets) == 1
+    assert _score([_dec("payments", 99, target="2.0.4")], rows, incidents).bad_targets == []
+    assert len(_score([_dec("payments", 99)], rows, incidents).bad_targets) == 1
     no_prev = _series("payments", 60, {40: {"lat": "HIGH", "prev": None}})
-    assert _score([_dec("payments", 40, target="2.0.4")], no_prev, []).bad_targets == []
+    assert _score([_dec("payments", 40, target="2.0.4")], no_prev, incidents).bad_targets == []
 
 
 def test_only_a_rollback_may_carry_a_target():
@@ -296,11 +297,48 @@ def test_decisions_outside_every_span_are_listed_separately():
     assert [d.action for d in rep.outside] == [OBSERVE]
 
 
+def test_an_acting_decision_outside_every_incident_is_a_false_alarm():
+    """D-102, progress's rule: a ROLLBACK or an INVESTIGATE_UPSTREAM on a window no incident overlaps
+    is a false alarm; an OBSERVE there is right, and an INVALID counts nowhere."""
+    rows = _series("payments", 60, {k: {"lat": "HIGH"} for k in (10, 11, 12, 13, 40)})
+    inc = _inc("payments", 40, duration=50)
+    decisions = [
+        _dec("payments", 10),
+        _dec("payments", 11, trigger="TRAFFIC_LOW", action=INVESTIGATE_UPSTREAM),
+        _dec("payments", 12, action=OBSERVE),
+        _dec("payments", 13, action=INVALID),
+        _dec("payments", 40),
+    ]
+    rep = _score(decisions, rows, [inc])
+    assert [d.action for d in rep.outside] == [ROLLBACK, INVESTIGATE_UPSTREAM, OBSERVE, INVALID]
+    assert [(d.window_end, d.action) for d in rep.false_alarms] == [
+        (T0 + 110, ROLLBACK), (T0 + 120, INVESTIGATE_UPSTREAM)]  # fmt: skip
+
+
+def test_a_false_alarms_target_is_not_checked():
+    """D-102: a ROLLBACK on a breach with no bad release is wrong whatever version it names."""
+    rows = [_err("web-gateway", k, "HIGH" if k == 40 else "NORMAL") for k in range(60)]
+    for target in ("3.4.3", "9.9.9", None):
+        rep = _score([_dec("web-gateway", 40, trigger="ERROR_RATE_HIGH", target=target)], rows, [])
+        assert len(rep.false_alarms) == 1 and rep.bad_targets == [], target
+    observe = _dec("web-gateway", 40, trigger="ERROR_RATE_HIGH", action=OBSERVE, target="3.4.3")
+    assert _score([observe], rows, []).bad_targets == [observe]  # no false alarm: still checked
+
+
+def test_a_decision_on_an_incident_that_started_before_the_range_is_no_false_alarm():
+    rows = _series("payments", 60, {40: {"lat": "HIGH"}, 41: {"lat": "HIGH"}})
+    inc = _inc("payments", 40, duration=50)  # started at T0 + 403, before the range
+    rep = _score([_dec("payments", 41)], rows, [inc], frm=T0 + 410)
+    assert rep.incidents == [] and len(rep.outside) == 1
+    assert rep.false_alarms == []
+
+
 def test_an_incident_on_another_service_claims_nothing():
     rows = _series("payments", 60, {40: {"lat": "HIGH"}})
     inc = _inc("web-gateway", 40, duration=50)
     rep = _score([_dec("payments", 40)], rows, [inc])
     assert rep.incidents[0].decisions == [] and len(rep.outside) == 1
+    assert rep.false_alarms == rep.outside  # web-gateway's incident leaves payments' ROLLBACK a false alarm
 
 
 def test_only_decisions_inside_the_scored_range_count():
@@ -443,10 +481,11 @@ def test_an_error_rate_rollback_is_scored_against_the_rows_previous_version():
     assert right.coverage.expected == right.coverage.decided == 1
 
 
-def _main_with_error_rate(monkeypatch, capsys, health, argv=()):
+def _main_with_error_rate(monkeypatch, capsys, health, argv=(), high=(40,), decisions=()):
     """Run `evaluate` against fake Kafka reads: lab 2.2's rows for a web-gateway bad deploy
     and its ground truth, with `health` as service_health (None: the table is missing). The rows
-    have no service_name, as the table has none (D-099): evaluate adds web-gateway's."""
+    have no service_name, as the table has none (D-099): evaluate adds web-gateway's. Windows
+    `high` breach (window 40 is the bad deploy's), and `decisions` are web_gateway_decisions'."""
     from scripts import evaluate
     from scripts.common.topic_reader import iso
 
@@ -463,9 +502,10 @@ def _main_with_error_rate(monkeypatch, capsys, health, argv=()):
                 "expected_trigger": "ERROR_RATE_HIGH", "started_at": iso(start), "deadline": iso(start + 35),
                 "ended_at": iso(start + 11)}  # fmt: skip
     tables = {
-        evaluate.SERVICE_ERROR_RATE: [rec(k, "HIGH" if k == 40 else "NORMAL") for k in range(80)],
+        evaluate.SERVICE_ERROR_RATE: [rec(k, "HIGH" if k in high else "NORMAL") for k in range(80)],
         evaluate.ANSWER_KEY: [incident],
         **{topic: [] for topic in evaluate.METRIC_DECISIONS},
+        "web_gateway_decisions": list(decisions),
     }
     if health is not None:
         tables[evaluate.SERVICE_HEALTH] = health
@@ -478,6 +518,25 @@ def test_evaluate_scores_the_error_rate_table_without_service_health(monkeypatch
     out = _main_with_error_rate(monkeypatch, capsys, health=None)
     assert "`service_health` doesn't exist yet" in out and "sql/payments/02_insert_service_health.sql" in out
     assert "BAD_DEPLOY_ERRORS: 1/1 detected within 3 windows" in out
+
+
+def test_evaluate_lists_breaches_with_no_bad_release_and_false_alarms(monkeypatch, capsys):
+    """D-102: window 60 breaches outside every incident (a network fault, in practice): it is listed
+    for information, not as a false positive, and the ROLLBACK on it is a false alarm."""
+    from scripts import evaluate
+    from scripts.common.topic_reader import iso
+
+    decisions = [
+        {"window_end": iso(T0 + 410), "action": "ROLLBACK", "target": "3.4.3", "reason": "exceptions"},
+        {"window_end": iso(T0 + 610), "action": "ROLLBACK", "target": "3.4.3", "reason": "a release"},
+    ]
+    out = _main_with_error_rate(monkeypatch, capsys, health=None, high=(40, 60), decisions=decisions)
+    assert "web-gateway: breaches with no bad release: 1" in out
+    assert "False alarms: 1 (ROLLBACK 1) — an action on a window outside every incident" in out
+    assert f"web-gateway {evaluate._t(T0 + 610)} ROLLBACK — error rate 40.0 %, DEPLOY 10s ago" in out
+    assert "Action matches ground truth: 1/1 incidents" in out
+    assert "Targets" not in out  # the false alarm's target is not checked
+    assert "Other decisions outside" not in out
 
 
 def test_evaluate_dumps_and_rereads_the_error_rate_rows(monkeypatch, capsys, tmp_path):

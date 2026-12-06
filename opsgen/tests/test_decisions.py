@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WEB_GATEWAY, PAYMENTS = DECISIONS_TOPICS
 # Each table's DDL, one per use case (D-091), with one shape.
 DDL = {
-    WEB_GATEWAY: ROOT / "sql" / "web-gateway" / "04_create_table_web_gateway_decisions.sql",
+    WEB_GATEWAY: ROOT / "sql" / "web-gateway" / "06_create_table_web_gateway_decisions.sql",
     PAYMENTS: ROOT / "sql" / "payments" / "04_create_table_payments_decisions.sql",
 }
 # The fixture's rows are payments' decisions.
@@ -398,6 +398,9 @@ class _RecordingSink:
 
     def emit_deployments(self, records):
         self.out += [("deployments", r) for r in records]
+
+    def emit_logs(self, records):
+        self.out += [("logs", r) for r in records]
 
     def emit_incident(self, record):
         self.out.append(("incident", record))

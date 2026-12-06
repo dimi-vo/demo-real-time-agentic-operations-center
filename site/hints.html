@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Hints — Real Time Agentic Operations Center</title>
+  <title>Hints — R-Taco</title>
   <link rel="icon" type="image/svg+xml" href="confluent-mark.svg" />
   <link rel="stylesheet" href="site.css" />
   <script src="theme.js"></script>
@@ -12,7 +12,7 @@
   <div class="page">
     <header class="top">
       <img class="logo" src="confluent-mark.svg" alt="Confluent" />
-      <h1><a href="index.html">Real Time Agentic Operations Center</a></h1>
+      <h1><a href="index.html" aria-label="R-Taco: Real Time Agentic Center of Operations"><span class="acro">R</span>eal <span class="acro">T</span>ime <span class="acro">A</span>gentic <span class="acro">C</span>enter of <span class="acro">O</span>perations</a></h1>
       <span class="theme-choice" role="group" aria-label="Theme">
         <button type="button" data-theme-choice="dark" aria-pressed="true">Dark</button>
         <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
@@ -315,6 +315,7 @@
             <span class="l">INSERT INTO `my_windows`</span>
             <span class="l">WITH joined AS (</span>
             <span class="l">  SELECT</span>
+            <span class="l">    s.`my_key`,</span>
             <span class="l">    s.`event_time`,</span>
             <span class="l">    s.`my_count`,</span>
             <span class="l">    st.`my_state`</span>
@@ -328,7 +329,7 @@
             <span class="l">  SUM(`my_count`) AS `my_count`,</span>
             <span class="l key">  LAST_VALUE(`my_state`) AS `my_state`</span>
             <span class="l">FROM TABLE(TUMBLE(TABLE joined, DESCRIPTOR(event_time), INTERVAL '10' SECOND))</span>
-            <span class="l">GROUP BY window_start, window_end;</span>
+            <span class="l">GROUP BY window_start, window_end, `my_key`;</span>
           </div>
           <div class="prose">
             <p><strong>Why.</strong> A window turns many rows into one. Counts add up with <code>SUM</code>, but
@@ -339,6 +340,9 @@
               time. The two are the same when the source is read in order, for example a topic with one partition
               written by one producer. With several partitions, "last" can be any row near the end of the window.
               It also skips nulls, each column on its own.</p>
+            <p>Group by <code>my_key</code> as well as the window, even when you filter down to one key. With only
+              the window in its <code>GROUP BY</code>, Confluent Cloud warns
+              <code>WINDOW_AGGREGATION_WITHOUT_KEY</code>.</p>
             <p>A window's row comes out once the watermark passes its <code>window_end</code>, never sooner. A
               temporal join holds each row until the watermarks of both its sides have passed it, so its time stands
               still while the versioned table is quiet. That's why a versioned table whose state rarely changes sends

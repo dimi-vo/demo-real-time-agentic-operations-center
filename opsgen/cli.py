@@ -1,4 +1,4 @@
-"""`uv run ops-sim` — the River Shop traffic and incident generator.
+"""`uv run ops-sim` — the R-Taco traffic and incident generator.
 
   uv run ops-sim                         # live: produce to Kafka, read the agents' decisions
   uv run ops-sim --dry-run               # print raw events to stdout, no Kafka
@@ -9,14 +9,19 @@
   uv run ops-sim --show-records checkout # also print each ticket, and a HIGH one's answer-key record
 
 payments gets bad deploys and upstream drops from the shared schedule (D-068); web-gateway
-deploys on its own clock, and about 4 in 7 of its deploys are bad: they fail 40 % of requests
-(D-067). Those two produce the metrics and deploys. checkout produces support tickets instead,
-and no metrics, deploys or incidents (D-068): about 4 a minute from the first second, from
-Zendesk and ServiceNow, P1 30 %, P2 30 %, P3 40 %, half the P1s really HIGH and a tenth of the
-P2s and P3s too (D-089). Each HIGH one gets a record in `answer_key` (`opsgen/tickets.py`).
-`--dry-run` prints a line per ticket, with its truth set apart.
+deploys on its own clock, and half its deploys are bad: they fail 40 % of requests (D-067). A
+quarter are good but followed by a network fault, which fails as many requests and is no
+incident (D-102). Those two produce the metrics and deploys. web-gateway also writes two log
+lines a second to `web_gateway_logs`: INFO lines, with exceptions among them only while a bad
+release fails requests, so its logs tell a bad release from a network fault (D-102).
 
-A scanner also reports CVE findings in River Shop's repositories (D-070): about 4 new ones a
+checkout produces support tickets instead, and no metrics, deploys or incidents (D-068): about
+4 a minute from the first second, from Zendesk and ServiceNow, P1 30 %, P2 30 %, P3 40 %, half
+the P1s really HIGH and a tenth of the P2s and P3s too (D-089). Each HIGH one gets a record in
+`answer_key` (`opsgen/tickets.py`). `--dry-run` prints a line per ticket, with its truth set
+apart.
+
+A scanner also reports CVE findings in R-Taco's repositories (D-070): about 4 new ones a
 minute, 30 % of them critical (CVSS 9.0 or more), and half the critical ones worth patching. It
 re-reports each one 1 to 3 times, 2 to 10 minutes later, so about 12 records a minute go into
 `cve_scans` (D-088). Each critical finding's first report gets a record in `answer_key`
@@ -46,7 +51,7 @@ import sys
 import time
 
 from opsgen.driver import aligned_start, run_realtime, run_simulate
-from opsgen.engine import Config
+from opsgen.engine import DEPLOY_CLOCK_SERVICE, Config
 from opsgen.services import SERVICES, TICKET_SERVICES, metric_service_names
 from opsgen.simulation import Simulation
 from opsgen.sinks import DryRunSink
@@ -59,7 +64,7 @@ SHARED_ENV_REFUSAL = (
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="River Shop AIOps traffic and incident generator")
+    p = argparse.ArgumentParser(description="R-Taco AIOps traffic and incident generator")
     p.add_argument("--dry-run", action="store_true", help="Print events to stdout without connecting to Kafka")
     p.add_argument(
         "--simulate",
@@ -74,7 +79,8 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="SERVICE",
         choices=SERVICES,
         help=f"Also print SERVICE's records to stderr as they are sent ({', '.join(SERVICES)}): "
-        f"{' and '.join(metric_service_names())} print their service_metrics record every 5 s, "
+        f"{' and '.join(metric_service_names())} print their service_metrics record every 5 s "
+        "(web-gateway with that second's two web_gateway_logs records), "
         "checkout prints each support_tickets record and, for a truly HIGH ticket, its answer_key record. "
         "Live and --dry-run only",
     )
@@ -131,7 +137,8 @@ def main(argv: list[str] | None = None) -> None:
     initial = load_state(state_path(root))
     sim = Simulation(args.seed, start=aligned_start(time.time()), config=config, initial_state=initial)
     print(
-        "Producing to service_metrics, service_deployments, support_tickets, cve_scans and answer_key. Ctrl-C to stop."
+        "Producing to service_metrics, service_deployments, web_gateway_logs, support_tickets, cve_scans and "
+        "answer_key. Ctrl-C to stop."
     )
     sink = KafkaSink(card)
     print("Reading web_gateway_decisions and payments_decisions: a correct agent answer resolves its incident.")
@@ -144,6 +151,11 @@ def _announce(service: str | None) -> None:
         sys.stderr.write(
             f"Showing {service}'s support_tickets records, and the answer_key records of the HIGH ones, "
             "as they are produced.\n"
+        )
+    elif service == DEPLOY_CLOCK_SERVICE:  # D-102
+        sys.stderr.write(
+            f"Showing {service}'s service_metrics record, and that second's two web_gateway_logs records, "
+            "every 5 s, as they are sent.\n"
         )
     elif service:
         sys.stderr.write(f"Showing {service}'s service_metrics record every 5 s, as it is sent.\n")

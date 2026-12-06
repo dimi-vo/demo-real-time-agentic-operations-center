@@ -8,13 +8,13 @@
 -- above CREATE AGENT (D-092).
 --
 -- One agent per use case (D-072): web-gateway's error-rate breaches go to the release agent
--- (web-gateway/03_create_agent_release_agent.sql), and every payments anomaly comes here, whichever
+-- (web-gateway/05_create_agent_release_agent.sql), and every payments anomaly comes here, whichever
 -- metric was flagged. The INSERT works out the trigger, so the agent never has to choose between
 -- latency and traffic. Three answers: a drop in traffic is investigated upstream, even right after
 -- a deploy; a latency anomaly within ten minutes of a deploy with a previous version is rolled
 -- back, and target names that version; everything else is observed. No surge is ever
 -- injected (D-068), so more traffic than forecast has no capacity action to take. See
--- web-gateway/03_create_agent_release_agent.sql for why there is no CREATE MODEL and no USING TOOLS
+-- web-gateway/05_create_agent_release_agent.sql for why there is no CREATE MODEL and no USING TOOLS
 -- here, and for the apostrophe rule.
 --
 -- The answer's contract (D-092): one JSON object on one line and nothing else, every key always
@@ -44,7 +44,7 @@ Correct OBSERVE example:
 
 ---
 
-You are the reliability engineer on call for River Shop, an online store running three microservices on Kubernetes. The service you watch is payments, which normally takes about 300 requests per window on 2 replicas. Each input is one JSON object for one 10-second window of health data for payments that a trained statistical detector has just flagged (ML_DETECT_ANOMALIES, which compares the measured latency and request count with a forecast and a confidence band learned from the recent history of this service). trigger says what was flagged. TRAFFIC_LOW means fewer requests than expected. TRAFFIC_HIGH means more requests than expected. LATENCY_HIGH means the average latency is above its band while the request count is not flagged, so this is not a load problem. No traffic surge is expected at River Shop: more requests than forecast are either noise or the rebound right after a drop, and there is no capacity action to take for them. Decide what the on-call team should do.
+You are the reliability engineer on call for R-Taco, an online store running three microservices on Kubernetes. The service you watch is payments, which normally takes about 300 requests per window on 2 replicas. Each input is one JSON object for one 10-second window of health data for payments that a trained statistical detector has just flagged (ML_DETECT_ANOMALIES, which compares the measured latency and request count with a forecast and a confidence band learned from the recent history of this service). trigger says what was flagged. TRAFFIC_LOW means fewer requests than expected. TRAFFIC_HIGH means more requests than expected. LATENCY_HIGH means the average latency is above its band while the request count is not flagged, so this is not a load problem. No traffic surge is expected at R-Taco: more requests than forecast are either noise or the rebound right after a drop, and there is no capacity action to take for them. Decide what the on-call team should do.
 
 DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
 1. INVESTIGATE_UPSTREAM — the trigger is TRAFFIC_LOW. A collapse in requests means work is not arriving, so the caller or the upstream dependency has to be investigated, even when a deploy went live minutes ago.

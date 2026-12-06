@@ -67,9 +67,10 @@ DROPS = [
 ]
 
 
-def test_the_output_topics_are_the_eleven_the_labs_write():
+def test_the_output_topics_are_the_twelve_the_labs_write():
     assert OUTPUT_TOPICS == (
         "service_error_rate",
+        "web_gateway_log_windows",
         "service_health",
         "web_gateway_decisions",
         "payments_decisions",
@@ -83,10 +84,10 @@ def test_the_output_topics_are_the_eleven_the_labs_write():
     )
 
 
-def test_the_decision_topics_are_the_four_upsert_tables_and_the_other_seven_are_emptied():
+def test_the_decision_topics_are_the_four_upsert_tables_and_the_other_eight_are_emptied():
     # D-076: the decision tables are keyed upsert tables, one per use case (D-091), so reset
-    # tombstones them; the other seven output topics, the intermediate ones (D-090), are append
-    # tables, emptied with delete-records.
+    # tombstones them; the other eight output topics, the intermediate ones (D-090, D-102), are
+    # append tables, emptied with delete-records.
     assert DECISION_TOPICS == (
         "web_gateway_decisions",
         "payments_decisions",
@@ -99,6 +100,7 @@ def test_the_decision_topics_are_the_four_upsert_tables_and_the_other_seven_are_
         == tuple(t for t in OUTPUT_TOPICS if t not in DECISION_TOPICS)
         == (
             "service_error_rate",
+            "web_gateway_log_windows",
             "service_health",
             "ticket_verdicts",
             "ticket_triage",
@@ -219,7 +221,7 @@ def test_matches_every_statement_that_names_a_lab_object(sql):
         "SELECT AI_RUN_AGENT('patch_agent', 'x', 1)",
         "SELECT AI_RUN_AGENT('ticket_classifier', 'x', 1)",  # D-089 renamed it p1_ticket_classifier
         "",
-        # The platform team's DDL names agents in COMMENT clauses (04_create_table_web_gateway_decisions.sql):
+        # The platform team's DDL names agents in COMMENT clauses (06_create_table_web_gateway_decisions.sql):
         # deleting its CREATE TABLE statement would take a Terraform resource away (D-050).
         "CREATE TABLE IF NOT EXISTS `web_gateway_decisions` (\n"
         "  `action` STRING NOT NULL COMMENT 'release_agent, never health_agent',\n"
@@ -234,7 +236,7 @@ def test_ignores_comment_mentions_and_other_names(sql):
 @pytest.mark.parametrize(
     "ddl",
     [
-        "web-gateway/04_create_table_web_gateway_decisions.sql",
+        "web-gateway/06_create_table_web_gateway_decisions.sql",
         "payments/04_create_table_payments_decisions.sql",
         "checkout/10_create_table_checkout_decisions.sql",
         "sink_progress.sql",
@@ -537,13 +539,13 @@ def test_deletes_statements_that_have_already_finished_too(run):
     assert set(h.session.statements) == {"old-select"}
 
 
-def test_names_all_eleven_tables_when_it_deletes(run, capsys):
+def test_names_all_twelve_tables_when_it_deletes(run, capsys):
     run(statements=[statement("security", SECURITY)])
     out = capsys.readouterr().out
     assert (
-        "write service_error_rate, service_health, web_gateway_decisions, payments_decisions, ticket_verdicts, "
-        "ticket_triage, ticket_backlog, checkout_decisions, cve_findings, critical_cves or code_security_decisions, "
-        "or use a lab agent, tool or connection:" in out
+        "write service_error_rate, web_gateway_log_windows, service_health, web_gateway_decisions, payments_decisions, "
+        "ticket_verdicts, ticket_triage, ticket_backlog, checkout_decisions, cve_findings, critical_cves or "
+        "code_security_decisions, or use a lab agent, tool or connection:" in out
     )
 
 
@@ -726,9 +728,10 @@ def test_the_next_steps_name_every_create_and_insert_in_lab_order(run, capsys):
     files = (
         "02_insert_service_error_rate.sql",
         "02_insert_service_health.sql",
-        "03_create_agent_release_agent.sql",
+        "04_insert_web_gateway_log_windows.sql",
+        "05_create_agent_release_agent.sql",
         "03_create_agent_health_agent.sql",
-        "05_insert_web_gateway_decisions.sql",
+        "07_insert_web_gateway_decisions.sql",
         "05_insert_payments_decisions.sql",
         "02_create_agent_p1_ticket_classifier.sql",
         "03_create_agent_non_p1_ticket_classifier.sql",
@@ -776,7 +779,7 @@ def test_help_explains_the_command(capsys):
     assert "service_health" in out and "web_gateway_decisions" in out and "payments_decisions" in out
     assert "checkout_decisions" in out
     assert "cve_findings" in out and "critical_cves" in out and "code_security_decisions" in out
-    assert "with a tombstone" in out and "empty the other seven topics" in out
+    assert "with a tombstone" in out and "empty the other eight topics" in out
     assert "source topics" in out and "ops-sim" in out
     assert "Run" in out
 
@@ -804,8 +807,9 @@ EVERY_STATEMENT = [
 LAB_STATEMENTS = {
     "web-gateway": {
         "02_insert_service_error_rate.sql",
-        "03_create_agent_release_agent.sql",
-        "05_insert_web_gateway_decisions.sql",
+        "04_insert_web_gateway_log_windows.sql",
+        "05_create_agent_release_agent.sql",
+        "07_insert_web_gateway_decisions.sql",
     },
     "payments": {
         "02_insert_service_health.sql",

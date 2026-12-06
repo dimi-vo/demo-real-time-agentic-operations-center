@@ -52,13 +52,20 @@ are:
   the joined `service_health` (or `service_error_rate`) row, the input the agent answered
   (D-045): it should name that row's `previous_version`. Any other action should carry none:
   both metric agents answer a null target unless they roll back (D-092), since D-068 retired
-  the surges, and with them the scale-out and the replica count it carried.
+  the surges, and with them the scale-out and the replica count it carried. A false alarm's
+  target is not checked (below): the action itself is the mistake (D-102).
 - **Context.** The decision rows hold no metrics, so the numbers the agent was given are read
   from the `service_health` (or `service_error_rate`) row with the same (service_name,
   window_end): the error rate for the release agent, the latency and the request count for the
   health agent (its input holds both whatever the trigger, D-072), each with the last deploy.
 - **Outside incidents.** Decisions on rows outside every incident span of their service.
-  These follow the detector's false positives; `OBSERVE` is the appropriate answer there.
+  These follow the detector's false positives and, on web-gateway, the breaches with no bad
+  release (D-102). `OBSERVE` is the right answer there. An acting decision (`ROLLBACK`, or
+  `INVESTIGATE_UPSTREAM` on payments) on a window outside every incident of its service, those
+  that started before the range included, is a **false alarm**, the rule `progress` counts
+  (sql/insert_progress.sql) and `debug-agent` shows (D-102). `evaluate`'s spans end at
+  `ended_at`, `progress`'s at the deadline, so the two differ only on a window after an incident
+  that ended early, before its deadline.
 """
 
 from __future__ import annotations
@@ -95,6 +102,9 @@ INVALID = "INVALID"  # how a row reads an action outside the vocabulary, a blank
 # upstream (D-072). No metric agent scales out since D-068 retired the surges: only the ticket
 # responder does, and its actions live in `tickets.py`, next to its table (D-073).
 ACTIONS = (ROLLBACK, INVESTIGATE_UPSTREAM, OBSERVE)
+# The actions that change something: one on a window outside every incident is a false alarm, as
+# progress counts one (D-102).
+ACTING = (ROLLBACK, INVESTIGATE_UPSTREAM)
 ALLOWED_ACTIONS = {
     RELEASE_AGENT: (ROLLBACK, OBSERVE),
     HEALTH_AGENT: (ROLLBACK, INVESTIGATE_UPSTREAM, OBSERVE),
@@ -284,6 +294,7 @@ class DecisionReport:
     agents: dict[str, AgentSummary]
     incidents: list[IncidentDecisions]
     outside: list[DecisionRow]
+    false_alarms: list[DecisionRow]  # the acting ones of `outside` that no incident overlaps (D-102)
     coverage: Coverage
     bad_targets: list[DecisionRow]  # wrong version, or a target that shouldn't be there
     health: dict[Key, HealthRow] = field(default_factory=dict)
@@ -333,8 +344,17 @@ def score_decisions(
             item.target_ok = check_target(item.headline, health.get(item.headline.key))
         per_incident.append(item)
     outside = [d for d in scoped if id(d) not in claimed]
+    # Outside every incident, not only those that started in range: progress's rule (D-102).
+    false_alarms = [
+        d
+        for d in outside
+        if d.action in ACTING
+        and not any(inc.service_name == d.service_name and inc.in_span_at(d.window_end) for inc in incidents)
+    ]
+    alarm_ids = {id(d) for d in false_alarms}
 
-    bad_targets = [d for d in scoped if check_target(d, health.get(d.key)) is False]
+    # A false alarm's target is not checked: the action itself is the mistake (D-102).
+    bad_targets = [d for d in scoped if id(d) not in alarm_ids and check_target(d, health.get(d.key)) is False]
 
     coverage = _coverage(scoped, health_rows, range_from, range_to)
     return DecisionReport(
@@ -345,6 +365,7 @@ def score_decisions(
         agents=agents,
         incidents=per_incident,
         outside=outside,
+        false_alarms=false_alarms,
         coverage=coverage,
         bad_targets=bad_targets,
         health=health,

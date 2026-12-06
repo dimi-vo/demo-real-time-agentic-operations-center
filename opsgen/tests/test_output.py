@@ -145,22 +145,24 @@ def test_simulate_web_gateway_bad_deploy_ends_with_a_rollback():
     assert ends and all(" rollback " in ln and ln.endswith("expired after 35 s") for ln in ends), ends
 
 
-def test_simulate_web_gateway_crosses_25_percent_errors_only_in_a_bad_deploy():
+def test_simulate_web_gateway_crosses_25_percent_errors_only_in_a_bad_deploy_or_a_network_fault():
     # The summary lines sum a window's errors and requests the way lab 2.2 does. Nothing resolves
-    # an incident in --simulate, so each bad deploy fails 40 % of requests for 35 s: the three
-    # windows ending 10, 20 and 30 s after it are fully bad, and the one ending at 40 s holds
-    # 5 bad seconds (about 20 %).
+    # an incident in --simulate, so each bad deploy fails 40 % of requests for 35 s, and so does
+    # each network fault (D-102): the three windows ending 10, 20 and 30 s after it are fully
+    # bad, and the one ending at 40 s holds 5 bad seconds (about 20 %).
     lines = _simulate(minutes=60).splitlines()
     bad = [_clock(ln) for ln in lines if "BAD DEPLOY      web-gateway" in ln]
+    faults = [_clock(ln) for ln in lines if "NETWORK FAULT   web-gateway" in ln]
     err = {}  # window end -> err %
     for ln in lines:
         if ln.startswith("[t=") and "web-gateway" in ln:
             err[_clock("[" + ln[3:])] = float(ln.split("err=")[1].split("%")[0])
-    full = {b + j for b in bad for j in (10, 20, 30)} & err.keys()
+    full = {b + j for b in bad + faults for j in (10, 20, 30)} & err.keys()
     high = {t for t, e in err.items() if e >= 25}
+    assert len(bad) > 10 and len(faults) > 5
     assert len(full) > 30 and full <= high
     assert all(30 <= err[t] <= 50 for t in full)
-    assert high <= {b + j for b in bad for j in (10, 20, 30, 40)}
+    assert high <= {b + j for b in bad + faults for j in (10, 20, 30, 40)}
 
 
 def test_simulate_gives_payments_bad_deploys_and_drops_and_nobody_a_surge():
@@ -282,6 +284,11 @@ def test_the_announcement_says_what_show_records_prints(capsys):
     )
     _announce("payments")
     assert capsys.readouterr().err == "Showing payments's service_metrics record every 5 s, as it is sent.\n"
+    _announce("web-gateway")  # D-102
+    assert capsys.readouterr().err == (
+        "Showing web-gateway's service_metrics record, and that second's two web_gateway_logs records, "
+        "every 5 s, as they are sent.\n"
+    )
 
 
 def test_show_records_needs_real_time(capsys):

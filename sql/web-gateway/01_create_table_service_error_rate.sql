@@ -28,15 +28,13 @@
 --
 -- Append-only and read-uncommitted, like the other tables. Delete cleanup (not
 -- compaction) with 24h matches them and is what lets `uv run reset` and
--- `uv run reset-all` empty the topic with delete-records. Ten buckets and no key:
--- Flink picks each record's partition itself, and as seen live it writes a run of
--- rows to one partition before moving to the next, so the spread evens out over
--- minutes, not row by row. Nothing needs the rows in order: the release agent's
--- INSERT calls the agent once per HIGH row, and ops-wall and `uv run evaluate` sort
--- by window_end. A partition can sit empty for minutes, though, so an event-time
--- operator on this table (a window, an interval join) would wait on it; none reads
--- it that way. No custom watermark: the default $rowtime is the Kafka record time
--- the INSERT writes.
+-- `uv run reset-all` empty the topic with delete-records. One bucket and no key
+-- (D-102; it was ten): one row every 10 seconds is little, and with ten partitions
+-- Flink wrote a run of rows to one before moving to the next, so a partition could
+-- sit empty for minutes and stall the watermark of any event-time operator on this
+-- table (a window, an interval or temporal join). In one partition it never stalls.
+-- No custom watermark: the default $rowtime is the Kafka record time the INSERT
+-- writes.
 
 CREATE TABLE IF NOT EXISTS `service_error_rate` (
   `window_start` TIMESTAMP(3) NOT NULL COMMENT 'Start of the 10-second tumbling window',
@@ -51,7 +49,7 @@ CREATE TABLE IF NOT EXISTS `service_error_rate` (
   `seconds_since_deploy` INT COMMENT 'Seconds from the last deploy to window_end',
   `detected_at` TIMESTAMP_LTZ(3) NOT NULL COMMENT 'When the rule produced this verdict (CURRENT_TIMESTAMP, an instant)'
 )
-DISTRIBUTED INTO 10 BUCKETS
+DISTRIBUTED INTO 1 BUCKETS
 WITH (
   'changelog.mode' = 'append',
   'kafka.cleanup-policy' = 'delete',
@@ -60,4 +58,3 @@ WITH (
   'scan.startup.mode' = 'earliest-offset',
   'value.format' = 'avro-registry'
 );
-

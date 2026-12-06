@@ -73,7 +73,7 @@ mock_provider "time" {}
 variables {
   confluent_cloud_api_key    = "mock-key"
   confluent_cloud_api_secret = "mock-secret"
-  environment_name           = "river-oops-hackathon"
+  environment_name           = "r-taco-hackathon"
   participant_emails         = ["john.smith@example.com", "jane.doe@example.com"]
   teams                      = ["red", "green", "blue"]
 }
@@ -85,7 +85,7 @@ run "one_environment_and_one_cluster" {
 
   assert {
     condition = (
-      confluent_environment.main.display_name == "river-oops-hackathon" &&
+      confluent_environment.main.display_name == "r-taco-hackathon" &&
       confluent_environment.main.stream_governance[0].package == "ESSENTIALS"
     )
     error_message = "the environment should be named var.environment_name as-is, with Stream Governance ESSENTIALS"
@@ -94,9 +94,9 @@ run "one_environment_and_one_cluster" {
   assert {
     condition = alltrue([
       for s in values(module.workshop_stack.flink_statements) :
-      s.catalog == "river-oops-hackathon" && s.database == "RIVER-OOPS-DEMO-CLUSTER"
+      s.catalog == "r-taco-hackathon" && s.database == "R-TACO-DEMO-CLUSTER"
     ])
-    error_message = "every statement must target this environment and its one cluster, RIVER-OOPS-DEMO-CLUSTER"
+    error_message = "every statement must target this environment and its one cluster, R-TACO-DEMO-CLUSTER"
   }
 }
 
@@ -116,13 +116,13 @@ run "a_pool_per_team_beside_the_platform_pool" {
         [module.workshop_stack.compute_pool_name],
         [for p in values(confluent_flink_compute_pool.team) : p.display_name],
         )) == sort([
-        "RIVER-OOPS-DEMO-pool",
-        "RIVER-OOPS-DEMO-red-pool",
-        "RIVER-OOPS-DEMO-green-pool",
-        "RIVER-OOPS-DEMO-blue-pool",
+        "R-TACO-DEMO-pool",
+        "R-TACO-DEMO-red-pool",
+        "R-TACO-DEMO-green-pool",
+        "R-TACO-DEMO-blue-pool",
       ])
     )
-    error_message = "expected 4 pools: RIVER-OOPS-DEMO-pool and RIVER-OOPS-DEMO-<team>-pool for each of the 3 teams"
+    error_message = "expected 4 pools: R-TACO-DEMO-pool and R-TACO-DEMO-<team>-pool for each of the 3 teams"
   }
 
   assert {
@@ -176,6 +176,7 @@ run "no_lab_statement_and_the_rtce_topic" {
       "answer_key",
       "support_tickets",
       "cve_scans",
+      "web_gateway_logs",
       "web_gateway_decisions",
       "payments_decisions",
       "checkout_decisions",
@@ -186,7 +187,7 @@ run "no_lab_statement_and_the_rtce_topic" {
       "hackathon_ready",
       "insert_hackathon_ready",
     ])
-    error_message = "the shared environment must run the five input tables, the four decision tables, progress, the model, the progress INSERT and the setup check's table and INSERT, and no intermediate table or lab statement"
+    error_message = "the shared environment must run the six input tables, the four decision tables, progress, the model, the progress INSERT and the setup check's table and INSERT, and no intermediate table or lab statement"
   }
 
   assert {
@@ -232,17 +233,17 @@ run "the_workshop_output_lists_every_team_pool_and_participant" {
   assert {
     condition = alltrue([
       for s in [
-        "river-oops-hackathon",
+        "r-taco-hackathon",
         "env-shared01",
         "https://confluent.cloud/environments/env-shared01",
         "lkc-shared01",
-        "RIVER-OOPS-DEMO-pool",
+        "R-TACO-DEMO-pool",
         "lfcp-platform",
-        "RIVER-OOPS-DEMO-red-pool",
+        "R-TACO-DEMO-red-pool",
         "lfcp-red",
-        "RIVER-OOPS-DEMO-green-pool",
+        "R-TACO-DEMO-green-pool",
         "lfcp-green",
-        "RIVER-OOPS-DEMO-blue-pool",
+        "R-TACO-DEMO-blue-pool",
         "lfcp-blue",
         "jane.doe@example.com",
         "john.smith@example.com",
@@ -253,7 +254,7 @@ run "the_workshop_output_lists_every_team_pool_and_participant" {
 
   assert {
     condition = (
-      can(regex("(?s)RIVER-OOPS-DEMO-blue-pool +lfcp-blue\n.*RIVER-OOPS-DEMO-green-pool +lfcp-green\n.*RIVER-OOPS-DEMO-red-pool +lfcp-red\n", output.workshop)) &&
+      can(regex("(?s)R-TACO-DEMO-blue-pool +lfcp-blue\n.*R-TACO-DEMO-green-pool +lfcp-green\n.*R-TACO-DEMO-red-pool +lfcp-red\n", output.workshop)) &&
       can(regex("(?s)jane\\.doe@example\\.com.*john\\.smith@example\\.com", output.workshop))
     )
     error_message = "the workshop output must list the team pools, each with its ID, and the participants, both sorted"
@@ -293,7 +294,7 @@ run "rejects_duplicate_teams_by_case" {
   expect_failures = [var.teams]
 }
 
-# RIVER-OOPS-DEMO-<team>-pool must be a valid pool name.
+# R-TACO-DEMO-<team>-pool must be a valid pool name.
 run "rejects_a_team_name_with_a_space" {
   command = plan
 
@@ -328,7 +329,7 @@ run "rejects_an_environment_name_with_a_space" {
   command = plan
 
   variables {
-    environment_name = "river oops"
+    environment_name = "r taco"
   }
 
   expect_failures = [var.environment_name]
@@ -338,7 +339,7 @@ run "rejects_an_environment_name_not_ending_alphanumeric" {
   command = plan
 
   variables {
-    environment_name = "river-oops_"
+    environment_name = "r-taco_"
   }
 
   expect_failures = [var.environment_name]

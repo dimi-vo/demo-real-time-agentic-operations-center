@@ -32,7 +32,7 @@
 --
 -- The agent answers one JSON object too (D-092). The level that calls the agent strips a ```json
 -- code fence, which the model sometimes adds despite the prompt, with two REPLACEs (no regex), as
--- the 4.3 INSERTs do (see web-gateway/05_insert_web_gateway_decisions.sql). The outer SELECT reads
+-- the 4.3 INSERTs do (see web-gateway/07_insert_web_gateway_decisions.sql). The outer SELECT reads
 -- each field once with JSON_VALUE and writes it: the reason trimmed, the commit and the patch's
 -- start and finish from patch, where the agent puts the patch agent's reply unchanged
 -- ({"summary":"...","commit":"3f9c2ab",

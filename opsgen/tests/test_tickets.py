@@ -252,7 +252,7 @@ def _schedule(sim, seconds):
     """Everything but the tickets: metrics, deploy records, events and findings, tick by tick."""
     out = []
     for k in range(seconds):
-        metrics, deps, events, _, new_findings = sim.tick(float(k))
+        metrics, deps, events, _, new_findings, _ = sim.tick(float(k))
         events = [(e.kind, e.service_name, e.old_version, e.new_version) for e in events]
         out.append((metrics, deps, events, new_findings))
     return out

@@ -1,5 +1,5 @@
 -- 4.3 Every payments anomaly to the health agent. Lab 4.3 is two INSERTs, one per use case
--- (D-072): web-gateway/05_insert_web_gateway_decisions.sql for web-gateway's error-rate breaches,
+-- (D-072): web-gateway/07_insert_web_gateway_decisions.sql for web-gateway's error-rate breaches,
 -- and this one for every window the ARIMA detector flags on payments, in latency or in traffic. It
 -- reads service_health, where only payments has rows, and no other INSERT reads it, so no window
 -- reaches two agents. It writes payments_decisions, payments' own decisions table (D-091), which
@@ -28,7 +28,7 @@
 -- and the outer SELECT writes it unchanged into payments_decisions' agent_input, so each decision
 -- records exactly what the agent was given (D-093).
 --
--- Same three levels as web-gateway/05_insert_web_gateway_decisions.sql, which explains the rest:
+-- Same three levels as web-gateway/07_insert_web_gateway_decisions.sql, which explains the rest:
 -- the filter sits below the LATERAL join (one agent call per anomalous row), the table is read
 -- from the earliest offset (a start replays up to 24 hours of anomalies through the model,
 -- D-071), the level that calls the agent strips a code fence from its JSON answer, the outer

@@ -2,7 +2,8 @@
 
 `DryRunSink` writes the data events as JSON lines on stdout (each tagged with
 `_stream` or `_event`, so they're greppable and testable) and a concise human line
-per schedule event, per support ticket and per CVE scan finding on stderr. The Kafka sink lives in
+per schedule event, per support ticket and per CVE scan finding on stderr. Metrics,
+deployments and web-gateway's log lines get no human line. The Kafka sink lives in
 `opsgen/kafka_io.py` (Phase 2).
 """
 
@@ -51,6 +52,12 @@ def format_event(ev: Event, clock: str | None = None) -> str:
             tail.append(_how_it_ended(inc))
         itype = inc.type if inc else "?"
         return f"[{when}] INCIDENT END    {itype:<14} {ev.service_name:<12} {', '.join(tail)}".rstrip()
+    if ev.kind == "network_fault" and (f := ev.fault) is not None:  # D-102
+        return (
+            f"[{when}] NETWORK FAULT   {ev.service_name:<12} "
+            f"{100 * f.error_rate:.0f} % of requests lost for {f.end - f.start:.0f} s, logs all INFO: "
+            "not the release, no answer key"
+        )
     if ev.kind == "blip" and (b := ev.blip) is not None:  # D-082
         windows = ", ".join(f"{100 * r:.1f} %" for r in b.window_rates())
         return (
@@ -101,14 +108,16 @@ def format_finding(f: NewFinding, clock: str | None = None) -> str:
 
 def format_record(topic: str, record: dict, now: float, key: str | None = None) -> str:
     """One record as ops-sim sends it, for `--show-records`: the topic, the Kafka key (the
-    raw service name unless `key` says otherwise: an answer-key record's is its trace_id)
-    and the dict the Avro serializer gets, unchanged.
+    raw service name unless `key` says otherwise: an answer-key record's is its trace_id; a
+    record with neither, a log line, has none, D-102) and the dict the Avro serializer gets,
+    unchanged.
 
         [10:42:05] service_metrics key=web-gateway {"event_time": 1800000005999, ...}
         [10:42:05] answer_key key=ZD-48215 {"event_time": 1800000005000, ...}
+        [10:42:05] web_gateway_logs key=null {"event_time": 1800000005250, ...}
     """
-    key = record["service_name"] if key is None else key
-    return f"[{_hms(now)}] {topic} key={key} {json.dumps(record)}"
+    key = record.get("service_name") if key is None else key
+    return f"[{_hms(now)}] {topic} key={'null' if key is None else key} {json.dumps(record)}"
 
 
 def event_json(ev: Event) -> dict:
@@ -122,6 +131,9 @@ def event_json(ev: Event) -> dict:
         out["incident_type"] = ev.incident.type
         out["expected_trigger"] = ev.incident.expected_trigger
         out["expected_action"] = ev.incident.expected_action
+    if ev.fault is not None:  # D-102
+        out["fault_error_rate"] = round(ev.fault.error_rate, 4)
+        out["fault_seconds"] = round(ev.fault.end - ev.fault.start)
     if ev.blip is not None:
         out["blip_kind"] = ev.blip.kind
         out["blip_error_rate"] = round(ev.blip.error_rate, 4)
@@ -143,6 +155,10 @@ class DryRunSink:
     def emit_deployments(self, records: list[dict]) -> None:
         for r in records:
             self.out.write(json.dumps({"_stream": "service_deployments", **r}) + "\n")
+
+    def emit_logs(self, records: list[dict]) -> None:
+        for r in records:
+            self.out.write(json.dumps({"_stream": "web_gateway_logs", **r}) + "\n")
 
     def emit_incident(self, record: dict) -> None:
         self.out.write(json.dumps({"_stream": "answer_key", **record}) + "\n")

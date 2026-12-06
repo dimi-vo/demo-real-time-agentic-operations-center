@@ -4,13 +4,16 @@ Mirrors the reference simulator: one `AvroSerializer` with `auto.register.schema
 off and `use.latest.version` on resolves whichever subject the `SerializationContext`
 names, so the latest schema Flink registered from the DDL is used for each of
 `service_metrics-value`, `service_deployments-value`, `service_deployments-key`,
-`support_tickets-value`, `cve_scans-value` and `answer_key-value`.
+`web_gateway_logs-value`, `support_tickets-value`, `cve_scans-value` and `answer_key-value`.
 
 - `service_metrics` is append-only with no primary key: the Kafka message key is the
   raw `service_name` string (no key schema), like the reference `car_telemetry`.
   `support_tickets` is keyed the same way (D-068), and `cve_scans` by the raw `repository`
   string (D-070). `answer_key`, the one answer key for every use case, is keyed by the raw
   `trace_id` string: the incident, ticket or finding id (D-076).
+- `web_gateway_logs` is append-only too, but its records have no field to key on (no
+  `service_name`: they are all web-gateway's, D-102), so they are produced with no key. Its
+  table has one bucket and no key columns, so Flink reads them in order and never looks at it.
 - `service_deployments` is a keyed upsert table: the key is Avro-encoded against the
   registered `service_deployments-key` subject (primitive or record, inspected once),
   like the reference `race_standings`.
@@ -40,7 +43,8 @@ DEPLOYMENTS_TOPIC = "service_deployments"
 TICKETS_TOPIC = "support_tickets"  # checkout's tickets (D-068)
 CVE_SCANS_TOPIC = "cve_scans"  # the scanner's findings (D-070)
 ANSWER_KEY_TOPIC = "answer_key"  # the anomalies of every use case and what each should get (D-076)
-VALUE_TOPICS = (METRICS_TOPIC, DEPLOYMENTS_TOPIC, TICKETS_TOPIC, CVE_SCANS_TOPIC, ANSWER_KEY_TOPIC)
+LOGS_TOPIC = "web_gateway_logs"  # web-gateway's log lines (D-102)
+VALUE_TOPICS = (METRICS_TOPIC, DEPLOYMENTS_TOPIC, LOGS_TOPIC, TICKETS_TOPIC, CVE_SCANS_TOPIC, ANSWER_KEY_TOPIC)
 
 
 def key_payload(key_schema_str: str, service_name: str):
@@ -119,6 +123,17 @@ class KafkaSink:
                 DEPLOYMENTS_TOPIC,
                 key=self._dep_key_fn(r["service_name"]),
                 value=self._serializer(r, self._value_ctx[DEPLOYMENTS_TOPIC]),
+                timestamp=int(r["event_time"]),
+            )
+        self._producer.poll(0)
+
+    def emit_logs(self, records: list[dict]) -> None:
+        """web-gateway's log lines (D-102), with no key: a record has no field to key on."""
+        for r in records:
+            self._producer.produce(
+                LOGS_TOPIC,
+                key=None,
+                value=self._serializer(r, self._value_ctx[LOGS_TOPIC]),
                 timestamp=int(r["event_time"]),
             )
         self._producer.poll(0)

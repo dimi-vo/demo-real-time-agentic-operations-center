@@ -7,8 +7,8 @@ number is never reused: after 3.4.4 is rolled back to 3.4.3, the next deploy is 
 (D-067). A rollback restores the prior version and records the one it rolled back from. On
 payments the only deploys are bad deploys, each rolled back when its incident ends (D-057);
 web-gateway also has good deploys, from its deploy clock (D-067), and a good deploy is
-never rolled back. Versions switch instantly — no mixed-version period — which keeps the
-temporal join demo crisp.
+never rolled back, not even when a network fault follows it (D-102). Versions switch
+instantly — no mixed-version period — which keeps the temporal join demo crisp.
 `SCALE` is reserved for a later project and is never emitted here.
 """
 

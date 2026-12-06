@@ -11,7 +11,7 @@ confluent_cloud_api_secret = "<organization-admin-global-api-secret>"
 # starting and ending with a letter or digit. The presenter passes it to
 # `uv run deploy --track pre-provisioned --environment <name>`; participants see
 # only this environment, so their deploy finds it without the flag.
-environment_name = "river-oops-workshop"
+environment_name = "r-taco-workshop"
 
 # One email per person, instructors included. Each must already be a user in
 # the org (SSO first sign-in or an accepted invitation). Emails are compared
@@ -23,7 +23,7 @@ participant_emails = [
 ]
 
 # One name per team, at least one. Each team gets a Flink compute pool,
-# RIVER-OOPS-DEMO-<team>-pool, so a name is letters, digits, "_" and "-",
+# R-TACO-DEMO-<team>-pool, so a name is letters, digits, "_" and "-",
 # starting with a letter or digit. Names are compared case-insensitively.
 teams = [
   "team-1",

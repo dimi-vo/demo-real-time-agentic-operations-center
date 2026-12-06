@@ -49,6 +49,7 @@ PAIRS = [
     ("sql/source_support_tickets.sql", "schemas/support_tickets.avsc", None),  # D-068
     ("sql/source_cve_scans.sql", "schemas/cve_scans.avsc", None),  # D-070
     ("sql/source_answer_key.sql", "schemas/answer_key.avsc", None),  # D-076
+    ("sql/source_web_gateway_logs.sql", "schemas/web_gateway_logs.avsc", None),  # D-102
 ]
 _PRIMARY_KEY = re.compile(r"PRIMARY KEY \(([^)]*)\)")
 

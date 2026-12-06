@@ -15,9 +15,11 @@ the continuous workshop never needs it in the normal flow. It:
    `CREATE TOOL` and `CREATE CONNECTION` have no `IF NOT EXISTS`, so labs 4.2, 5.1, 5.3, 6.2
    and 6.3 could not be run again otherwise.
    In a shared environment too: the teams create the connection there as well (D-085);
-4. empties seventeen topics, all with delete cleanup: the five source topics (checkout's
-   `support_tickets`, D-068, the scanner's `cve_scans`, D-070, and `answer_key`, D-076, among
-   them), the eleven lab output topics (`service_error_rate`, `service_health`, section 4's
+4. empties nineteen topics, all with delete cleanup: the six source topics (checkout's
+   `support_tickets`, D-068, the scanner's `cve_scans`, D-070, `answer_key`, D-076, and
+   web-gateway's `web_gateway_logs`, D-102, among
+   them), the twelve lab output topics (`service_error_rate`, web-gateway's `web_gateway_log_windows`
+   (D-102), `service_health`, section 4's
    `web_gateway_decisions` and `payments_decisions` (D-091), section 5's
    `ticket_verdicts`, `ticket_triage` and `ticket_backlog` (D-089) and `checkout_decisions`
    (D-073), and section 6's `cve_findings` (D-088), `critical_cves` and `code_security_decisions`),

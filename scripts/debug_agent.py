@@ -106,11 +106,13 @@ class UseCase:
     input_label: str | None = None  # what a ❔'s input is
 
 
-def _metric(name: str) -> UseCase:
+def _metric(name: str, insert: str) -> UseCase:
+    # web-gateway's decisions INSERT is 07 since D-102 added the log-windows table and INSERT at
+    # 03 and 04; payments' is still 05. The file holds the "-- If a decision looks wrong" line.
     return UseCase(
         name=name,
         table=f"{name.replace('-', '_')}_decisions",
-        insert=f"sql/{name}/05_insert_{name.replace('-', '_')}_decisions.sql",
+        insert=insert,
         allowed=METRIC_ACTIONS[name],
         acting=("ROLLBACK", "INVESTIGATE_UPSTREAM"),
         no_anomaly_action="OBSERVE",
@@ -119,8 +121,8 @@ def _metric(name: str) -> UseCase:
 
 
 USE_CASES = {
-    "web-gateway": _metric("web-gateway"),
-    "payments": _metric("payments"),
+    "web-gateway": _metric("web-gateway", "sql/web-gateway/07_insert_web_gateway_decisions.sql"),
+    "payments": _metric("payments", "sql/payments/05_insert_payments_decisions.sql"),
     "checkout": UseCase(
         name="checkout",
         table="checkout_decisions",

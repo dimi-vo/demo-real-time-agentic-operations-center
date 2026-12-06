@@ -45,7 +45,7 @@ mock_provider "time" {}
 variables {
   confluent_cloud_api_key    = "mock-key"
   confluent_cloud_api_secret = "mock-secret"
-  environment_name           = "river-oops-demo"
+  environment_name           = "r-taco-demo"
   presenter_email            = "presenter@example.com"
   patch_agent_url            = "https://patch-agent.example.com"
 }
@@ -53,41 +53,41 @@ variables {
 # Named as given, with no suffix, and the presenter's own user bound to it directly.
 run "the_environment_is_named_as_given_and_bound_to_the_presenter" {
   assert {
-    condition     = module.demo.environment_name == "river-oops-demo"
+    condition     = module.demo.environment_name == "r-taco-demo"
     error_message = "the environment should be named var.environment_name as-is"
   }
 
   assert {
     condition = (
       module.demo.environment_id == "env-demo01" &&
-      can(regex("uv run deploy --environment river-oops-demo\n", output.demo)) &&
+      can(regex("uv run deploy --environment r-taco-demo\n", output.demo)) &&
       can(regex("https://patch-agent.example.com", output.demo))
     )
     error_message = "the demo output must give the environment, the patch agent's endpoint and the presenter's deploy command"
   }
 }
 
-# The labs' 19 statements always run here (D-069), as the key's owner, in the demo's catalog,
-# with lab 6.2's connection pointing at patch_agent_url (D-070). So do the seven intermediate
+# The labs' 20 statements always run here (D-069), as the key's owner, in the demo's catalog,
+# with lab 6.2's connection pointing at patch_agent_url (D-070). So do the eight intermediate
 # tables they write: the demo sets intermediate_tables (D-090).
 run "the_labs_statements_always_run" {
   assert {
-    condition     = length(module.demo.flink_statements) == 40
-    error_message = "the demo must run the seventeen tables, the model, the progress INSERT, the setup check's table and INSERT, and the labs' 19 statements"
+    condition     = length(module.demo.flink_statements) == 43
+    error_message = "the demo must run the nineteen tables, the model, the progress INSERT, the setup check's table and INSERT, and the labs' 20 statements"
   }
 
   assert {
     condition = alltrue([
-      for key in ["service_error_rate", "service_health", "ticket_verdicts", "ticket_triage", "ticket_backlog", "cve_findings", "critical_cves"] :
+      for key in ["service_error_rate", "web_gateway_log_windows", "service_health", "ticket_verdicts", "ticket_triage", "ticket_backlog", "cve_findings", "critical_cves"] :
       contains(keys(module.demo.flink_statements), key)
     ])
-    error_message = "the demo must create all seven intermediate tables, which its lab statements write (D-090)"
+    error_message = "the demo must create all eight intermediate tables, which its lab statements write (D-090)"
   }
 
   assert {
     condition = alltrue([
       for s in values(module.demo.flink_statements) :
-      s.principal == "u-abc123" && s.catalog == "river-oops-demo" && s.database == "RIVER-OOPS-DEMO-CLUSTER"
+      s.principal == "u-abc123" && s.catalog == "r-taco-demo" && s.database == "R-TACO-DEMO-CLUSTER"
     ])
     error_message = "every statement must run as the key's owner in the demo environment and its cluster"
   }
@@ -140,7 +140,7 @@ run "environment_name_must_be_a_display_name" {
   command = plan
 
   variables {
-    environment_name = "river oops demo"
+    environment_name = "r taco demo"
   }
 
   expect_failures = [var.environment_name]

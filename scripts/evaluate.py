@@ -15,7 +15,8 @@ incidents, and prints:
 - per incident: whether and when it was detected (window number after onset), with
   which status and direction, and anything else that fired;
 - per service: false positives per hour outside incidents, and the fresh-start noise
-  in the first 5 minutes.
+  in the first 5 minutes; for information, web-gateway's breaches with no bad release (D-102),
+  which are neither.
 
 Decision half (Phase 4): if `web_gateway_decisions` and `payments_decisions`, the two lab 4.3
 agents' tables, one per use case (D-091), have rows (the platform team creates the tables, so
@@ -25,7 +26,9 @@ together, and prints:
 - per agent: how many decisions, how many carry a valid action;
 - per incident: the recommended action against the expected one, with the target;
 - coverage: agent calls against anomalous rows, each answered by its table's agent with the
-  trigger its 4.3 INSERT works out (D-072).
+  trigger its 4.3 INSERT works out (D-072);
+- false alarms: acting decisions on windows outside every incident, as `progress` counts them
+  (D-102).
 
 Ticket half (D-068, D-089): if `support_tickets` and `answer_key` have rows (ops-sim writes
 both), it also reads `ticket_verdicts` (lab 5.1, one classifier per SLA lane),
@@ -266,7 +269,8 @@ def _parse_args(argv):
     p.add_argument(
         "--details",
         action="store_true",
-        help="list every false positive and fresh-start anomaly, and every wrong verdict and wrong ticket action",
+        help="list every false positive, fresh-start anomaly, breach with no bad release and false alarm, and "
+        "every wrong verdict and wrong ticket action",
     )
     p.add_argument(
         "--rescale",
@@ -675,6 +679,16 @@ def _render(rep: DetectionReport, source: str, gt_source: str, n_incidents: int,
         f"meaningful if the topic starts at a fresh `reset` + `ops-sim`). restart = signals next to a gap in "
         f"the data (ops-sim stopped and restarted); not counted as false positives.[/dim]"
     )
+    # For information, outside the targets (D-102): the threshold rightly fired on no incident.
+    for s in rep.services.values():
+        if s.no_bad_release:
+            console.print(f"  {s.service_name}: breaches with no bad release: {len(s.no_bad_release)}")
+    if any(s.no_bad_release for s in rep.services.values()):
+        console.print(
+            "[dim]A breach with no bad release = an error-rate window over the threshold outside every incident: "
+            "no false positive, since blips never breach, so in practice a network fault, which has no answer_key "
+            "record (D-102). OBSERVE is the right answer to it.[/dim]"
+        )
 
     if details:
         for s in rep.services.values():
@@ -682,6 +696,7 @@ def _render(rep: DetectionReport, source: str, gt_source: str, n_incidents: int,
                 ("false positive", s.false_positives),
                 ("fresh start", s.fresh_start_noise),
                 ("restart", s.restart_artifacts),
+                ("no bad release", s.no_bad_release),
             )
             for label, fps in groups:
                 for fp in fps:
@@ -789,12 +804,25 @@ def _render_decisions(rep: DecisionReport, source: str, details: bool) -> None:
             f"for it): {len(cov.unexpected)}[/red]"
         )
 
-    if rep.outside:
-        actions = Counter(d.action for d in rep.outside)
+    # Outside every incident (D-102): an acting decision is a false alarm, as progress counts one;
+    # OBSERVE is the right answer there. The rest of `outside` is listed as a count.
+    def counts(decisions: list[DecisionRow]) -> str:
+        return ", ".join(f"{k} {v}" for k, v in Counter(d.action for d in decisions).most_common())
+
+    if rep.false_alarms:
         console.print(
-            f"\n  Outside any incident: {len(rep.outside)} decision{'s' if len(rep.outside) != 1 else ''} "
-            f"({', '.join(f'{k} {v}' for k, v in actions.most_common())}) — these follow the "
-            f"detector's false positives; OBSERVE is the appropriate answer."
+            f"\n  [red]False alarms: {len(rep.false_alarms)}[/red] ({counts(rep.false_alarms)}) — an action on a "
+            f"window outside every incident, as progress counts one"
+        )
+        for d in rep.false_alarms if details else rep.false_alarms[:10]:
+            console.print(f"    {d.service_name:12} {_t(d.window_end)} {d.action:20} — {rep.context(d)}")
+    alarms = {id(d) for d in rep.false_alarms}
+    quiet = [d for d in rep.outside if id(d) not in alarms]
+    if quiet:
+        console.print(
+            f"\n  Other decisions outside the scored incidents: {len(quiet)} "
+            f"({counts(quiet)}) — these follow the detector's false positives and web-gateway's breaches "
+            f"with no bad release; OBSERVE is the right answer there."
         )
 
     console.print("\n[bold]Acceptance (brief section 11)[/bold]")

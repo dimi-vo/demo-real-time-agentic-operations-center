@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>web-gateway — Real Time Agentic Operations Center</title>
+  <title>web-gateway — R-Taco</title>
   <link rel="icon" type="image/svg+xml" href="confluent-mark.svg" />
   <link rel="stylesheet" href="site.css" />
   <script src="theme.js"></script>
@@ -12,7 +12,7 @@
   <div class="page">
     <header class="top">
       <img class="logo" src="confluent-mark.svg" alt="Confluent" />
-      <h1><a href="index.html">Real Time Agentic Operations Center</a></h1>
+      <h1><a href="index.html" aria-label="R-Taco: Real Time Agentic Center of Operations"><span class="acro">R</span>eal <span class="acro">T</span>ime <span class="acro">A</span>gentic <span class="acro">C</span>enter of <span class="acro">O</span>perations</a></h1>
       <a class="nav-link" href="hints.html#web-gateway">Hints</a>
       <span class="theme-choice" role="group" aria-label="Theme">
         <button type="button" data-theme-choice="dark" aria-pressed="true">Dark</button>
@@ -31,22 +31,17 @@
           <header class="sec-head"><h3 id="s-story">The story</h3></header>
           <div class="prose">
             <p>Agents write code, and releases ship many times an hour. Most are fine. A bad one breaks things the
-              moment it goes live, and the fastest fix is to put back the version before it. But errors also rise for
-              reasons a rollback won't fix. Telling the two apart takes context, and that's where agents come in.</p>
-            <p>At River Shop, every request passes through web-gateway, and it's released many times an hour. Its
-              errors come and go between releases. The team's line is the breach: a quarter or more of web-gateway's
-              requests failing in a 10-second window, counted from the clock's 10-second marks. Under that line is
-              noise, however it looks second by second.</p>
-            <p>You run the release automation: every bad release is rolled back, and nothing else is. A
-              <code>ROLLBACK</code> that lands while the bad release is still live is carried out at once, and you'll
-              see it on the ops wall.</p>
+              moment it goes live, and the fastest fix is to <code>ROLLBACK</code>.</p>
+            <p>R-Taco's web-gateway is released many times an hour (who let the intern push to prod?). Its errors
+              come and go between releases. A quarter or more of web-gateway's requests failing is a breach! Action
+              is needed in real-time! But how do you distinguish a burst from an actual issue? And some breaches come
+              from the network, not the release: that's another team's job.</p>
           </div>
         </div>
 
         <figure class="viz panel frame" aria-labelledby="f-errors">
           <header class="viz-head"><span class="eyebrow">The errors</span><h4 id="f-errors">Seconds against windows</h4></header>
           <ul class="legend" aria-label="Legend">
-            <li class="second">Each second</li>
             <li class="breach">A window in breach</li>
             <li class="under">A window under the line</li>
           </ul>
@@ -85,17 +80,16 @@
         <header class="sec-head"><h3 id="s-job">Your job</h3></header>
         <div class="prose">
           <p>Write a row into <code>web_gateway_decisions</code> for every breach, with the action it needs:
-            <code>ROLLBACK</code> or <code>OBSERVE</code>. An agent picks that action. What sits between the tables is
-            yours to design.</p>
+            <code>ROLLBACK</code> or <code>OBSERVE</code>. An agent picks that action.</p>
         </div>
         <figure class="viz panel frame" aria-labelledby="f-job">
-          <h4 id="f-job" hidden>From service_metrics and service_deployments to web_gateway_decisions</h4>
-          <svg viewBox="0 0 960 200" role="img" aria-labelledby="f-job f-job-desc">
-            <desc id="f-job-desc">service_metrics and service_deployments flow into a dashed box, your design, which
-              holds any filters, tables and agents you need. Inside it, the last step is always an agent, which picks
-              the action and writes web_gateway_decisions. A dashed arrow runs from web_gateway_decisions back to
-              service_deployments: the platform carries out a ROLLBACK, which changes web-gateway's live
-              version.</desc>
+          <h4 id="f-job" hidden>From service_metrics, web_gateway_logs and service_deployments to web_gateway_decisions</h4>
+          <svg viewBox="0 0 960 274" role="img" aria-labelledby="f-job f-job-desc">
+            <desc id="f-job-desc">service_metrics, web_gateway_logs and service_deployments flow into a dashed box,
+              your design, which holds any filters, tables and agents you need. Inside it, the last step is always an
+              agent, which picks the action and writes web_gateway_decisions. A dashed arrow runs from
+              web_gateway_decisions back to service_deployments: the platform carries out a ROLLBACK, which changes
+              web-gateway's live version.</desc>
             <defs>
               <marker id="head" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
                 <path class="d-head" d="M0,0 L8,4 L0,8 Z" />
@@ -107,23 +101,27 @@
             <line class="d-arrow" x1="185" y1="48" x2="221" y2="48" marker-end="url(#head)" />
             <rect class="d-box" x="1" y="96" width="184" height="52" rx="4" />
             <text class="d-eyebrow" x="16" y="116">INPUT</text>
-            <text class="d-name" x="16" y="138">service_deployments</text>
+            <text class="d-name" x="16" y="138">web_gateway_logs</text>
             <line class="d-arrow" x1="185" y1="122" x2="221" y2="122" marker-end="url(#head)" />
-            <rect class="d-yours" x="225" y="14" width="480" height="142" rx="6" />
+            <rect class="d-box" x="1" y="170" width="184" height="52" rx="4" />
+            <text class="d-eyebrow" x="16" y="190">INPUT</text>
+            <text class="d-name" x="16" y="212">service_deployments</text>
+            <line class="d-arrow" x1="185" y1="196" x2="221" y2="196" marker-end="url(#head)" />
+            <rect class="d-yours" x="225" y="14" width="480" height="216" rx="6" />
             <text class="d-eyebrow quiet" x="241" y="36">YOUR DESIGN</text>
-            <text class="d-label" x="362" y="80" text-anchor="middle">filters, tables, agents:</text>
-            <text class="d-label" x="362" y="100" text-anchor="middle">as many as you need</text>
-            <line class="d-arrow" x1="491" y1="85" x2="531" y2="85" marker-end="url(#head)" />
-            <rect class="d-agent" x="535" y="55" width="150" height="60" rx="4" />
-            <text class="d-eyebrow" x="550" y="77">ALWAYS LAST</text>
-            <text class="d-name" x="550" y="100">an agent</text>
-            <text class="d-label" x="610" y="140" text-anchor="middle">picks the action</text>
-            <line class="d-arrow" x1="685" y1="85" x2="737" y2="85" marker-end="url(#head)" />
-            <rect class="d-box" x="741" y="55" width="218" height="60" rx="4" />
-            <text class="d-eyebrow" x="756" y="77">OUTPUT</text>
-            <text class="d-name" x="756" y="100">web_gateway_decisions</text>
-            <path class="d-arrow dashed" d="M850,115 V188 H93 V152" fill="none" marker-end="url(#head)" />
-            <text class="d-label" x="470" y="180" text-anchor="middle">the platform carries out a ROLLBACK</text>
+            <text class="d-label" x="362" y="117" text-anchor="middle">filters, tables, agents:</text>
+            <text class="d-label" x="362" y="137" text-anchor="middle">as many as you need</text>
+            <line class="d-arrow" x1="491" y1="122" x2="531" y2="122" marker-end="url(#head)" />
+            <rect class="d-agent" x="535" y="92" width="150" height="60" rx="4" />
+            <text class="d-eyebrow" x="550" y="114">ALWAYS LAST</text>
+            <text class="d-name" x="550" y="137">an agent</text>
+            <text class="d-label" x="610" y="177" text-anchor="middle">picks the action</text>
+            <line class="d-arrow" x1="685" y1="122" x2="737" y2="122" marker-end="url(#head)" />
+            <rect class="d-box" x="741" y="92" width="218" height="60" rx="4" />
+            <text class="d-eyebrow" x="756" y="114">OUTPUT</text>
+            <text class="d-name" x="756" y="137">web_gateway_decisions</text>
+            <path class="d-arrow dashed" d="M850,152 V262 H93 V226" fill="none" marker-end="url(#head)" />
+            <text class="d-label" x="470" y="254" text-anchor="middle">the platform carries out a ROLLBACK</text>
           </svg>
         </figure>
       </section>
@@ -132,6 +130,7 @@
         <header class="sec-head"><h3 id="s-tables">Input and output</h3></header>
         <div class="prose">
           <p><code>service_metrics</code> holds a sample a second for each of web-gateway and payments.
+            <code>web_gateway_logs</code> holds web-gateway's own log lines, two a second, the level in the text.
             <code>service_deployments</code> holds each service's live version and the one before it.
             <code>web_gateway_decisions</code> is created for you and starts empty. The INSERT that writes it fills
             <code>window_end</code> with the end of the 10-second window the decision is about, <code>action</code>,
@@ -149,10 +148,29 @@
             <div class="sql">
               <span class="l">CREATE TABLE IF NOT EXISTS `service_metrics` (</span>
               <span class="l">  `event_time` TIMESTAMP(3) <span class="cmt">COMMENT 'End of the second this sample covers (tick + 999 ms); also the Kafka record timestamp'</span>,</span>
-              <span class="l">  `service_name` STRING <span class="cmt">COMMENT 'Which River Shop service the sample describes (foreign key to service_deployments)'</span>,</span>
+              <span class="l">  `service_name` STRING <span class="cmt">COMMENT 'Which R-Taco service the sample describes (foreign key to service_deployments)'</span>,</span>
               <span class="l">  `traffic_count` INT <span class="cmt">COMMENT 'Requests served in that second'</span>,</span>
               <span class="l">  `latency_ms` DOUBLE <span class="cmt">COMMENT 'Mean latency of the requests in that second, in milliseconds; set even when traffic_count is 0'</span>,</span>
               <span class="l">  `error_count` INT <span class="cmt">COMMENT 'Failed requests in that second'</span>,</span>
+              <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '1' SECOND</span>
+              <span class="l">)</span>
+              <span class="l">DISTRIBUTED INTO 1 BUCKETS</span>
+              <span class="l">WITH (</span>
+              <span class="l">  'changelog.mode' = 'append',</span>
+              <span class="l">  'kafka.cleanup-policy' = 'delete',</span>
+              <span class="l">  'kafka.consumer.isolation-level' = 'read-uncommitted',</span>
+              <span class="l">  'kafka.retention.time' = '24 h',</span>
+              <span class="l">  'scan.startup.mode' = 'earliest-offset',</span>
+              <span class="l">  'value.format' = 'avro-registry'</span>
+              <span class="l">);</span>
+            </div>
+          </section>
+          <section class="ddl panel frame" aria-labelledby="t-web_gateway_logs">
+            <header class="ddl-head"><span class="eyebrow">Input</span><h3 id="t-web_gateway_logs">web_gateway_logs</h3></header>
+            <div class="sql">
+              <span class="l">CREATE TABLE IF NOT EXISTS `web_gateway_logs` (</span>
+              <span class="l">  `event_time` TIMESTAMP(3) <span class="cmt">COMMENT 'When web-gateway emitted this log line (inside the second it describes); also the Kafka record timestamp'</span>,</span>
+              <span class="l">  `message` STRING <span class="cmt">COMMENT 'The raw log line, its level in the text: INFO for a 2xx/3xx request, ERROR with an exception from the gateway code during a bad release'</span>,</span>
               <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '1' SECOND</span>
               <span class="l">)</span>
               <span class="l">DISTRIBUTED INTO 1 BUCKETS</span>
@@ -231,14 +249,16 @@
           <dl class="runbook">
             <div>
               <dt>ROLLBACK</dt>
-              <dd>The breach starts right after a release, and there's a version before it to return to. A bad
-                release breaks web-gateway the moment it goes live, so putting that version back is the fastest fix.
-                Name it in <code>target</code>.</dd>
+              <dd><code>web_gateway_logs</code> shows exceptions in the breach's window, the last change was a
+                release, and there's a version before it to return to. A bad release breaks web-gateway's own code
+                the moment it goes live, so putting that version back is the fastest fix. Name it in
+                <code>target</code>.</dd>
             </div>
             <div>
               <dt>OBSERVE</dt>
-              <dd>Any other breach: nothing was released just before it, or there's nothing to return to. A
-                rollback wouldn't fix it, so keep watching.</dd>
+              <dd>Any other breach. One whose logs are normal is the network: the requests are lost before they
+                reach web-gateway, and that's another team's job. Or the last change wasn't a release, or there's
+                nothing to return to. A rollback wouldn't fix it, so keep watching.</dd>
             </div>
           </dl>
         </div>
@@ -248,12 +268,12 @@
           <ol class="cues">
             <li>
               <p class="quote"><span class="chip">1 in 3 failing</span><mark>5.2.1 went live</mark> as the window
-                began, replacing 5.2.0.</p>
+                began, replacing 5.2.0, and the logs show exceptions.</p>
               <span class="to" aria-hidden="true">→</span><span class="act">ROLLBACK</span>
             </li>
             <li>
-              <p class="quote"><span class="chip">1 in 3 failing</span>The last release <mark>went live long
-                before</mark>, and nothing has changed since.</p>
+              <p class="quote"><span class="chip">1 in 3 failing</span>A release just went live, but the logs are
+                <mark>all INFO</mark>.</p>
               <span class="to" aria-hidden="true">→</span><span class="act">OBSERVE</span>
             </li>
             <li>
@@ -267,8 +287,8 @@
               <span class="to" aria-hidden="true">→</span><span class="act">OBSERVE</span>
             </li>
           </ol>
-          <figcaption>Invented breaches, each with a third of requests failing. What changed just before picks the
-            action; how bad it is doesn't.</figcaption>
+          <figcaption>Invented breaches, each with a third of requests failing. What changed just before, and what
+            the logs say, pick the action; how bad it is doesn't.</figcaption>
         </figure>
       </section>
 
@@ -316,6 +336,10 @@
               A bad release breaks web-gateway at once, and your first row on it is the one that counts.</li>
             <li><strong>A good release.</strong> 5.2.2 goes live and the errors stay where they were. → <strong>No
               <code>ROLLBACK</code>.</strong> Nothing's wrong, so a rollback would be a false alarm.</li>
+            <li><strong>A network fault right after a good release.</strong> 5.2.3 goes live, and from that moment a
+              third of requests fail, but web-gateway's logs are all INFO. → <strong>No <code>ROLLBACK</code>.</strong>
+              The requests are lost in the network before they reach web-gateway, and another team fixes it. A
+              rollback would be a false alarm.</li>
             <li><strong>A two-second burst.</strong> A minute after a release, most requests fail for two seconds,
               and the rest of the window is clean. → <strong>No <code>ROLLBACK</code>.</strong> Over its window, it's
               under the line: not a breach.</li>
@@ -345,6 +369,8 @@
             <ul>
               <li><code>service_metrics</code>: a sample every second for web-gateway and payments: requests,
                 failed requests and latency.</li>
+              <li><code>web_gateway_logs</code>: web-gateway's own log lines, two a second, each one raw text with
+                its level in it, <code>INFO</code> or <code>ERROR</code>.</li>
               <li><code>service_deployments</code>: each service's live version and the one before it, updated on
                 every release and rollback, and sent again unchanged every few seconds.</li>
               <li><code>web_gateway_decisions</code>: created for you, empty until you write to it.</li>
@@ -362,9 +388,9 @@
                 INSERT into it calls <code>AI_RUN_AGENT</code>. Everything before that INSERT is yours.</li>
               <li><code>window_end</code> is the end of the 10-second window the decision is about, and
                 <code>target</code> the version a <code>ROLLBACK</code> returns to, null otherwise.</li>
-              <li>Fill <code>agent_input</code> with the JSON you gave the agent and <code>raw_response</code> with
-                what it answered, so that <code>uv run debug-agent --use-case web-gateway</code> can show you your
-                wrong decisions.</li>
+              <li>Fill <code>agent_input</code> with the JSON you gave the agent, log lines included, and
+                <code>raw_response</code> with what it answered, so that
+                <code>uv run debug-agent --use-case web-gateway</code> can show you your wrong decisions.</li>
               <li>Start the name of every table you create with <code>team-web-gateway-</code>.</li>
               <li>The patterns for this use case are on the <a href="hints.html#web-gateway">hints page</a>.</li>
               <li>To start over, stop your statements, then run

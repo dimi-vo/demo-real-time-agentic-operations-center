@@ -19,33 +19,41 @@ the source of truth for `docs/data-flow.html`, the drawing, which
 | Faint solid outline, label on its edge | A group that is not a use case: the ground truth, and the score |
 | Faint solid frame | Confluent Cloud: everything inside it runs there |
 
-The ops wall reads every topic but `cve_findings`, `ticket_triage` and `ticket_backlog`, so it has no edges. `evaluate` scores the agents' outputs against
+The ops wall reads every topic but `web_gateway_logs`, `web_gateway_log_windows`, `cve_findings`, `ticket_triage` and `ticket_backlog`, so it has no edges. `evaluate` scores the agents' outputs against
 `answer_key`.
 
 ## Outside Confluent Cloud
 
-- **ops-sim** writes the four inputs (`service_metrics`, `service_deployments`,
-  `support_tickets`, `cve_scans`) and `answer_key`, the one answer key for every use case
+- **ops-sim** writes the five inputs (`service_metrics`, `service_deployments`,
+  `web_gateway_logs`, `support_tickets`, `cve_scans`) and `answer_key`, the one answer key for every use case
   (D-076). It reads `web_gateway_decisions` and `payments_decisions`: a correct decision
   resolves its incident. That loop is the self-healing.
 - **patch agent** (`uv run patch-agent`, on the participant's laptop) patches a CVE when the
   security agent asks, and replies with the commit.
 - **ops wall · evaluate** read `answer_key`. The wall reads every other topic too but
-  `cve_findings`, `ticket_triage` and `ticket_backlog` (its ticket verdicts come from
-  `ticket_verdicts`), and `progress` fills its score table.
+  `web_gateway_logs`, `web_gateway_log_windows`, `cve_findings`, `ticket_triage` and
+  `ticket_backlog` (its ticket verdicts come from `ticket_verdicts`), and `progress` fills its
+  score table.
 
 ## The four use cases
 
 ### web-gateway · error-rate threshold
 
 ```
+web_gateway_logs ─→ ○ 10 s window · LISTAGG ─→ web_gateway_log_windows
 service_metrics ─┐
                  ├─ ○ temporal join · 10 s window · error rate ≥ 25 % ─→ service_error_rate
 service_deployments ┘
-service_error_rate ─→ release_agent [ROLLBACK · OBSERVE] ─→ web_gateway_decisions
+web_gateway_log_windows ─┐
+                         ├─ (join on window_end) ─→ release_agent [ROLLBACK · OBSERVE] ─→ web_gateway_decisions
+service_error_rate ──────┘
 ```
 
 Only flagged windows reach the agent; that filter is part of the agent's INSERT and isn't drawn.
+The join on `window_end`, which hands the agent each breach's log lines, is part of that INSERT
+too, so the drawing shows it as a caption on the edge. The agent rolls back only when the logs
+show exceptions after a deploy: a network fault breaches the same way, but its logs are all INFO
+(D-102).
 
 ### payments · ARIMA anomaly detection
 
@@ -136,14 +144,15 @@ reads `progress` for its score table.
 
 ## Layout
 
-Left to right, one row per use case, in a 16:9 frame that fits 1920×1080.
+Left to right, one row per use case, in a 2240×1170 frame that scales to fit the screen.
 
 ```
                 ┌─────────────────────── loop: a correct decision resolves its incident ────────────────────────────────┬──────────────┐
                 │                                                                                                       │              │
          ┌ Confluent Cloud ─────────────────────────────────────────────────────────────────────────────────────────────┼──────────────┼────────────────┐
          │ ┌web-gateway─────────────────────────────────────────────────────────────────────────────────────────────────┼──────────────┼────────────┐   │
-         │ │              ○ ── service_error_rate ── release_agent ─────────────────────────────────────────────────────┼──▸ web_gateway_decisions ─┼─┐ │
+         │ │ web_gateway_logs ○ ── web_gateway_log_windows ┐ (join on window_end)                                       │              │            │   │
+         │ │              ○ ── service_error_rate ─────────┴ release_agent ─────────────────────────────────────────────┼──▸ web_gateway_decisions ─┼─┐ │
 ops-sim ─┤ │ service_deployments ┄┄ (band shared by web-gateway and payments)                                           │                           │ │ │
          │ │ service_metrics                                                                                            └──────┐                    │ │ │
          │ └payments──────○ ── service_health ── health_agent ─────────────────────────────────────────────────────────────▸ payments_decisions ────┴─┤ │
@@ -160,6 +169,10 @@ ops-sim ─┤ │ service_deployments ┄┄ (band shared by web-gateway and pa
 
 - The web-gateway and payments containers overlap in the horizontal band that holds
   `service_deployments` and `service_metrics`.
+- web-gateway has two rows (D-102): its logs on top (`web_gateway_logs`, the window circle,
+  `web_gateway_log_windows`), its error rate under them. The log windows' edge comes down into the
+  release agent beside `service_error_rate`'s, captioned "join on window_end". Everything below
+  the logs row sits 90 px lower than before, and the frame is 90 px taller.
 - Each section 4 decisions table sits on the right in its use case's row:
   `web_gateway_decisions` at web-gateway's height, `payments_decisions` at payments'. The
   web-gateway container is a plain rectangle, as payments' is.

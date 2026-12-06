@@ -16,7 +16,7 @@ def _out():
         "environment_id": "env-1",
         "environment_name": "jane-doe-7f3a_env",
         "cluster_id": "lkc-1",
-        "cluster_name": "RIVER-OOPS-DEMO-CLUSTER",
+        "cluster_name": "R-TACO-DEMO-CLUSTER",
         "cluster_bootstrap": "SASL_SSL://pkc-x.us-east-1.aws.confluent.cloud:9092",
         "compute_pool_id": "lfcp-1",
         "flink_rest_endpoint": "https://flink.us-east-1.aws.confluent.cloud",
@@ -40,7 +40,7 @@ def _out():
 def test_card_fields_values():
     f = card_mod.card_fields("DEMO", "jane.doe@x.com", _out(), region="us-east-1")
     assert f["AIOPS_CATALOG"] == "jane-doe-7f3a_env"
-    assert f["AIOPS_DATABASE"] == "RIVER-OOPS-DEMO-CLUSTER"
+    assert f["AIOPS_DATABASE"] == "R-TACO-DEMO-CLUSTER"
     assert f["AIOPS_FLINK_API_KEY"] == "GKEY"
     assert f["AIOPS_KAFKA_API_KEY"] == "KKEY"
     assert f["AIOPS_SR_API_SECRET"] == "SSEC"
@@ -142,7 +142,7 @@ def test_a_shared_card_is_the_per_developer_card_plus_one_line(tmp_path: Path):
 def test_a_shared_cards_md_says_team_pool_presenter_and_scoped_reset(tmp_path: Path):
     md = _write(tmp_path, shared_env=True).with_suffix(".md").read_text()
     assert "## Shared environment" in md
-    assert "`RIVER-OOPS-DEMO-<team>-pool`" in md
+    assert "`R-TACO-DEMO-<team>-pool`" in md
     assert "presenter runs the generator and the ops wall" in md
     assert "`uv run reset --use-case <web-gateway|payments|checkout|code-security>`" in md
     assert "teammates' work on it too" in md

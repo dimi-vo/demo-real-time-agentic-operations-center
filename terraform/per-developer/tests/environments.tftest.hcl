@@ -74,14 +74,14 @@ run "handout_lists_every_developer" {
 # seven intermediate tables the labs write: the root takes intermediate_tables' default (D-090).
 run "the_workshop_apply_runs_no_lab_statement" {
   assert {
-    condition     = alltrue([for m in values(module.developer) : length(m.flink_statements) == 14])
+    condition     = alltrue([for m in values(module.developer) : length(m.flink_statements) == 15])
     error_message = "every developer's stack must run only the five input tables, the four decision tables, progress, the model, the progress INSERT and the setup check's table and INSERT"
   }
 
   assert {
     condition = alltrue([
       for m in values(module.developer) : alltrue([
-        for key in ["service_error_rate", "service_health", "ticket_verdicts", "ticket_triage", "ticket_backlog", "cve_findings", "critical_cves"] :
+        for key in ["service_error_rate", "web_gateway_log_windows", "service_health", "ticket_verdicts", "ticket_triage", "ticket_backlog", "cve_findings", "critical_cves"] :
         !contains(keys(m.flink_statements), key)
       ])
     ])

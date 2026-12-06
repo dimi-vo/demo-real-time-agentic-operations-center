@@ -1,14 +1,16 @@
 """terraform/ must work when copied out of the repo, so its workshop_stack module carries its
-own copies of the eighteen CREATE TABLE statements (five source tables, answer_key the one
-answer key since D-076, eleven output tables, section 4's two one per use case from D-091,
+own copies of the twenty CREATE TABLE statements (six source tables, answer_key the one
+answer key since D-076 and web_gateway_logs since D-102, twelve output tables, section 4's two one
+per use case from D-091, web-gateway's web_gateway_log_windows from D-102,
 checkout's four from D-073 and D-089, cve_findings from D-088, progress, the running score,
 D-076, and hackathon_ready, the setup check), of the progress INSERT (D-076), of the setup
-check's INSERT and of the labs' nineteen statements (D-069; section 4's four are one agent and
-one INSERT per use case, D-072, section 5's seven two classifier lanes and a router, D-089, and
+check's INSERT and of the labs' twenty statements (D-069; section 4's five are one agent and
+one INSERT per use case plus web-gateway's log-windows INSERT, D-072, D-102, section 5's seven two
+classifier lanes and a router, D-089, and
 section 6's six come from D-070 and D-088).
 This test keeps those copies in step with the single source of truth in sql/ (the tables
 with whitespace normalized, the INSERTs and agents character for character, apart from lab
-6.2's endpoint, which is patch_agent_url), the seven intermediate tables behind
+6.2's endpoint, which is patch_agent_url), the eight intermediate tables behind
 intermediate_tables (D-090), the labs' statements behind deploy_labs and the platform's two
 INSERTs not, the statements chained in the order they are created in, and the Real-Time Context
 Engine on code_security_decisions once its table exists (D-070)."""
@@ -31,10 +33,12 @@ COPIED_TABLES = (
     ("answer_key", "sql/source_answer_key.sql"),  # D-076
     ("support_tickets", "sql/source_support_tickets.sql"),  # D-068
     ("cve_scans", "sql/source_cve_scans.sql"),  # D-070
+    ("web_gateway_logs", "sql/source_web_gateway_logs.sql"),  # D-102
     ("service_error_rate", "sql/web-gateway/01_create_table_service_error_rate.sql"),  # D-067
+    ("web_gateway_log_windows", "sql/web-gateway/03_create_table_web_gateway_log_windows.sql"),  # D-102
     ("service_health", "sql/payments/01_create_table_service_health.sql"),
     # D-091: lab 4.3, one per use case
-    ("web_gateway_decisions", "sql/web-gateway/04_create_table_web_gateway_decisions.sql"),
+    ("web_gateway_decisions", "sql/web-gateway/06_create_table_web_gateway_decisions.sql"),
     ("payments_decisions", "sql/payments/04_create_table_payments_decisions.sql"),  # D-091
     ("ticket_verdicts", "sql/checkout/01_create_table_ticket_verdicts.sql"),  # D-089: lab 5.1's two lanes, read by 5.2
     ("ticket_triage", "sql/checkout/06_create_table_ticket_triage.sql"),  # D-089: the router's HIGH and INVALID
@@ -53,6 +57,7 @@ COPIED_TABLES = (
 # is still copied from sql/, so COPIED_TABLES lists them all.
 INTERMEDIATE_TABLES = (
     "create_service_error_rate_table",
+    "create_web_gateway_log_windows_table",
     "create_service_health_table",
     "create_ticket_verdicts_table",
     "create_ticket_triage_table",
@@ -75,9 +80,10 @@ COPIED_PLATFORM_STATEMENTS = (
 COPIED_LAB_STATEMENTS = (
     ("insert_service_error_rate", "sql/web-gateway/02_insert_service_error_rate.sql"),
     ("insert_service_health", "sql/payments/02_insert_service_health.sql"),
-    ("create_release_agent", "sql/web-gateway/03_create_agent_release_agent.sql"),
+    ("insert_web_gateway_log_windows", "sql/web-gateway/04_insert_web_gateway_log_windows.sql"),  # D-102
+    ("create_release_agent", "sql/web-gateway/05_create_agent_release_agent.sql"),
     ("create_health_agent", "sql/payments/03_create_agent_health_agent.sql"),  # D-072: one agent per use case
-    ("insert_release_agent", "sql/web-gateway/05_insert_web_gateway_decisions.sql"),
+    ("insert_release_agent", "sql/web-gateway/07_insert_web_gateway_decisions.sql"),
     ("insert_health_agent", "sql/payments/05_insert_payments_decisions.sql"),
     ("create_p1_ticket_classifier", "sql/checkout/02_create_agent_p1_ticket_classifier.sql"),  # D-089: the P1 lane
     ("create_non_p1_ticket_classifier", "sql/checkout/03_create_agent_non_p1_ticket_classifier.sql"),  # the second lane
@@ -139,14 +145,16 @@ def test_statements_tf_matches_sql_source(table, sql_path):
     )
 
 
-def test_all_eighteen_tables_are_present():
+def test_all_twenty_tables_are_present():
     assert set(_heredoc_tables()) == {
         "service_metrics",
         "service_deployments",
         "answer_key",
         "support_tickets",
         "cve_scans",
+        "web_gateway_logs",
         "service_error_rate",
+        "web_gateway_log_windows",
         "service_health",
         "web_gateway_decisions",
         "payments_decisions",
@@ -292,13 +300,13 @@ def test_each_intermediate_table_is_created_only_with_intermediate_tables(resour
 
 def test_only_the_intermediate_tables_are_behind_intermediate_tables():
     """D-090: the five input tables, the four decision tables, progress and its INSERT, the
-    model and the setup check stay in every environment: 14 statements, none behind a switch."""
+    model and the setup check stay in every environment: 15 statements, none behind a switch."""
     bodies = _resource_bodies()
     behind = {name for name, body in bodies.items() if "var.intermediate_tables" in body}
     assert behind == set(INTERMEDIATE_TABLES)
     lab_statements = {r for r, _ in COPIED_LAB_STATEMENTS}
     always = [name for name, body in bodies.items() if name not in behind | lab_statements]
-    assert len(always) == 14
+    assert len(always) == 15
     for name in always:
         assert _COUNT.findall(bodies[name]) == [], name
 
@@ -370,7 +378,9 @@ def test_the_statements_run_one_after_another_sources_then_outputs_then_the_mode
         "create_answer_key_table",
         "create_support_tickets_table",
         "create_cve_scans_table",
+        "create_web_gateway_logs_table",
         "create_service_error_rate_table",
+        "create_web_gateway_log_windows_table",
         "create_service_health_table",
         "create_web_gateway_decisions_table",
         "create_payments_decisions_table",
@@ -397,6 +407,7 @@ def test_the_statements_run_one_after_another_sources_then_outputs_then_the_mode
         "create_answer_key_table",
         "create_support_tickets_table",
         "create_cve_scans_table",
+        "create_web_gateway_logs_table",
         "create_web_gateway_decisions_table",
         "create_payments_decisions_table",
         "create_checkout_decisions_table",
@@ -433,6 +444,6 @@ def test_no_statement_sets_a_name():
     time. A fixed name stays taken by a statement an earlier attempt left outside the state,
     and the re-run fails with 409 "already exists"."""
     bodies = _resource_bodies()
-    assert len(bodies) == 40
+    assert len(bodies) == 43
     for resource, body in bodies.items():
         assert "statement_name" not in body, resource

@@ -39,7 +39,7 @@ output "workshop" {
 output "validation" {
   description = "A Console link to the shared cluster's service_metrics topic schema"
   value = format(
-    "Check in the Console that the environment has the eleven tables, the model and the running progress INSERT (the registered schema proves the CREATE TABLE ran; the topics stay empty until the presenter runs ops-sim):\n\n   %s/clusters/%s/topics/service_metrics/message-viewer?tab=schema\n",
+    "Check in the Console that the environment has the twelve tables, the model and the running progress INSERT (the registered schema proves the CREATE TABLE ran; the topics stay empty until the presenter runs ops-sim):\n\n   %s/clusters/%s/topics/service_metrics/message-viewer?tab=schema\n",
     local.environment_url,
     module.workshop_stack.cluster_id,
   )

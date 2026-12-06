@@ -29,12 +29,12 @@ MAX_LOCAL_PART = 40
 
 # What platform-team/modules/workshop_stack names the cluster and the platform pool, in every
 # per-developer environment and in a shared one.
-CLUSTER_NAME = "RIVER-OOPS-DEMO-CLUSTER"
-POOL_NAME = "RIVER-OOPS-DEMO-pool"
+CLUSTER_NAME = "R-TACO-DEMO-CLUSTER"
+POOL_NAME = "R-TACO-DEMO-pool"
 # What platform-team/shared-env names each team's pool (D-079). Only a shared environment has
 # them, so one beside the platform pool is how the deploy tells the two kinds apart, with no
 # flag and no marker resource. The `.+` needs a team name, so the platform pool never matches.
-TEAM_POOL_NAME = re.compile(r"^RIVER-OOPS-DEMO-.+-pool$")
+TEAM_POOL_NAME = re.compile(r"^R-TACO-DEMO-.+-pool$")
 
 # crn://confluent.cloud/organization=<id>/environment=env-…/…
 _ORG_IN_CRN = re.compile(r"/organization=([^/]+)")

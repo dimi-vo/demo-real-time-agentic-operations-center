@@ -13,7 +13,7 @@ output "cluster_id" {
 }
 
 # The statements' name, catalog, database, pool, principal and SQL, by key: the input and
-# decision tables, progress, the model and the progress INSERT always (D-076), the seven
+# decision tables, progress, the model and the progress INSERT always (D-076), the eight
 # intermediate tables only with intermediate_tables (D-090), the labs' statements only with
 # deploy_labs (D-069).
 output "flink_statements" {

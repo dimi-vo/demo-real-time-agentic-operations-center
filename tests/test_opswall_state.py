@@ -447,6 +447,50 @@ def test_a_block_starting_shortly_after_its_incident_still_belongs_to_it(first_w
     assert s["groundTruth"][0]["verdict"] == ("answered" if owned else "missed")
 
 
+@pytest.mark.parametrize(("next_deploy", "owned"), [
+    (True, False),  # the next release went live before the breach: it is that release's (D-102)
+    (False, True),  # no deploy since: the old grace still hands it to the bad release
+])
+def test_a_breach_on_the_next_release_never_belongs_to_the_previous_bad_release(next_deploy, owned):
+    """D-102: a bad release that ran its full 35 s, then the next release 60 s after it, with a
+    breach in its first window (a network fault, in practice): the breach starts 25 s after the bad
+    release ended, inside the 30 s grace, but the deploy between them ends the bad release's story."""
+    st = OpsWallState()
+    _deployment(st, "web-gateway", T0, "DEPLOY", "3.4.4", "3.4.3")
+    _incident(st, "web-gateway", T0, T0 + 35, incident_type="BAD_DEPLOY_ERRORS")
+    _error_rate(st, T0 + 10, status="HIGH")
+    _decide(st, "web-gateway", T0 + 10, at=T0 + 10 + DETECT + ANSWER, target="3.4.3")
+    _deployment(st, "web-gateway", T0 + 35, "ROLLBACK", "3.4.3", "3.4.4")
+    if next_deploy:
+        _deployment(st, "web-gateway", T0 + 60, "DEPLOY", "3.4.5", "3.4.3")
+    for w in (T0 + 20, T0 + 30, T0 + 40, T0 + 50):
+        _error_rate(st, w)
+    _error_rate(st, T0 + 70, status="HIGH")
+    _decide(st, "web-gateway", T0 + 70, at=T0 + 70 + DETECT + ANSWER, target="3.4.3")
+    first, breach = _svc(st, "web-gateway")["blocks"]
+    assert first["incidentId"] == "INC0001" and not first["falseAlarm"]  # its own DEPLOY doesn't disown it
+    assert (breach["incidentId"] == "INC0001") is owned
+    assert breach["falseAlarm"] is not owned
+
+
+def test_an_acting_answer_to_a_block_no_incident_owns_is_a_false_alarm_an_observe_is_not():
+    """D-102: the page reads a ROLLBACK (or an INVESTIGATE_UPSTREAM) on a false-alarm block "False
+    alarm", as progress counts it, and an OBSERVE "Answered"; an open block is neither yet."""
+    st = OpsWallState()
+    for w, action, trigger, lat, trf in (
+        (T0 + 10, "ROLLBACK", "LATENCY_HIGH", "HIGH", "NORMAL"),
+        (T0 + 30, "INVESTIGATE_UPSTREAM", "TRAFFIC_LOW", "NORMAL", "LOW"),
+        (T0 + 50, "OBSERVE", "LATENCY_HIGH", "HIGH", "NORMAL"),
+    ):
+        _health(st, "payments", w, lat=lat, trf=trf)
+        _health(st, "payments", w + 10)
+        _decide(st, "payments", w, at=w + DETECT + ANSWER, action=action, trigger=trigger)
+    _health(st, "payments", T0 + 70, lat="HIGH")
+    blocks = _svc(st, "payments", T0 + 80)["blocks"]
+    assert [(b["action"], b["falseAlarm"]) for b in blocks] == [
+        ("ROLLBACK", True), ("INVESTIGATE_UPSTREAM", True), ("OBSERVE", False), (None, False)]
+
+
 def test_a_block_on_the_other_metric_does_not_belong_to_the_incident():
     st = OpsWallState()
     _incident(st, "payments", T0, T0 + 40)  # a bad deploy is latency
@@ -485,10 +529,40 @@ def test_the_tile_shows_the_fix_for_two_minutes(action, trigger, target, text):
     _health(st, "payments", T0 + 10, lat=lat, trf=trf)
     _health(st, "payments", T0 + 20)
     _decide(st, "payments", T0 + 10, at=T0 + 24, action=action, trigger=trigger, target=target)
+    if action == "ROLLBACK":  # the platform's rollback, which the tile follows (D-102)
+        _deployment(st, "payments", T0 + 24, "ROLLBACK", "2.9.4", "2.9.5")
 
     s = _svc(st, "payments", T0 + 24 + 120)
     assert (s["status"], s["statusText"]) == ("remediated", text)
     assert _svc(st, "payments", T0 + 24 + 121)["status"] == "healthy"
+
+
+def test_a_rollback_decision_with_no_rollback_record_leaves_the_tile_healthy():
+    """D-102: a ROLLBACK on a breach no incident owns (a network fault, in practice) does nothing on
+    the platform, so service_deployments has no ROLLBACK record and the tile says no "Rolled back"."""
+    st = OpsWallState()
+    _deployment(st, "web-gateway", T0, "DEPLOY", "3.4.4", "3.4.3")
+    _error_rate(st, T0 + 10, status="HIGH")
+    _error_rate(st, T0 + 20)
+    _decide(st, "web-gateway", T0 + 10, at=T0 + 24, target="3.4.3")
+    assert _status(_svc(st, "web-gateway", T0 + 30)) == ("healthy", "Healthy")
+
+
+def test_the_tile_names_the_version_the_rollback_record_went_to_and_the_latest_fix_wins():
+    """D-102: the record says where the rollback went, whatever the decision's target; and the
+    newest of a ROLLBACK record and an INVESTIGATE_UPSTREAM is the fix the tile shows."""
+    st = OpsWallState()
+    _health(st, "payments", T0 + 10, lat="HIGH")
+    _health(st, "payments", T0 + 20)
+    _decide(st, "payments", T0 + 10, at=T0 + 24, target="9.9.9")
+    _deployment(st, "payments", T0 + 25, "ROLLBACK", "2.9.4", "2.9.5")
+    assert _status(_svc(st, "payments", T0 + 30)) == ("remediated", "Rolled back to v2.9.4")
+    _health(st, "payments", T0 + 30, trf="LOW")
+    _health(st, "payments", T0 + 40)
+    _decide(st, "payments", T0 + 30, at=T0 + 44, action="INVESTIGATE_UPSTREAM", trigger="TRAFFIC_LOW", target=None)
+    assert _status(_svc(st, "payments", T0 + 50)) == ("remediated", "Traced to upstream")
+    _deployment(st, "payments", T0 + 55, "ROLLBACK", "2.9.3", "2.9.4")
+    assert _status(_svc(st, "payments", T0 + 60)) == ("remediated", "Rolled back to v2.9.3")
 
 
 def test_an_observe_answer_leaves_the_tile_healthy():
@@ -2282,6 +2356,7 @@ def test_a_deleted_decision_reopens_its_block_and_the_replay_closes_it_like_a_fi
     _health(st, "payments", T0 + 10, lat="HIGH")  # detected at T0 + 16
     _health(st, "payments", T0 + 20)
     _decide(st, "payments", T0 + 10, at=T0 + 24)
+    _deployment(st, "payments", T0 + 25, "ROLLBACK", "2.9.4", "2.9.5")  # ops-sim's, on the right answer
     s = _svc(st, "payments", T0 + 30)
     [block] = s["blocks"]
     assert (block["open"], block["end"], s["status"]) == (False, pytest.approx(_pos(T0 + 24, T0 + 30)), "remediated")
@@ -2499,6 +2574,15 @@ def test_the_snapshot_says_its_view_the_hackathon_view_unless_demo():
     assert OpsWallState().snapshot(now=NOW)["view"] == "demo"
 
 
+def test_the_snapshot_shows_the_diagram_on_the_presenters_wall_only():
+    # docs/data-flow.html draws the reference pipeline: only the presenter's wall shows it
+    # (`ops-wall --presenter` and its password), in either view (D-104).
+    assert _hackathon().snapshot(now=NOW)["diagram"] is False
+    assert OpsWallState().snapshot(now=NOW)["diagram"] is False
+    assert _hackathon(diagram=True).snapshot(now=NOW)["diagram"] is True
+    assert OpsWallState(diagram=True).snapshot(now=NOW)["diagram"] is True
+
+
 def test_a_hackathon_metric_row_keeps_its_charts_samples_deploys_version_and_releases():
     st = _hackathon()
     for service in ("web-gateway", "payments"):
@@ -2576,19 +2660,19 @@ def test_a_hackathon_metric_row_marks_each_decision_at_its_window_end():
 
 
 def test_a_tombstone_takes_its_decision_mark_and_its_status_off_the_hackathon_row():
+    # payments: a ROLLBACK decision sets no status by itself (D-102), an INVESTIGATE_UPSTREAM does
     st = _hackathon()
-    _decide(st, "web-gateway", T0 + 10, at=T0 + 24, action="OBSERVE", trigger="ERROR_RATE_HIGH", target=None)
-    _decide(st, "web-gateway", T0 + 20, at=T0 + 34, trigger="ERROR_RATE_HIGH", target="2.9.4")
-    assert _status(_svc(st, "web-gateway")) == ("remediated", "Rolled back to v2.9.4")
-    st.delete_decision({"service_name": "web-gateway", "window_end": _dt(T0 + 20)})  # a decoded key
-    row = _svc(st, "web-gateway")
+    _decide(st, "payments", T0 + 10, at=T0 + 24, action="OBSERVE", trigger="TRAFFIC_LOW", target=None)
+    _decide(st, "payments", T0 + 20, at=T0 + 34, action="INVESTIGATE_UPSTREAM", trigger="TRAFFIC_LOW", target=None)
+    assert _status(_svc(st, "payments")) == ("remediated", "Traced to upstream")
+    st.delete_decision({"service_name": "payments", "window_end": _dt(T0 + 20)})  # a decoded key
+    row = _svc(st, "payments")
     assert [d["t"] for d in row["decisions"]] == [_pos(T0 + 10)]
     assert _status(row) == NEUTRAL
 
 
 @pytest.mark.parametrize(("service", "action", "trigger", "target", "text"), [
     ("web-gateway", "ROLLBACK", "ERROR_RATE_HIGH", "2.9.4", "Rolled back to v2.9.4"),
-    ("web-gateway", "ROLLBACK", "ERROR_RATE_HIGH", None, "Rolled back"),
     ("payments", "INVESTIGATE_UPSTREAM", "TRAFFIC_LOW", "bank-gateway", "Traced to upstream"),
 ])
 def test_a_hackathon_metric_rows_status_is_its_latest_fix_for_two_minutes_then_neutral(
@@ -2597,8 +2681,21 @@ def test_a_hackathon_metric_rows_status_is_its_latest_fix_for_two_minutes_then_n
     assert _status(_svc(st, service)) == NEUTRAL
     written = T0 + 14
     _decide(st, service, T0, at=written, action=action, trigger=trigger, target=target)
+    if action == "ROLLBACK":  # the platform's rollback, which the status follows (D-102)
+        _deployment(st, service, written, "ROLLBACK", target, "2.9.5")
     assert _status(_svc(st, service, now=written + 120)) == ("remediated", text)
     assert _status(_svc(st, service, now=written + 121)) == NEUTRAL
+
+
+def test_a_rollback_decision_with_no_rollback_record_leaves_a_hackathon_row_neutral():
+    """D-102: a team's ROLLBACK on a network fault does nothing on the platform: no record, no
+    "Rolled back". Its decision mark is drawn as before."""
+    st = _hackathon()
+    _deployment(st, "web-gateway", T0, "DEPLOY", "3.4.4", "3.4.3")
+    _decide(st, "web-gateway", T0 + 10, at=T0 + 24, trigger="ERROR_RATE_HIGH", target="3.4.3")
+    row = _svc(st, "web-gateway")
+    assert _status(row) == NEUTRAL
+    assert [d["action"] for d in row["decisions"]] == ["ROLLBACK"]
 
 
 def test_an_observe_leaves_a_hackathon_metric_row_neutral_and_the_latest_fix_wins():

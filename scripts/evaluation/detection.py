@@ -22,6 +22,11 @@ Pure functions over plain data, so they're unit-tested offline. The definitions
 - **False positive.** A signal on a row outside every incident span of its service.
   It's tagged `echo` when it falls in the minute after one of that service's
   incidents ended (ARIMA's forecast lagging the return to baseline).
+- **Breach with no bad release** (D-102). An `ERROR_RATE_HIGH` window (web-gateway's, lab 2.2)
+  outside every incident span is no false positive, no fresh-start noise and no echo: the
+  threshold rightly fired on something that is no incident. Blips never breach (D-082), so in
+  practice each is a network fault, which has no `answer_key` record. Those in range are listed
+  for information, outside the false-positive rate. payments has no such signal.
 - **Restart artifacts.** When `ops-sim` stops and restarts, the windows on either side
   of the gap hold only part of the normal traffic, so the detectors rightly flag them.
   Signals in the last window before a gap and in the minute after it are counted as
@@ -292,6 +297,7 @@ class ServiceSummary:
     false_positives: list[FalsePositive] = field(default_factory=list)
     fresh_start_noise: list[FalsePositive] = field(default_factory=list)
     restart_artifacts: list[FalsePositive] = field(default_factory=list)
+    no_bad_release: list[FalsePositive] = field(default_factory=list)  # breaches outside incidents (D-102)
 
     @property
     def fp_per_hour(self) -> float | None:
@@ -431,6 +437,10 @@ def score(
                 for before, after in restart_spans
             )
             for sig in r.signals:
+                if sig == ERROR_RATE_HIGH:  # a breach with no bad release, whatever else (D-102)
+                    if in_range:
+                        s.no_bad_release.append(FalsePositive(r, sig, ""))
+                    continue
                 if restart:
                     s.restart_artifacts.append(FalsePositive(r, sig, "restart"))
                     continue

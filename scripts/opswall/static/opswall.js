@@ -50,8 +50,9 @@
  *    while it waits), and the right half, pointing on, in amber at that decision. An answer in
  *    the same second closes the two halves into the whole diamond
  *  - under the strip, the timelines' pills: one per detection ("Detected" and what it read) and
- *    one per mitigation ("Mitigated" and the agent's action), each pointing up at its triangle
- *    and following it as it moves left
+ *    one per mitigation ("Mitigated" and the agent's action; "False alarm" for an action on a
+ *    block no incident owns, D-102), each pointing up at its triangle and following it as it
+ *    moves left
  *  The rows' status and the score's medians come ready-made as well; what each mark means is in
  *  its tooltip.
  *  The view (D.view, D-090): everything above is the demo view's (`ops-wall --demo`). The
@@ -150,6 +151,7 @@ const clip = (text, n) => text.length > n ? `${text.slice(0, n - 1).trimEnd()}â€
 
 let ACTION = {};  // the snapshot's actionWords: every action in words, as the responder's bars read it (actionSummary)
 let VIEW = "hackathon";  // D.view: "hackathon" (the default) or "demo" (D-090)
+let DIAGRAM = false;     // D.diagram: the data-flow link, the presenter's wall's only (D-104)
 
 // ---------- Model ----------
 // A chart's model is a filter of the snapshot: one service's incidents and blocks for one
@@ -257,6 +259,7 @@ const CHART_INFO = {
     data: {
       event: "mitigated",
       service: m.service,
+      false_alarm: !!b.falseAlarm,  // an action on a block no incident owns, as progress counts it (D-102)
       action: b.action ?? null,
       target: b.target ?? null,
       summary: actionSummary(b),
@@ -269,7 +272,7 @@ const CHART_INFO = {
       decisions: b.decisions ?? null,
       reason: b.reason ?? null,
     },
-    flags: ["action"],
+    flags: ["action", ...(b.falseAlarm ? ["false_alarm"] : [])],
   }),
   block: (m, b) => ({
     data: {
@@ -674,8 +677,11 @@ function drawChart(host) {
 // detection's: "Detected" in its blue, and
 // what the metric read at that second ("Error rate 58.8%"), or "False alarm" in grey when no
 // incident owns it. The mitigation's: "Mitigated" in its amber ("Answered" for an observe),
-// and the agent's action in its tone, green, or grey for an observe. A pill centres under its mark,
-// stops at the chart's edges and is pushed by its neighbours, 6 px apart; one that no longer fits at
+// and the agent's action in its tone, green, or grey for an observe. An action (not an observe) on
+// a block no incident owns (b.falseAlarm) is a false alarm, as progress counts it (D-102): "False
+// alarm" in the score's false-alarm tone (the "false" class), and the action in grey. A pill
+// centres under its mark, stops at the chart's edges and is pushed by its neighbours, 6 px apart;
+// one that no longer fits at
 // the left drops out, so the oldest goes first (spreadPills, the timelines' rule). A caret on its top
 // edge and a tether point up at its mark, and it glides (CSS) as the marks move left with the clock.
 // Hovering it shows its mark's tooltip and lights its block (see "Hot marks"); its mark keeps the
@@ -693,6 +699,11 @@ function chartPill(m, q) {
     q.head = "Detected";
     q.status = b.incidentId == null ? "False alarm" : v == null ? triggerLabel(b) : READING[m.kind](v);
     q.tone = b.incidentId == null ? "muted" : null;
+  } else if (b.falseAlarm) {
+    q.head = "False alarm";
+    q.status = actionSummary(b);
+    q.tone = "muted";
+    q.falseAlarm = true;
   } else {
     const observe = b.action === "OBSERVE";
     q.head = observe ? "Answered" : "Mitigated";
@@ -720,7 +731,7 @@ function createChartPill() {
 // the caret up to the mark.
 function updateChartPill(g, q, m, top) {
   const P = g._p, h = TL_Y.pillH, L = r1(q.left);
-  setClass(g, `cp cp-${q.kind}`);  // not "det" / "ans": those are the marks' own classes
+  setClass(g, `cp cp-${q.kind}${q.falseAlarm ? " false" : ""}`);  // not "det" / "ans": those are the marks' own classes
   setAttr(g, "data-tip", jsonTip(q.kind === "det" ? CHART_INFO.detection(m, q.b) : CHART_INFO.mitigation(m, q.b)));
   setAttr(g, "data-hk", blockKeys(q.b));
   if (g.style.transform !== `translate(${L}px, 0px)`) g.style.transform = `translate(${L}px, 0px)`;
@@ -1473,7 +1484,7 @@ function updateTicket(g, it, X, Y) {
 // ---------- Security row ----------
 // The row whose snapshot says row: "security" (D-070): "Code security incidents", after the
 // services, since it is none. On the left, the deploy row's chrome: the laptop with "git" under
-// it (the scanner reads River Shop's repositories), a line with the ambient flow on to "Scan
+// it (the scanner reads R-Taco's repositories), a line with the ambient flow on to "Scan
 // findings", the newest findings with their repository and CVSS score, a critical one in the
 // accent. A finding id the page hasn't seen (not on the first snapshot, at most FRESH_SECONDS old)
 // sends a packet along the line, in the accent when critical, rings the laptop and fades its row
@@ -1495,7 +1506,7 @@ function createSecurityBody(row, svc) {
     <div class="flow-left">
       <div class="sc-source">
         <div class="src-box sc-laptop">
-          <svg role="img" aria-label="River Shop's repositories, scanned for CVEs" width="18" height="18" viewBox="0 0 24 24"
+          <svg role="img" aria-label="R-Taco's repositories, scanned for CVEs" width="18" height="18" viewBox="0 0 24 24"
             fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${LAPTOP}</svg>
         </div>
         <span class="sc-git">git</span>
@@ -2307,8 +2318,9 @@ document.addEventListener("keydown", e => {
 // click or "/" opens it; a click with a modifier still follows the link, to a new tab. "/"
 // takes Shift, which some layouts need for it, but no other modifier. The Ã— or Esc closes
 // it, Esc in the iframe too: after a click in the diagram, keys go to its window. The diagram
-// draws the reference pipeline, so the link and "/" are the demo view's only (D-090): the link is
-// hidden until a snapshot says "demo" (render()).
+// draws the reference pipeline, so the link and "/" are the presenter's wall's only, in either view
+// (`ops-wall --presenter` and its password, D-104): the link is hidden until a snapshot says
+// "diagram" (render()).
 const diagram = document.getElementById("diagram");
 const diagramLink = document.getElementById("diagram-link");
 function openDiagram() {
@@ -2332,7 +2344,7 @@ diagramLink.addEventListener("click", e => {
   openDiagram();
 });
 document.addEventListener("keydown", e => {
-  if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || diagram.open || VIEW !== "demo") return;
+  if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || diagram.open || !DIAGRAM) return;
   e.preventDefault();  // Firefox's Quick Find
   openDiagram();
 });
@@ -2433,7 +2445,8 @@ function render(D) {
   }
   VIEW = view;
   setAttr(document.body, "data-view", VIEW);  // the view the page draws, for CSS
-  if (diagramLink.hidden !== (VIEW !== "demo")) diagramLink.hidden = VIEW !== "demo";
+  DIAGRAM = !!D.diagram;
+  if (diagramLink.hidden === DIAGRAM) diagramLink.hidden = !DIAGRAM;
   sync(document.getElementById("rows"), D.services || [], svc => svc.name, createRow, updateRow);
   renderScore(D.score);
   setText(document.getElementById("updated"), clockText(D.updatedAt || Date.now() / 1000));

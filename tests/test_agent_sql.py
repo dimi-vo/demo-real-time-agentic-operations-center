@@ -89,7 +89,7 @@ NON_P1_CLASSIFIER = "non_p1_ticket_classifier"  # lab 5.1 too, the P2 and P3 lan
 CLASSIFIERS = (P1_CLASSIFIER, NON_P1_CLASSIFIER)
 SECURITY_AGENT = "security_agent"  # lab 6.3 (D-070)
 AGENT_FILES = {
-    RELEASE_AGENT: "03_create_agent_release_agent.sql",
+    RELEASE_AGENT: "05_create_agent_release_agent.sql",
     HEALTH_AGENT: "03_create_agent_health_agent.sql",
     P1_CLASSIFIER: "02_create_agent_p1_ticket_classifier.sql",
     NON_P1_CLASSIFIER: "03_create_agent_non_p1_ticket_classifier.sql",
@@ -103,7 +103,7 @@ TOOL_FILE = "06_create_tool_patch_agent_tool.sql"  # the tool the security agent
 # each with its own priority filter (D-089), and the responder the verdicts lab 5.2 routes to
 # ticket_triage (D-068). The security agent reads lab 6.1's critical findings (D-070).
 INSERTS = {
-    "05_insert_web_gateway_decisions.sql": (RELEASE_AGENT, "service_error_rate"),
+    "07_insert_web_gateway_decisions.sql": (RELEASE_AGENT, "service_error_rate"),
     "05_insert_payments_decisions.sql": (HEALTH_AGENT, "service_health"),
     "04_insert_ticket_verdicts_p1.sql": (P1_CLASSIFIER, "support_tickets"),
     "05_insert_ticket_verdicts_non_p1.sql": (NON_P1_CLASSIFIER, "support_tickets"),
@@ -434,7 +434,7 @@ def test_a_decisions_insert_gives_the_agent_and_its_table_the_same_agent_input(n
     sql = read(name)
     body = sql[sql.index("INSERT INTO") :]
     assert _call_argument(sql) == f"\n    {alias}.`agent_input`\n  "
-    derived = body[body.index("  FROM (\n    SELECT\n") : body.index(f"\n  ) {alias},\n  LATERAL TABLE(")]
+    derived = body[body.index("  FROM (\n    SELECT") : body.index(f"\n  ) {alias},\n  LATERAL TABLE(")]
     assert derived.count("\n      JSON_OBJECT(\n") == 1 and derived.count("\n      ) AS `agent_input`\n") == 1
     assert f", {alias}.`agent_input`,\n    a.`agent_response` AS `raw_response`,\n" in _call_level(sql)
     written = dict(zip(_written_columns(sql), _select_items(sql), strict=True))
@@ -481,17 +481,29 @@ def test_a_metric_agent_file_spells_out_its_contract(agent):
     assert f"\n- target: {target}\n" in _agent_prompt(agent)
 
 
+# The input keys each metric agent's rules must name (D-092, D-102): the release agent reasons
+# from the log lines, the last change and the previous version (seconds_since_deploy is gone from
+# its input); the health agent still reasons from seconds_since_deploy.
+RULE_KEYS = {
+    RELEASE_AGENT: {"last_change", "previous_version", "log_lines"},
+    HEALTH_AGENT: {"last_change", "seconds_since_deploy", "previous_version"},
+}
+
+
 @pytest.mark.parametrize("agent", (RELEASE_AGENT, HEALTH_AGENT))
 def test_a_metric_agent_rules_name_keys_its_insert_builds(agent):
-    """Spec decision 5 (D-092): the rules name the input's keys, not labels: last_change,
-    seconds_since_deploy and previous_version (not null, copied into target), and the trigger
-    (checked per agent). Every key the prompt names is one its INSERT builds, so a renamed key
-    cannot leave a rule about nothing."""
+    """Spec decision 5 (D-092) and D-102: the rules name the input's keys, not labels. Every key
+    the prompt names is one its INSERT builds, so a renamed key cannot leave a rule about
+    nothing. The release agent names log_lines, the last change and the previous version (copied
+    into target), not seconds_since_deploy, which left its input (D-102); the health agent names
+    seconds_since_deploy."""
     [insert] = [name for name, (a, _) in INSERTS.items() if a == agent]
     built = {key for key, _ in _built_keys(read(insert))}
     prompt = _agent_prompt(agent)
     named = set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", prompt))
-    assert {"last_change", "seconds_since_deploy", "previous_version"} <= named <= built, named - built
+    assert RULE_KEYS[agent] <= named <= built, named - built
+    if agent == RELEASE_AGENT:
+        assert "seconds_since_deploy" not in named and "seconds_since_deploy" not in built
     assert "trigger" in built
     assert "Each input is one JSON object for one 10-second window of " in prompt
     for label in ("Last Change", "Seconds Since Deploy", "Previous Version", "Trigger", "N/A", "Target line",
@@ -499,11 +511,13 @@ def test_a_metric_agent_rules_name_keys_its_insert_builds(agent):
         assert label not in prompt, label
 
 
-def test_the_release_agent_answers_web_gateway_error_rate_breaches_alone():
-    """D-072: one agent per use case. The release agent is web-gateway's, its one trigger is
-    ERROR_RATE_HIGH, its rule is the one it always had (a recent deploy with a previous version is
-    rolled back, anything else observed), and nothing in its prompt is about payments, latency or
-    the ARIMA detector, which are the health agent's."""
+def test_the_release_agent_reads_the_logs_before_it_rolls_back():
+    """D-072, D-102: one agent per use case. The release agent is web-gateway's, its one trigger is
+    ERROR_RATE_HIGH, and its rule reads the log lines: ROLLBACK only when all three hold (the logs
+    show exceptions from web-gateway code, last_change is DEPLOY, previous_version is not null),
+    OBSERVE otherwise, a network fault (all-INFO logs) among them. Nothing in its prompt is about
+    payments, latency or the ARIMA detector, which are the health agent's; seconds_since_deploy and
+    the 600 s rule are gone (D-102)."""
     prompt = _agent_prompt(RELEASE_AGENT)
     assert "The service you watch is web-gateway." in prompt
     assert "(trigger is ERROR_RATE_HIGH)" in prompt and "at least 25 percent of its requests" in prompt
@@ -511,21 +525,25 @@ def test_the_release_agent_answers_web_gateway_error_rate_breaches_alone():
         prompt.index(s) for s in ("1. ROLLBACK — only when ALL THREE hold: ", "2. OBSERVE — ", "STRICT VALUES")
     )
     assert rollback < observe < strict
-    for condition in ("last_change is DEPLOY", "seconds_since_deploy is less than 600", "previous_version is not null",
+    for condition in ("log_lines has ERROR lines with an exception", "last_change is DEPLOY",
+                      "previous_version is not null",
                       "Copy previous_version into target exactly as given."):  # fmt: skip
         assert condition in prompt[rollback:observe], condition
+    assert "all normal INFO request lines with no exceptions" in prompt[observe:strict]
+    assert "network" in prompt[observe:strict].lower()
     assert "target is null unless action is ROLLBACK." in prompt[strict:]
-    for gone in ("payments", "latency", "ML_DETECT_ANOMALIES", "TRAFFIC_"):
+    for gone in ("payments", "latency", "ML_DETECT_ANOMALIES", "TRAFFIC_", "600", "seconds_since_deploy"):
         assert gone.lower() not in prompt.lower(), gone
 
 
-def test_the_release_agent_rolls_back_a_fresh_deploy_and_observes_an_old_one():
-    """Spec decision 2: a ROLLBACK to 3.4.3 right after a deploy, and an OBSERVE on a breach whose
-    last deploy went live 41 minutes ago, so there is no recent release to blame. Each states a
-    breach as the input gives it: the failed requests out of the total, and that rate against the
-    threshold."""
+def test_the_release_agent_rolls_back_on_exceptions_and_observes_a_network_fault_and_a_rollback():
+    """Spec decision 7 (D-102): three examples. A ROLLBACK to 3.4.3 whose logs show exceptions
+    after a DEPLOY, an OBSERVE on a network fault (a release just went live but the logs are all
+    INFO, so the network team owns it), and an OBSERVE on the window a rollback already landed in.
+    Each states the breach as the input gives it: the failed requests out of the total, and that
+    rate against the threshold."""
     examples = _answers(RELEASE_AGENT)
-    assert [action for action, _ in examples] == [ROLLBACK, OBSERVE]
+    assert [action for action, _ in examples] == [ROLLBACK, OBSERVE, OBSERVE]
     for action, given in examples:
         failed, total, rate = re.search(
             r"^Web-gateway failed (\d+) of (\d+) requests in this window, an error rate of ([\d.]+) percent "
@@ -533,9 +551,12 @@ def test_the_release_agent_rolls_back_a_fresh_deploy_and_observes_an_old_one():
             given["reason"],
         ).groups()
         assert round(100 * int(failed) / int(total), 1) == float(rate) >= 25, action
-    (_, rollback), (_, observe) = examples
-    assert rollback["target"] == "3.4.3" and "went live 10 seconds ago" in rollback["reason"]
-    assert observe["target"] is None and "went live 41 minutes ago" in observe["reason"]
+    (_, rollback), (_, fault), (_, landed) = examples
+    assert rollback["target"] == "3.4.3"
+    assert "exception" in rollback["reason"].lower() and "DEPLOY" in rollback["reason"]
+    assert fault["target"] is None and "network" in fault["reason"].lower()
+    assert "INFO" in fault["reason"] and "no exceptions" in fault["reason"]
+    assert landed["target"] is None and "ROLLBACK" in landed["reason"]
 
 
 def test_examples_put_each_trigger_on_a_service_that_gets_it():
@@ -1462,7 +1483,7 @@ def test_lab_4_is_one_agent_and_one_insert_per_use_case():
 def test_the_release_insert_takes_every_error_rate_breach():
     sql = read(RELEASE_INSERT)
     body = sql[sql.index("INSERT INTO") :]
-    assert body.count("WHERE") == 1 and "    WHERE `error_status` = 'HIGH'\n  ) h,\n" in body
+    assert body.count("WHERE") == 1 and "    WHERE e.`error_status` = 'HIGH'\n  ) h,\n" in body
     assert body.count(";") == 1 and body.rstrip().endswith("\n) r;")
 
 
@@ -1475,24 +1496,34 @@ def test_the_release_insert_tells_its_trigger_and_writes_none():
     assert AGENT_FOR_TRIGGER["ERROR_RATE_HIGH"] == RELEASE_AGENT, "the scorer routes it to this INSERT's agent"
 
 
-def test_the_release_input_is_the_breach_as_one_json_object():
-    """Spec decision 4 (D-092): JSON_OBJECT, each column under its own name, and the service, the
-    trigger, the error rate in percent to one decimal and the threshold written here, the numbers as
-    JSON numbers. The service is a literal: service_error_rate holds web-gateway alone and has no
-    service_name (D-099). Nulls go in as JSON null, with no N/A fallback. Every column it reads is
-    service_error_rate's."""
+def test_the_release_input_is_the_breach_and_its_logs_as_one_json_object():
+    """Spec decision 4 (D-092) and D-102: JSON_OBJECT, each column under its own name, and the
+    service, the trigger, the error rate in percent to one decimal and the threshold written here,
+    the numbers as JSON numbers, plus log_lines from the joined log-windows table. The service is a
+    literal: service_error_rate holds web-gateway alone and has no service_name (D-099).
+    seconds_since_deploy left the input (D-102). Nulls go in as JSON null, with no N/A fallback.
+    Every column it reads is service_error_rate's or web_gateway_log_windows'."""
     sql = read(RELEASE_INSERT)
     built = _built_keys(sql)
     assert built == [
         ("service_name", "'web-gateway'"), ("trigger", "'ERROR_RATE_HIGH'"),
-        ("error_rate_pct", "ROUND(`error_rate` * 100, 1)"), ("threshold_pct", "25"),
-        ("error_count", "`error_count`"), ("traffic_count", "`traffic_count`"),
-        ("last_change", "`last_change`"), ("seconds_since_deploy", "`seconds_since_deploy`"),
-        ("previous_version", "`previous_version`"),
+        ("error_rate_pct", "ROUND(e.`error_rate` * 100, 1)"), ("threshold_pct", "25"),
+        ("error_count", "e.`error_count`"), ("traffic_count", "e.`traffic_count`"),
+        ("last_change", "e.`last_change`"), ("previous_version", "e.`previous_version`"),
+        ("log_lines", "w.`log_lines`"),
     ]  # fmt: skip
-    derived = sql[sql.index("  FROM (\n    SELECT\n") : sql.index("    FROM `service_error_rate`")]
-    read_columns = set(re.findall(r"`(\w+)`", derived)) - {"agent_input"}
-    assert read_columns <= set(_columns("service_error_rate")), read_columns - set(_columns("service_error_rate"))
+    assert "seconds_since_deploy" not in sql
+    # The HIGH rows of service_error_rate are joined to their window's log lines on window_end.
+    assert "FROM `service_error_rate` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */ e" in sql
+    assert "JOIN `web_gateway_log_windows` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */ w" in sql
+    assert "ON e.`window_end` = w.`window_end`" in sql
+    # A regular join keeps every row; the hint drops each side's an hour on (D-102).
+    assert "  FROM (\n    SELECT /*+ STATE_TTL('e'='1h', 'w'='1h') */\n" in sql
+    derived = sql[sql.index("  FROM (\n    SELECT") : sql.index("    WHERE e.`error_status`")]
+    error_rate_cols = set(re.findall(r"\be\.`(\w+)`", derived))
+    log_cols = set(re.findall(r"\bw\.`(\w+)`", derived))
+    assert error_rate_cols <= set(_columns("service_error_rate")), error_rate_cols
+    assert log_cols <= set(_columns("web_gateway_log_windows")) == log_cols | {"window_start"}
 
 
 @pytest.mark.parametrize("name", METRIC_INSERTS)
