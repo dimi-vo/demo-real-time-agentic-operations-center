@@ -6,6 +6,7 @@
   <title>Ops wall — Self-Healing IT</title>
   <link rel="icon" type="image/svg+xml" href="/static/confluent-mark.svg" />
   <link rel="stylesheet" href="/static/opswall.css" />
+  <script src="/static/theme.js"></script>
 </head>
 <body>
   <div class="page">
@@ -15,11 +16,16 @@
         <h1>Real Time Agentic Operations Center</h1>
       </div>
       <div class="clock">
+        <span class="theme-choice" role="group" aria-label="Theme">
+          <button type="button" data-theme-choice="dark" aria-pressed="true">Dark</button>
+          <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+        </span>
         <span class="text-size" role="group" aria-label="Text size">
           <button type="button" id="text-smaller" title="Smaller text (−)" aria-label="Smaller text" aria-keyshortcuts="-">A−</button>
           <button type="button" id="text-reset" title="Text back to 100% (0)" aria-label="Text back to 100%" aria-keyshortcuts="0">100%</button>
           <button type="button" id="text-larger" title="Larger text (+)" aria-label="Larger text" aria-keyshortcuts="+">A+</button>
         </span>
+        <a class="site-link" href="https://dimi-vo.github.io/demo-real-time-agentic-operations-center/site/" target="_blank" rel="noopener" title="The team pages: each use case's exercise, and the hints (new tab)">Exercises</a>
         <a class="diagram-link" id="diagram-link" href="/data-flow" title="Data flow (/)" aria-keyshortcuts="/" hidden>Data flow</a>
         <span class="updated">Updated <time id="updated">—</time></span>
         <span id="conn" class="conn connecting"><span class="lamp" aria-hidden="true"></span><span class="conn-label">Connecting…</span></span>

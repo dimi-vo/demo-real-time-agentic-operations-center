@@ -818,7 +818,7 @@ there. Suggested Replicas is no longer computed in SQL: the capacity agent has n
 **Amended by D-073.** Back to 8 columns: `ticket_id` is gone, since the ticket responder
 writes `ticket_decisions`, and the metric INSERTs write eight values again.
 
-### D-035 · DEVIATION · Ops wall is dark-only
+### D-035 · DEVIATION · Ops wall is dark-only (superseded by D-101)
 **What.** Brief §7.3 asks for "readable in light and dark mode"; the dashboard ships
 dark-only.
 **Options.** (a) Dual-theme: re-step every surface (truth purple, detect cyan, crit/warn/
@@ -833,6 +833,7 @@ colour swap.
 **Impact.** `scripts/opswall/static/opswall.css` carries no light-mode block. Record kept
 so future me / the next contributor doesn't quietly add a `prefers-color-scheme: light`
 and think they've finished the job.
+**Superseded by D-101:** the wall and the team pages have a light theme too.
 
 ### D-036 · DECISION · Ops wall chart is a per-metric truth-vs-detection mirror
 **What.** Each service row has two inline charts, Latency and Traffic. In each chart:
@@ -6719,3 +6720,29 @@ deliberate neutral; its two colours pass the CVD and contrast checks on the pane
 - `payments_decisions.window_end` now names the 10-second window, like web-gateway's; the test
   that pinned a window_end comment to the table its INSERT reads now pins the 10-second wording.
 Built 2026-12-06, uncommitted. Amends D-098 (the pages now carry instructions).
+
+### D-101 · DECISION · The ops wall and the team pages have a light theme
+**What.** D-035 kept the wall dark-only, "light later if an attendee asks"; the team pages (D-098)
+followed it. The user asked for a light theme on both.
+**Choice.** Asked for by the user on 2026-12-06:
+- **Who picks.** A Dark | Light control in each header (the wall's beside A− 100% A+, the pages'
+  at the right after Hints), the theme on show pressed. A pick is kept in localStorage
+  (`opswall.theme` on the wall's origin, `site.theme` on the pages'); with none, the system's
+  `prefers-color-scheme`, followed as it changes. No key for it. `theme.js` (one in
+  `scripts/opswall/static/`, a copy in `site/`) runs in `<head>` and sets `<html data-theme>` before
+  the first paint, so a light page never flashes dark; the CSS has one light block,
+  `:root[data-theme="light"]`, so no palette is written twice. The setup page loads it too, with
+  no control.
+- **The light palette.** The same tokens, stepped: a `#F4F5F7` page with a `#D9DCE1` dot grid
+  under white panels, `#E2E5E9`/`#D3D7DD` lines, text `#15171B` to `#6B727C`. Each hue is darkened
+  until it reads as text on white at 4.5:1 or more: amber `#A86200` (an ochre), blue `#2563D0`,
+  green `#18814A`, crit `#D23434`, the external lane `#7650D6`. The wall's tooltip goes white with a
+  soft shadow. The pages' outage orange stays `#E76624` (3.3:1 on white), with a dark label on its
+  bar; the calm grey lightens to `#A9AFB8`.
+- **Tints follow.** Every hardcoded `rgba()` tint in both stylesheets is now a `color-mix()` of its
+  token at the same strength, and the few literal greys are tokens (`--grid`, `--track`,
+  `--line-strong`, `--shadow`; the pages' `--outage`, `--calm`, `--on-outage`). Dark renders as
+  before.
+- **Not themed.** `docs/data-flow.html`, the diagram the demo view opens over the wall: its
+  generator (`.scratch/data-flow/build.py`) writes hex into SVG attributes, so it stays dark.
+Built 2026-12-06, uncommitted. Supersedes D-035.

@@ -1,10 +1,11 @@
-/* Ops wall — dark only (D-035), in the frame of the target design (D-068,
+/* Ops wall — dark, and light (D-101), in the frame of the target design (D-068,
    `inspiration/Ops wall redesign.html`).
 
    The design's palette: near-black surfaces, two line greys, four text greys, an amber
    accent, blue and green. The dotted page and the "+" corner marks come
    from the same file. Geist and Geist Mono are vendored from it (D-040): Geist for text,
-   Geist Mono for numbers, ids, times and axes.
+   Geist Mono for numbers, ids, times and axes. The light theme (below :root) steps the same
+   tokens for a light page; every tint is a color-mix() of a token, so it follows the theme.
 
    Every row of the lists and of the score table lights while hovered or focused and shows its
    JSON beside its table ("Row tooltips", below), which a click on the row copies ("Copying a
@@ -47,6 +48,12 @@
   --green: #5AD08A;       /* healthy, the Live lamp */
   --corner: #5C626C;      /* the "+" corner marks */
   --dots: #171A1F;        /* the page's dot grid */
+  --grid: #1A1D22;        /* the charts' dashed grid */
+  --track: #1A1E24;       /* a leaderboard bar's empty segments */
+  --line-strong: #3A404A; /* the Σ box's ring */
+  --shadow: rgba(0, 0, 0, 0.45);  /* under the tooltip */
+  --pill: #F5B544;        /* the header's Exercises pill, the bright amber in both themes */
+  --on-pill: #15171B;
   --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
 
   /* The tokens of the marks the design has no equivalent for (D-066, D-067), each on the
@@ -62,6 +69,33 @@
 
   font-family: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   box-sizing: border-box;
+}
+/* The light theme (D-101): set by static/theme.js from the header's Dark | Light, else the system's.
+   A grey page under white panels; each hue darkened until it reads as text on white (4.5:1 or
+   more), amber to an ochre. The tooltip goes white, its shadow soft. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #F4F5F7;
+  --surface: #FFFFFF;
+  --raised: #EDEFF2;
+  --hairline: #E2E5E9;
+  --line: #D3D7DD;
+  --text: #15171B;
+  --text-soft: #3B414A;
+  --text-2: #5A616C;
+  --text-3: #6B727C;
+  --accent: #A86200;
+  --blue: #2563D0;
+  --green: #18814A;
+  --corner: #A1A7B0;
+  --dots: #D9DCE1;
+  --grid: #E9ECEF;
+  --track: #E6E9ED;
+  --line-strong: #BCC2CA;
+  --shadow: rgba(21, 23, 27, 0.14);
+  --crit: #D23434;
+  --external: #7650D6;
+  --tip-bg: var(--surface);
 }
 *, *::before, *::after { box-sizing: inherit; }
 html { background: var(--bg); }
@@ -93,17 +127,33 @@ body {
 .clock { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; }
 .updated { font-family: var(--mono); font-size: calc(13px * var(--fs)); color: var(--text-2); white-space: nowrap; }
 .updated time { color: var(--text); }
+/* The header's links: the team pages (site/ on GitHub Pages, D-098), in a new tab so the wall stays
+   open, in either view, an amber pill as the pages' Hints link (the bright amber in both themes, its
+   text dark; a hover moves it toward the text colour); and the data-flow diagram, the demo view's
+   only */
+.site-link {
+  padding: calc(4px * var(--fs)) calc(12px * var(--fs)); border-radius: 999px;
+  font-size: calc(13px * var(--fs)); font-weight: 600; text-decoration: none;
+  color: var(--on-pill); background: var(--pill);
+}
+.site-link:hover { background: color-mix(in srgb, var(--pill) 85%, var(--text)); }
+.site-link:focus-visible { outline-color: var(--pill); }
 .diagram-link { font-size: calc(13px * var(--fs)); font-weight: 500; color: var(--text-2); text-decoration: none; }
 .diagram-link:hover { color: var(--text); }
-/* The text-size control: A−, the size (a click goes back to 100 %), A+ */
-.text-size { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
-.text-size button {
+/* The text-size control: A−, the size (a click goes back to 100 %), A+; and the theme's, Dark | Light,
+   the theme on show pressed */
+.text-size, .theme-choice { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+:is(.text-size, .theme-choice) button {
   font: inherit; font-size: calc(12px * var(--fs)); font-weight: 500; color: var(--text-2);
   background: none; border: 0; padding: 3px 9px; cursor: pointer;
 }
-.text-size button + button { border-left: 1px solid var(--line); }
-.text-size button:hover:not(:disabled) { color: var(--text); background: var(--raised); }
+:is(.text-size, .theme-choice) button + button { border-left: 1px solid var(--line); }
+:is(.text-size, .theme-choice) button:hover:not(:disabled) { color: var(--text); background: var(--raised); }
 .text-size button:disabled { color: var(--text-3); cursor: default; }
+/* Pressed from <html data-theme>, which theme.js sets before the first paint; aria-pressed follows
+   at DOMContentLoaded, for screen readers */
+:root[data-theme="dark"] [data-theme-choice="dark"],
+:root[data-theme="light"] [data-theme-choice="light"] { color: var(--text); background: var(--raised); }
 #text-reset { font-family: var(--mono); min-width: 52px; }
 .conn { display: inline-flex; align-items: center; gap: 8px; font-size: calc(13px * var(--fs)); font-weight: 500; color: var(--text-2); }
 .conn.live { color: var(--text); }
@@ -156,8 +206,8 @@ body {
 /* The hackathon view's metric rows (D-090) with no recent fix: the wall can't tell healthy from not */
 .status.neutral .dot { background: var(--text-3); }
 @keyframes pulse {
-  0%   { box-shadow: 0 0 0 0 rgba(255, 107, 107, 0.55); }
-  100% { box-shadow: 0 0 0 9px rgba(255, 107, 107, 0); }
+  0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--crit) 55%, transparent); }
+  100% { box-shadow: 0 0 0 9px transparent; }
 }
 
 /* A row's charts, each the design's title line over its plot, then the time axis */
@@ -179,8 +229,8 @@ body {
 .cp { cursor: default; transition: transform 250ms ease-out; }
 .cp-box, .cp-caret { fill: var(--raised); }
 .cp-caret-edge { fill: none; }
-.cp.cp-det .cp-box, .cp.cp-det .cp-caret-edge { stroke: rgba(143, 184, 255, 0.38); }
-.cp.cp-ans .cp-box, .cp.cp-ans .cp-caret-edge { stroke: rgba(245, 181, 68, 0.38); }
+.cp.cp-det .cp-box, .cp.cp-det .cp-caret-edge { stroke: color-mix(in srgb, var(--blue) 38%, transparent); }
+.cp.cp-ans .cp-box, .cp.cp-ans .cp-caret-edge { stroke: color-mix(in srgb, var(--accent) 38%, transparent); }
 .cp-tether { stroke-opacity: 0.6; }
 .cp.cp-det .cp-tether { stroke: var(--cyan); }
 .cp.cp-ans .cp-tether { stroke: var(--amber); }
@@ -203,9 +253,9 @@ body {
 /* Chart marks: the line, its area and the grid are the design's */
 .series   { fill: none; stroke: var(--text); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
 .series.traffic { stroke: var(--blue); }
-.area     { fill: rgba(236, 237, 238, 0.05); }
-.chart .grid { stroke: #1A1D22; stroke-width: 1; stroke-dasharray: 3 3; }
-.box      { fill: rgba(255, 107, 107, 0.22); }
+.area     { fill: color-mix(in srgb, var(--text) 5%, transparent); }
+.chart .grid { stroke: var(--grid); stroke-width: 1; stroke-dasharray: 3 3; }
+.box      { fill: color-mix(in srgb, var(--crit) 22%, transparent); }
 .box.missed { stroke: var(--truth); stroke-width: 1.25; stroke-dasharray: 4 3; }
 /* The marker strip: a track line as the timelines' event track; on it the deploys' diamonds
    (below, with the threshold) and the left half of a diamond
@@ -254,7 +304,7 @@ body {
    a hot incident's box deepens. */
 .chart.has-hot .box:not(.hot), .chart.has-hot .deploy:not(.hot), .chart.has-hot .mark:not(.hot),
 .chart.has-hot .decision:not(.hot), .chart.has-hot .cp:not(.hot) { opacity: 0.28; }
-.chart .box.hot { fill: rgba(255, 107, 107, 0.34); }
+.chart .box.hot { fill: color-mix(in srgb, var(--crit) 34%, transparent); }
 
 /* A ticket row (checkout, D-068): the sources and the list, then the timeline, the security
    row's (below; checkout's issue 13). Sizes, colours and animations are the design's. Its status
@@ -347,7 +397,7 @@ body {
 .tk-title { font-size: calc(13px * var(--fs)); font-weight: 400; color: var(--text-soft); }
 .tk-sub { font-size: calc(12px * var(--fs)); color: var(--text-2); }
 .tk-id { font-family: var(--mono); }
-.tk-row.p1 { --fresh: var(--accent); background: rgba(245, 181, 68, 0.09); }
+.tk-row.p1 { --fresh: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .tk-row.p1 .tk-badge { background: var(--accent); border-color: var(--accent); color: var(--bg); }
 .tk-row.p1 .tk-title { color: var(--accent); font-weight: 600; }
 .tk-row.p2 { --fresh: var(--text-2); }
@@ -385,7 +435,7 @@ body {
 .sc-repo { font-size: calc(13px * var(--fs)); color: var(--text-soft); }
 .sc-sub { font-family: var(--mono); font-size: calc(11px * var(--fs)); color: var(--text-2); }
 .sc-score { flex: 0 0 auto; font-family: var(--mono); font-size: calc(13px * var(--fs)); color: var(--text-2); }
-.sc-row.critical { --fresh: var(--accent); background: rgba(245, 181, 68, 0.09); }
+.sc-row.critical { --fresh: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .sc-row.critical .sc-repo { color: var(--accent); font-weight: 600; }
 .sc-row.critical .sc-score { color: var(--accent); font-weight: 700; }
 /* A new finding waits for its packet (about a second along the line), then fades in as the rows
@@ -407,7 +457,7 @@ body {
 .tl-key svg { display: block; }
 .tl-key-run { fill: var(--accent); }
 .tl-key-wait, .tl-hatch { stroke: var(--accent); stroke-opacity: 0.6; }
-.tl-hatch-ground { fill: rgba(245, 181, 68, 0.07); }
+.tl-hatch-ground { fill: color-mix(in srgb, var(--accent) 7%, transparent); }
 .tl-hatch-line { stroke: var(--accent); stroke-width: 1.6; opacity: 0.55; }
 .tl-chart { min-width: 0; height: calc(260px * var(--fs)); }  /* SECURITY_TIMELINE.bands.H */
 .tk-body .tl-chart { height: calc(304px * var(--fs)); }        /* TICKET_TIMELINE.bands.H: a lane more (D-089) */
@@ -415,7 +465,7 @@ body {
 .tl-svg { display: block; overflow: visible; user-select: none; }
 .tl-svg text { font-family: "Geist", system-ui, sans-serif; }
 /* The plot's ground and the gutter */
-.tl-lane { fill: rgba(255, 255, 255, 0.025); }
+.tl-lane { fill: color-mix(in srgb, var(--text) 2.5%, transparent); }
 .tl-track { stroke: var(--line); }
 .tl-grid { stroke: var(--hairline); stroke-dasharray: 2 4; }
 .tl-svg .tl-ax { font-family: var(--mono); font-size: calc(11px * var(--fs)); fill: var(--text-3); }
@@ -424,7 +474,7 @@ body {
 .tl-gn { font-size: calc(12px * var(--fs)); font-weight: 500; fill: var(--text); }
 .tl-svg .tl-gs { font-family: var(--mono); font-size: calc(11px * var(--fs)); fill: var(--text-3); }
 .tl-sq.ours { fill: var(--accent); }
-.tl-sq.ext { fill: rgba(196, 167, 255, 0.10); stroke: var(--external); stroke-dasharray: 2 1.5; }
+.tl-sq.ext { fill: color-mix(in srgb, var(--external) 10%, transparent); stroke: var(--external); stroke-dasharray: 2 1.5; }
 .tl-chip-box { fill: var(--raised); }
 .tl-svg .tl-chip-text { font-family: var(--mono); font-size: calc(11px * var(--fs)); font-weight: 500; fill: var(--text-3); }
 .tl-chip.working .tl-chip-text { fill: var(--accent); }
@@ -441,7 +491,7 @@ body {
 .tl-run { fill: var(--accent); }
 .tl-cap { fill: var(--text); animation: blink 2s ease-in-out infinite; }
 .tl-ext { fill: var(--external); }
-.tl-band { fill: rgba(196, 167, 255, 0.10); }
+.tl-band { fill: color-mix(in srgb, var(--external) 10%, transparent); }
 .tl-call, .tl-reply { stroke-width: 1.5; stroke-linejoin: round; }
 .tl-call { fill: var(--accent); stroke: var(--accent); }
 .tl-reply { fill: var(--external); stroke: var(--external); }
@@ -452,7 +502,7 @@ body {
 .tl-pill { cursor: default; transition: transform 250ms ease-out; }
 .tl-f { cursor: default; }
 .tl-pill-box, .tl-caret { fill: var(--raised); }
-.tl-pill-box, .tl-caret-edge { stroke: rgba(245, 181, 68, 0.38); }
+.tl-pill-box, .tl-caret-edge { stroke: color-mix(in srgb, var(--accent) 38%, transparent); }
 .tl-caret-edge { fill: none; }
 .tl-tether { stroke: var(--accent); stroke-opacity: 0.6; }
 .tl-svg .tl-pid { font-family: var(--mono); font-size: calc(12px * var(--fs)); font-weight: 500; fill: var(--accent); }
@@ -499,10 +549,10 @@ body {
 .path-ag { offset-path: path('M40 140 H122'); offset-rotate: 0deg; }
 .ag-sigma {
   position: absolute; left: 122px; top: 112px; width: 56px; height: 56px; z-index: 1;
-  border: 1px solid #3A404A; border-radius: 50%; background: var(--bg); overflow: hidden;
+  border: 1px solid var(--line-strong); border-radius: 50%; background: var(--bg); overflow: hidden;
 }
 .ag-fill {
-  position: absolute; inset: 0; background: rgba(143, 184, 255, 0.16);
+  position: absolute; inset: 0; background: color-mix(in srgb, var(--blue) 16%, transparent);
   transform-origin: center bottom; transform: scaleY(0);
 }
 .ag-sum {
@@ -522,10 +572,10 @@ body {
   -webkit-mask-image: linear-gradient(#000 75%, transparent); mask-image: linear-gradient(#000 75%, transparent);
 }
 .ag-row, .mt-row {
-  --fresh: #5C626C;
+  --fresh: var(--corner);
   height: calc(40px * var(--fs)); padding: 0 14px; display: flex; align-items: center; border-bottom: 1px solid var(--raised);
 }
-.ag-row.flagged { --fresh: var(--accent); background: rgba(245, 181, 68, 0.07); }
+.ag-row.flagged { --fresh: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .ag-json {
   min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   font-family: var(--mono); font-size: calc(12px * var(--fs)); color: var(--text-3);
@@ -576,11 +626,11 @@ body {
 }
 /* A release's: the design's fresh fade; a rollback replays it on its row without the fade-in */
 @keyframes rfresh {
-  0% { opacity: 0; background: rgba(245, 181, 68, 0.18); color: var(--accent); } 20% { opacity: 1; }
+  0% { opacity: 0; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); } 20% { opacity: 1; }
   100% { background: transparent; }
 }
-@keyframes rbackA { 0% { background: rgba(245, 181, 68, 0.18); } 100% { background: transparent; } }
-@keyframes rbackB { 0% { background: rgba(245, 181, 68, 0.18); } 100% { background: transparent; } }
+@keyframes rbackA { 0% { background: color-mix(in srgb, var(--accent) 18%, transparent); } 100% { background: transparent; } }
+@keyframes rbackB { 0% { background: color-mix(in srgb, var(--accent) 18%, transparent); } 100% { background: transparent; } }
 .rback-a { animation: rbackA 3s ease-out; }
 .rback-b { animation: rbackB 3s ease-out; }
 @keyframes travelA { 0% { left: 0; opacity: 0; } 12% { opacity: 1; } 88% { opacity: 1; } 100% { left: calc(100% - 8px); opacity: 0; } }
@@ -596,8 +646,8 @@ body {
 @keyframes fillB { from { transform: scaleY(0); } to { transform: scaleY(1); } }
 .fill-a { animation: fillA var(--window, 10s) linear forwards; }
 .fill-b { animation: fillB var(--window, 10s) linear forwards; }
-@keyframes flushA { 0% { border-color: var(--blue); box-shadow: 0 0 0 4px rgba(143, 184, 255, .18); } 100% { border-color: #3A404A; box-shadow: 0 0 0 0 transparent; } }
-@keyframes flushB { 0% { border-color: var(--blue); box-shadow: 0 0 0 4px rgba(143, 184, 255, .18); } 100% { border-color: #3A404A; box-shadow: 0 0 0 0 transparent; } }
+@keyframes flushA { 0% { border-color: var(--blue); box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 18%, transparent); } 100% { border-color: var(--line-strong); box-shadow: 0 0 0 0 transparent; } }
+@keyframes flushB { 0% { border-color: var(--blue); box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 18%, transparent); } 100% { border-color: var(--line-strong); box-shadow: 0 0 0 0 transparent; } }
 .flush-a { animation: flushA .8s ease-out; }
 .flush-b { animation: flushB .8s ease-out; }
 @keyframes outA { 0% { left: 0; opacity: 0; } 8% { opacity: 1; } 88% { opacity: 1; } 100% { left: calc(100% - 14px); opacity: 0; } }
@@ -700,7 +750,7 @@ body:not([data-view="demo"]) .sb-tile.fix { grid-column: 1 / -1; }
 .sb-legend { display: flex; flex-wrap: wrap; gap: 16px; margin: 0; padding: 0; list-style: none; font-size: calc(12px * var(--fs)); color: var(--text-2); }
 .sb-legend li { display: inline-flex; align-items: center; gap: 6px; }
 .sb-legend li::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--tone); }
-.sb-legend li.open::before { background: #2A2F37; }
+.sb-legend li.open::before { background: var(--line); }
 .sb-board { grid-area: board; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 0; padding: 0; list-style: none; }
 .sb-team {
   padding: 16px 18px; display: grid; gap: 14px 24px;
@@ -712,7 +762,7 @@ body:not([data-view="demo"]) .sb-tile.fix { grid-column: 1 / -1; }
   border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
   font-family: var(--mono); font-size: calc(14px * var(--fs)); font-weight: 700; color: var(--text-soft);
 }
-.sb-team:first-child .sb-rank { color: var(--accent); border-color: rgba(245, 181, 68, 0.4); }
+.sb-team:first-child .sb-rank { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 .sb-team-who { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .sb-team-name { font-size: calc(16px * var(--fs)); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-team-prog { grid-area: prog; display: flex; flex-direction: column; justify-content: center; gap: 8px; min-width: 0; }
@@ -720,7 +770,7 @@ body:not([data-view="demo"]) .sb-tile.fix { grid-column: 1 / -1; }
 .sb-prog-text { font-family: var(--mono); font-size: calc(11.5px * var(--fs)); color: var(--text-2); }
 .sb-prog-pct { font-family: var(--mono); font-size: calc(13px * var(--fs)); font-weight: 700; }
 .sb-segs { display: flex; gap: 3px; }
-.sb-segs > i { flex: 1 1 0; height: 10px; border-radius: 2px; background: #1A1E24; transition: background-color .4s ease; }
+.sb-segs > i { flex: 1 1 0; height: 10px; border-radius: 2px; background: var(--track); transition: background-color .4s ease; }
 .sb-segs > i:is(.correct, .wrong, .false) { background: var(--tone); }
 .sb-chips { grid-area: chips; display: flex; flex-wrap: wrap; gap: 6px; }
 .sb-chip {
@@ -734,7 +784,7 @@ body:not([data-view="demo"]) .sb-tile.fix { grid-column: 1 / -1; }
    raised grey with an edge in the row's tone, or a deeper accent tint on a row the accent marks
    already. A scoreboard card lights its border. */
 :is(.rl-row, .tk-row, .sc-row, .ag-row) { --lit: var(--raised); --edge: var(--text-2); cursor: pointer; }
-:is(.rl-row.rolled-back, .tk-row.p1, .sc-row.critical, .ag-row.flagged) { --lit: rgba(245, 181, 68, 0.17); --edge: var(--accent); }
+:is(.rl-row.rolled-back, .tk-row.p1, .sc-row.critical, .ag-row.flagged) { --lit: color-mix(in srgb, var(--accent) 17%, transparent); --edge: var(--accent); }
 :is(.rl-row, .tk-row, .sc-row, .ag-row)[data-hot] { background: var(--lit); box-shadow: inset 2px 0 0 var(--edge); }
 :is(.rl-row, .tk-row, .sc-row, .ag-row):focus-visible { outline-offset: -2px; }
 .sb-card { cursor: pointer; transition: border-color .15s; }
@@ -773,7 +823,7 @@ body:not([data-view="demo"]) .sb-tile.fix { grid-column: 1 / -1; }
   max-width: calc(290px * var(--fs)); padding: 9px 11px;
   background: var(--tip-bg); color: var(--text-2);
   border: 1px solid var(--line); border-radius: 6px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px var(--shadow);
   font-size: calc(12.5px * var(--fs)); line-height: 1.45;
   opacity: 0; transition: opacity 80ms linear;
 }
