@@ -51,23 +51,30 @@ def tick_once(
     show_records: str | None = None,
 ) -> None:
     """One second of live output: tick with the decisions read since the last tick (so a
-    resolving one ends its incident on this tick, D-065), emit the records, events, tickets
-    and findings, and save the state (every 5 s, and on any event, ticket or finding) when
-    `st_path` is given.
+    resolving one ends its incident on this tick, D-065), emit the records (web-gateway's log
+    lines among them, D-102), events, tickets and findings, and save the state (every 5 s, and
+    on any event, ticket or finding) when `st_path` is given.
 
     `show_records` names a service (`--show-records`). For a metric service, on the first
     tick and then every REEMIT_INTERVAL (5 s, with the deployment heartbeat), its
-    service_metrics record goes to stderr as sent. For checkout, every ticket, and a truly
-    HIGH one's answer-key record, go to stderr as they are produced (D-068, D-076)."""
-    metrics, deps, events, new_tickets, new_findings = sim.tick(now, decisions.drain() if decisions is not None else ())
+    service_metrics record goes to stderr as sent, and for web-gateway that tick's two log
+    lines too (D-102). For checkout, every ticket, and a truly HIGH one's answer-key record,
+    go to stderr as they are produced (D-068, D-076)."""
+    metrics, deps, events, new_tickets, new_findings, logs = sim.tick(
+        now, decisions.drain() if decisions is not None else ()
+    )
     if deps:
         sink.emit_deployments(deps)
     sink.emit_metrics(metrics)
+    sink.emit_logs(logs)
     if show_records is not None and round(now - sim.start) % REEMIT_INTERVAL == 0:
         for r in metrics:
             if r["service_name"] == show_records:
                 sys.stderr.write(format_record("service_metrics", r, now) + "\n")
-                sys.stderr.flush()
+        if show_records == DEPLOY_CLOCK_SERVICE:
+            for r in logs:
+                sys.stderr.write(format_record("web_gateway_logs", r, now) + "\n")
+        sys.stderr.flush()
     for ev in events:
         sink.emit_event(ev)
         if ev.incident is not None:
@@ -215,7 +222,7 @@ def run_simulate(sim: Simulation, minutes: float, out=None) -> None:
     out.write(f"# ops-sim --simulate {minutes:g}min  ({schedule_settings(sim.config)})\n")
     for k in range(total):
         now = sim.start + k
-        metrics, _deps, events, new_tickets, new_findings = sim.tick(now)
+        metrics, _deps, events, new_tickets, new_findings, _logs = sim.tick(now)
         for ev in events:
             out.write(format_event(ev, clock=_mmss(round(ev.now - sim.start))) + "\n")
         for t in new_tickets:

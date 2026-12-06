@@ -41,13 +41,21 @@ may write anything. The page reads every ``INVALID`` as "Invalid".
   the Kafka write time of the first decision for any window of the run, whatever the
   action. Still unanswered 30 s after the run's last ``detected_at``, it is removed.
 - A block **belongs** to an incident on the same metric when the run's first window
-  overlaps the incident, counting up to 30 s after it ended. Otherwise it is a false
-  alarm. An incident can own several blocks.
+  overlaps the incident, counting up to 30 s after it ended, but never to one that ended before
+  the service's latest DEPLOY up to that window (D-102): with a 60 s deploy gap, the grace of a
+  bad release that ran its full 35 s reaches into the next release, and a breach there (a network
+  fault, in practice) is that release's. Otherwise it is a false alarm, and an acting answer to
+  it (``FIX_ACTIONS``) is one too, as ``progress`` counts it: the block says so (``falseAlarm``), and
+  the page reads its answer "False alarm" rather than "Mitigated" (D-102). An incident can own
+  several blocks.
 - An incident is **answered** once one of its blocks closed, **missed** when it ended
   more than 30 s ago with none closed, and **pending** until then. Time to detect and
   time to answer are measured on its first block.
 - The tile: a block open → ``anomaly``; a fix within the last 120 s → ``remediated``;
-  otherwise ``healthy``.
+  otherwise ``healthy``. A fix is a ROLLBACK record in ``service_deployments`` ("Rolled back to
+  v2.9.4", the version it went to) or an INVESTIGATE_UPSTREAM decision ("Traced to upstream"). A
+  ROLLBACK decision is none by itself (D-102): on a window outside every incident, a network
+  fault's, it does nothing on the platform, so only the record says a rollback happened.
 - The **medians** of a metric service (D-081), over the answered incidents that started in the
   last 10 minutes: the median time to detect (start → the first block's start) and the median
   time to remediate (start → the first block's answer, time to detect plus time to answer;
@@ -161,11 +169,11 @@ rows have no blocks, and it draws nothing from ``answer_key``, so they have no i
 its running version, Releases list and threshold line; it adds a **decision mark** per
 ``web_gateway_decisions`` or ``payments_decisions`` record at its ``window_end`` (a tombstone
 removes it), with the action, target, reason and agent for its tooltip. Its status is the latest
-fix's, as the demo view words it, for 120 s after it was written, and otherwise ``NEUTRAL_STATUS``:
-never "Healthy" or "Anomaly detected", which the wall can't know. Payments is a ``"metrics"`` row
-there: no windows, no
-"Window 10s", but its newest raw ``service_metrics`` records in their place, every 5th second's. **Checkout's row** keeps its list and marks, and has one "Decisions" lane:
-a bar per ``checkout_decisions`` record, drawn once it has landed, from the ticket's arrival to the
+fix's, as the demo view words it and from the same records, for 120 s, and otherwise
+``NEUTRAL_STATUS``: never "Healthy" or "Anomaly detected", which the wall can't know. Payments is a
+``"metrics"`` row there: no windows, no "Window 10s", but its newest raw ``service_metrics`` records
+in their place, every 5th second's. **Checkout's row** keeps its list and marks, and has one
+"Decisions" lane: a bar per ``checkout_decisions`` record, drawn once it has landed, from the ticket's arrival to the
 decision's Kafka timestamp, read and toned as the responder's. **The security row** keeps its list,
 marks and external lane; our agent's bar runs from the finding's ``event_time`` to the
 ``code_security_decisions`` record's Kafka timestamp, drawn once it has landed. Neither has an open run, a
@@ -208,8 +216,10 @@ FIX_RECENT_SECONDS = 120.0      # the tile shows a fix this long
 HACKATHON_VIEW, DEMO_VIEW = "hackathon", "demo"
 # A hackathon view metric row's status with no recent fix: it can't know healthy from anomalous.
 NEUTRAL_STATUS = ("neutral", "Watching")
-# The section 4 agents' answers that change something: the tile shows them as a fix. OBSERVE is
-# none. The ticket responder's actions never reach a metric row (D-073).
+# The section 4 agents' answers that change something: an answer to a block no incident owns is a
+# false alarm (D-102). OBSERVE is none. The tile's fix is an INVESTIGATE_UPSTREAM decision or a
+# ROLLBACK record, not the ROLLBACK decision (D-102). The ticket responder's actions never reach a
+# metric row (D-073).
 FIX_ACTIONS = ("ROLLBACK", "INVESTIGATE_UPSTREAM")
 # Keep this long past the history: a run straddling its start stays whole, and a sample stays
 # until well after it left.
@@ -871,7 +881,7 @@ def _incidents_and_blocks(s: ServiceState, now: float, left: float) -> tuple[lis
                        key=lambda i: i.started_at)
     blocks = _blocks(rows, s.decisions, now)
     for b in blocks:
-        b.incident = _owner(b, incidents, now)
+        b.incident = _owner(b, incidents, s.deploys, now)
     return incidents, blocks
 
 
@@ -882,7 +892,7 @@ def _metric_row(s: ServiceState, incidents: list[IncidentEvent], blocks: list[_B
     reaches its last 2 minutes (``chart_left``). A "releases" row adds its running version and
     its Releases list, a "windows" row its window and its newest windows."""
     charts = _charts(s.name)
-    status, status_text = _status(blocks, now)
+    status, status_text = _status(blocks, s.deploys, now)
     kind = "releases" if s.name in ERRORS_CHART_SERVICES else "windows"
     row = {
         "name": s.name,
@@ -913,7 +923,7 @@ def _hackathon_metric_row(s: ServiceState, now: float, left: float, chart_left: 
     and Releases list; payments is a "metrics" row, with no windows: its newest raw records
     instead, every 5th second's."""
     charts = _charts(s.name)
-    status, status_text = _fix_status(s.decisions, now) or NEUTRAL_STATUS
+    status, status_text = _fix_status(s.decisions, s.deploys, now) or NEUTRAL_STATUS
     kind = "releases" if s.name in ERRORS_CHART_SERVICES else "metrics"
     row = {
         "name": s.name,
@@ -939,7 +949,10 @@ def _records_json(name: str, samples: list[MetricSample], left: float, now: floa
     whose second is a multiple of ``RECORD_EVERY_SECONDS``, newest first, each keyed by its second
     and as the topic holds it; and how many records came in the last 10 minutes (since ``left``),
     every one counted: the topic's rate, not the list's."""
-    at = lambda m: m.event_time
+
+    def at(m: MetricSample) -> float:
+        return m.event_time
+
     rows = samples[:bisect.bisect_right(samples, now, key=at)]
     listed = islice((m for m in reversed(rows) if int(m.event_time) % RECORD_EVERY_SECONDS == 0), RECORDS_LISTED)
     return {
@@ -1059,15 +1072,20 @@ def _runs(rows: list, trigger: Trigger) -> list[list]:
     return runs
 
 
-def _owner(block: _Block, incidents: list[IncidentEvent], now: float) -> IncidentEvent | None:
+def _owner(block: _Block, incidents: list[IncidentEvent], deploys: list[DeployMark],
+           now: float) -> IncidentEvent | None:
     """The incident on the block's metric whose span, extended by the grace period,
-    overlaps the run's first window."""
+    overlaps the run's first window, unless it ended before the latest DEPLOY that window
+    could hold (D-102): a breach on the next release is never the previous bad release's."""
     window_start = block.first_window_end - WINDOW_SECONDS
+    latest = max((d.at for d in deploys if d.kind == "DEPLOY" and d.at < block.first_window_end), default=None)
     for inc in incidents:
         if INCIDENT_METRIC.get(inc.incident_type) != block.trigger.metric:
             continue
-        if window_start < _incident_end(inc, now) + OWNERSHIP_GRACE_SECONDS \
-                and block.first_window_end > inc.started_at:
+        end = _incident_end(inc, now)
+        if latest is not None and end <= latest:
+            continue
+        if window_start < end + OWNERSHIP_GRACE_SECONDS and block.first_window_end > inc.started_at:
             return inc
     return None
 
@@ -1732,6 +1750,8 @@ def _block_json(b: _Block, now: float, rel) -> dict:
         "direction": b.trigger.direction,
         "trigger": b.trigger.name,
         "incidentId": b.incident.incident_id if b.incident else None,
+        # An acting answer to a block no incident owns, which progress counts as one (D-102).
+        "falseAlarm": b.incident is None and closer is not None and closer.action in FIX_ACTIONS,
         "action": closer.action if closer else None,
         "target": closer.target if closer else None,
         "reason": closer.reason if closer else None,
@@ -1742,25 +1762,25 @@ def _block_json(b: _Block, now: float, rel) -> dict:
     }
 
 
-def _status(blocks: list[_Block], now: float) -> tuple[str, str]:
+def _status(blocks: list[_Block], deploys: list[DeployMark], now: float) -> tuple[str, str]:
     waiting = [t.words for t in TRIGGERS if any(b.trigger is t and not b.closer for b in blocks)]
     if waiting:
         return "anomaly", f"Anomaly detected: {' and '.join(waiting)}, waiting for the agent"
-    return _fix_status([d for b in blocks for d in b.decisions], now) or ("healthy", "Healthy")
+    return _fix_status([d for b in blocks for d in b.decisions], deploys, now) or ("healthy", "Healthy")
 
 
-def _fix_status(decisions: list[DecisionMark], now: float) -> tuple[str, str] | None:
-    """The status of the latest fix among ``decisions`` written in the last 120 s ("Rolled back to
-    v2.9.4", "Traced to upstream"), or None with none. An OBSERVE is no fix."""
-    fixes = [d for d in decisions if d.action in FIX_ACTIONS and now - d.at <= FIX_RECENT_SECONDS]
+def _fix_status(decisions: list[DecisionMark], deploys: list[DeployMark], now: float) -> tuple[str, str] | None:
+    """The status of the latest fix of the last 120 s, or None with none: an INVESTIGATE_UPSTREAM
+    among ``decisions`` ("Traced to upstream", from its write time), or a ROLLBACK record among
+    ``deploys`` ("Rolled back to v2.9.4", the version it went to, from its ``deployed_at``). A
+    ROLLBACK decision is no fix by itself: the record is the rollback (D-102). An OBSERVE is no fix."""
+    fixes = [(d.at, "Traced to upstream") for d in decisions
+             if d.action == "INVESTIGATE_UPSTREAM" and now - d.at <= FIX_RECENT_SECONDS]
+    fixes += [(r.at, f"Rolled back to v{r.version}" if r.version else "Rolled back") for r in deploys
+              if r.kind == "ROLLBACK" and now - r.at <= FIX_RECENT_SECONDS]
     if not fixes:
         return None
-    d = max(fixes, key=lambda d: d.at)
-    label = {
-        "ROLLBACK": f"Rolled back to v{d.target}" if d.target else "Rolled back",
-        "INVESTIGATE_UPSTREAM": "Traced to upstream",
-    }[d.action]
-    return "remediated", label
+    return "remediated", max(fixes, key=lambda f: f[0])[1]
 
 
 # ---- helpers ------------------------------------------------------------------

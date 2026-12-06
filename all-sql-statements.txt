@@ -221,7 +221,7 @@ WITH (
 -- The generator always sets all five.
 --
 -- The agent answers one JSON object too (D-092), parsed as the 4.3 INSERTs parse theirs (see
--- web-gateway/05_insert_web_gateway_decisions.sql): the level that calls the agent strips a
+-- web-gateway/07_insert_web_gateway_decisions.sql): the level that calls the agent strips a
 -- ```json code fence once, and the outer SELECT reads severity and reason with JSON_VALUE and
 -- writes them as they parsed, the severity upper-cased and trimmed, the reason trimmed. An answer
 -- JSON_VALUE cannot parse, a failed call among them, reads as null. Nothing here checks the
@@ -610,14 +610,14 @@ WITH (
 -- it (platform-team/per-developer/README.md).
 
 CREATE TABLE IF NOT EXISTS `checkout_decisions` (
-  `event_time` TIMESTAMP(3) COMMENT 'When the ticket was created, copied from ticket_triage',
+  `event_time` TIMESTAMP(3) COMMENT 'When the ticket was created, copied from support_tickets',
   `ticket_id` STRING COMMENT 'The ticket id in its source: ZD-48215 for Zendesk, INC0041872 for ServiceNow',
   `source` STRING COMMENT 'Where the ticket was filed: ZENDESK or SERVICENOW',
   `subject` STRING COMMENT 'The ticket subject line',
-  `action` STRING COMMENT 'The responder decision: ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM; anything else, null included, is an invalid answer',
-  `reason` STRING COMMENT 'The responder explanation, one or two sentences',
-  `agent_input` STRING COMMENT 'The JSON object the responder was given, as the INSERT passed it to AI_RUN_AGENT',
-  `raw_response` STRING COMMENT 'The full responder answer, kept for debugging when parsing returns null',
+  `action` STRING COMMENT 'The agent decision: ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM; anything else, null included, is an invalid answer',
+  `reason` STRING COMMENT 'The agent explanation, one or two sentences',
+  `agent_input` STRING COMMENT 'The JSON object the agent was given, as the INSERT passed it to AI_RUN_AGENT',
+  `raw_response` STRING COMMENT 'The full agent answer, kept for debugging when parsing returns null',
   WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND,
   PRIMARY KEY (`event_time`, `ticket_id`) NOT ENFORCED
 )
@@ -641,7 +641,7 @@ WITH (
 -- If a decision looks wrong: `uv run debug-agent --use-case checkout` (D-093).
 --
 -- The filter on HIGH lives here, in a derived table below the LATERAL join, the way
--- web-gateway/05_insert_web_gateway_decisions.sql reads error_status = 'HIGH'. Lab 5.2's router
+-- web-gateway/07_insert_web_gateway_decisions.sql reads error_status = 'HIGH'. Lab 5.2's router
 -- writes the HIGH and the invalid verdicts to ticket_triage: an invalid one (any severity but HIGH
 -- or LOW, a null one included, D-097) goes there to fail safe, for people to look at, but a
 -- failed classifier call gives the responder nothing to start from. So the responder is called
@@ -680,7 +680,7 @@ WITH (
 -- each decision records exactly what the responder was given (D-093).
 --
 -- The agent answers one JSON object too (D-092), parsed as the 4.3 INSERTs parse theirs (see
--- web-gateway/05_insert_web_gateway_decisions.sql): the level that calls the agent strips a
+-- web-gateway/07_insert_web_gateway_decisions.sql): the level that calls the agent strips a
 -- ```json code fence once, and the outer SELECT reads action and reason with JSON_VALUE and
 -- writes them as they parsed, the action upper-cased and trimmed, the reason trimmed. An answer
 -- JSON_VALUE cannot parse, a failed call among them, reads as null. Nothing here checks the action
@@ -1098,18 +1098,18 @@ WITH (
 -- (platform-team/per-developer/README.md).
 
 CREATE TABLE IF NOT EXISTS `code_security_decisions` (
-  `event_time` TIMESTAMP(3) COMMENT 'When the scanner reported the finding, copied from critical_cves',
+  `event_time` TIMESTAMP(3) COMMENT 'When the scanner first reported the finding, copied from cve_scans',
   `finding_id` STRING COMMENT 'The id of the first report of the finding: SCAN- and six digits, e.g. SCAN-000123',
   `repository` STRING COMMENT 'The repository: web-gateway, checkout, payments, ci-tools or storefront-legacy (archived)',
   `cve_id` STRING COMMENT 'The CVE, fictional: CVE-2026-4xxxx',
-  `cvss_score` DOUBLE COMMENT 'CVSS score, 9.0 or more, as in critical_cves',
-  `action` STRING COMMENT 'The security agent decision: PATCH or DISMISS; anything else, null included, is an invalid answer',
-  `reason` STRING COMMENT 'The security agent explanation, one or two sentences',
+  `cvss_score` DOUBLE COMMENT 'CVSS score, 9.0 or more, copied from cve_scans',
+  `action` STRING COMMENT 'The agent decision: PATCH or DISMISS; anything else, null included, is an invalid answer',
+  `reason` STRING COMMENT 'The agent explanation, one or two sentences',
   `commit_sha` STRING COMMENT 'The commit the patch agent answered with, 7 hex digits; null unless parsed, so a PATCH without one failed',
   `patch_started_at` TIMESTAMP(3) COMMENT 'When the patch agent started, from its reply; null unless parsed',
   `patch_finished_at` TIMESTAMP(3) COMMENT 'When the patch agent finished, from its reply; null unless parsed',
-  `agent_input` STRING COMMENT 'The JSON object the security agent was given, as the INSERT passed it to AI_RUN_AGENT',
-  `raw_response` STRING COMMENT 'The full security agent answer, kept for debugging when parsing returns null',
+  `agent_input` STRING COMMENT 'The JSON object the agent was given, as the INSERT passed it to AI_RUN_AGENT',
+  `raw_response` STRING COMMENT 'The full agent answer, kept for debugging when parsing returns null',
   WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND,
   PRIMARY KEY (`event_time`, `finding_id`) NOT ENFORCED
 )
@@ -1161,7 +1161,7 @@ WITH (
 --
 -- The agent answers one JSON object too (D-092). The level that calls the agent strips a ```json
 -- code fence, which the model sometimes adds despite the prompt, with two REPLACEs (no regex), as
--- the 4.3 INSERTs do (see web-gateway/05_insert_web_gateway_decisions.sql). The outer SELECT reads
+-- the 4.3 INSERTs do (see web-gateway/07_insert_web_gateway_decisions.sql). The outer SELECT reads
 -- each field once with JSON_VALUE and writes it: the reason trimmed, the commit and the patch's
 -- start and finish from patch, where the agent puts the patch agent's reply unchanged
 -- ({"summary":"...","commit":"3f9c2ab",
@@ -1605,13 +1605,13 @@ FROM anomaly;
 -- above CREATE AGENT (D-092).
 --
 -- One agent per use case (D-072): web-gateway's error-rate breaches go to the release agent
--- (web-gateway/03_create_agent_release_agent.sql), and every payments anomaly comes here, whichever
+-- (web-gateway/05_create_agent_release_agent.sql), and every payments anomaly comes here, whichever
 -- metric was flagged. The INSERT works out the trigger, so the agent never has to choose between
 -- latency and traffic. Three answers: a drop in traffic is investigated upstream, even right after
 -- a deploy; a latency anomaly within ten minutes of a deploy with a previous version is rolled
 -- back, and target names that version; everything else is observed. No surge is ever
 -- injected (D-068), so more traffic than forecast has no capacity action to take. See
--- web-gateway/03_create_agent_release_agent.sql for why there is no CREATE MODEL and no USING TOOLS
+-- web-gateway/05_create_agent_release_agent.sql for why there is no CREATE MODEL and no USING TOOLS
 -- here, and for the apostrophe rule.
 --
 -- The answer's contract (D-092): one JSON object on one line and nothing else, every key always
@@ -1710,7 +1710,7 @@ WITH (
 -- IF NOT EXISTS never changes an existing table: a changed DDL needs a DROP TABLE first.
 
 CREATE TABLE IF NOT EXISTS `payments_decisions` (
-  `window_end` TIMESTAMP(3) NOT NULL COMMENT 'End of the service_health window the decision was made on',
+  `window_end` TIMESTAMP(3) NOT NULL COMMENT 'End of the 10-second window the decision was made on',
   `trigger` STRING NOT NULL COMMENT 'LATENCY_HIGH, TRAFFIC_HIGH or TRAFFIC_LOW',
   `action` STRING COMMENT 'ROLLBACK, INVESTIGATE_UPSTREAM or OBSERVE; anything else, null included, is an invalid answer',
   `target` STRING COMMENT 'Version for a ROLLBACK, otherwise null',
@@ -1734,7 +1734,7 @@ WITH (
 -- sql/payments/05_insert_payments_decisions.sql
 -- ============================================================
 -- 4.3 Every payments anomaly to the health agent. Lab 4.3 is two INSERTs, one per use case
--- (D-072): web-gateway/05_insert_web_gateway_decisions.sql for web-gateway's error-rate breaches,
+-- (D-072): web-gateway/07_insert_web_gateway_decisions.sql for web-gateway's error-rate breaches,
 -- and this one for every window the ARIMA detector flags on payments, in latency or in traffic. It
 -- reads service_health, where only payments has rows, and no other INSERT reads it, so no window
 -- reaches two agents. It writes payments_decisions, payments' own decisions table (D-091), which
@@ -1763,7 +1763,7 @@ WITH (
 -- and the outer SELECT writes it unchanged into payments_decisions' agent_input, so each decision
 -- records exactly what the agent was given (D-093).
 --
--- Same three levels as web-gateway/05_insert_web_gateway_decisions.sql, which explains the rest:
+-- Same three levels as web-gateway/07_insert_web_gateway_decisions.sql, which explains the rest:
 -- the filter sits below the LATERAL join (one agent call per anomalous row), the table is read
 -- from the earliest offset (a start replays up to 24 hours of anomalies through the model,
 -- D-071), the level that calls the agent strips a code fence from its JSON answer, the outer
@@ -2000,7 +2000,7 @@ CREATE TABLE IF NOT EXISTS `cve_scans` (
   `package` STRING COMMENT 'The vulnerable package, e.g. urllib3',
   `installed_version` STRING COMMENT 'The version the repository has',
   `fixed_version` STRING COMMENT 'The first version without the vulnerability',
-  `cvss_score` DOUBLE COMMENT 'CVSS score, 0.0 to 10.0 with one decimal; critical at 9.0 or more (lab 6.1)',
+  `cvss_score` DOUBLE COMMENT 'CVSS score, 0.0 to 10.0 with one decimal; critical at 9.0 or more',
   `finding` STRING COMMENT 'What the scanner said: where the package sits and whether the vulnerable code is used',
   WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
 )
@@ -2101,7 +2101,7 @@ CREATE TABLE IF NOT EXISTS `service_metrics` (
   `service_name` STRING COMMENT 'Which River Shop service the sample describes (foreign key to service_deployments)',
   `traffic_count` INT COMMENT 'Requests served in that second',
   `latency_ms` DOUBLE COMMENT 'Mean latency of the requests in that second, in milliseconds; set even when traffic_count is 0',
-  `error_count` INT COMMENT 'Failed requests in that second; lab 2.2 reads it for web-gateway',
+  `error_count` INT COMMENT 'Failed requests in that second',
   WATERMARK FOR `event_time` AS `event_time` - INTERVAL '1' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
@@ -2147,10 +2147,59 @@ CREATE TABLE IF NOT EXISTS `support_tickets` (
   `ticket_id` STRING COMMENT 'The ticket id in its source: ZD-48215 for Zendesk, INC0041872 for ServiceNow',
   `source` STRING COMMENT 'Where the ticket was filed: ZENDESK or SERVICENOW',
   `service_name` STRING COMMENT 'The service the ticket is about: always checkout',
-  `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it; lab 5.1 classifies the P1 tickets in one lane and the others in a second',
+  `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it',
   `subject` STRING COMMENT 'The ticket subject line',
   `description` STRING COMMENT 'The ticket text: one to three sentences in English',
   WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+)
+DISTRIBUTED INTO 1 BUCKETS
+WITH (
+  'changelog.mode' = 'append',
+  'kafka.cleanup-policy' = 'delete',
+  'kafka.consumer.isolation-level' = 'read-uncommitted',
+  'kafka.retention.time' = '24 h',
+  'scan.startup.mode' = 'earliest-offset',
+  'value.format' = 'avro-registry'
+);
+
+-- ============================================================
+-- sql/source_web_gateway_logs.sql
+-- ============================================================
+-- Source table: web_gateway_logs (append-only, two raw log lines per second from web-gateway)
+--
+-- SINGLE SOURCE OF TRUTH for the web_gateway_logs schema (D-102). The platform team's
+-- Terraform (platform-team/modules/workshop_stack/statements.tf) creates this table; the
+-- generator (opsgen) serializes against whatever schema Flink registers in Schema Registry
+-- from this DDL (auto.register.schemas off, use.latest.version on). The .avsc copy in schemas/
+-- is for --dry-run and the schema-vs-DDL drift test only (tests/test_schema_vs_ddl.py), never
+-- for live serialization.
+--
+-- web-gateway writes two log lines a second, each stamped inside the second it describes (tick
+-- + 250 ms and + 750 ms), so a 10-second window of logs lines up with the same window of
+-- service_metrics: 20 lines a window. The level is in the text, like a raw log line
+-- ("INFO GET /search 200 41ms", "ERROR GET /cart 500 NullPointerException: ... at
+-- CartHandler.java:88"). While a bad release degrades web-gateway the lines are ERROR, with an
+-- exception in the gateway's own code; at every other time (good releases, network faults,
+-- blips, baseline errors) every line is INFO. So the logs say whether a breach is the release's
+-- doing: the release agent (lab 4.3) reads them to tell a bad release from a network fault,
+-- which breaches the metrics the same way but leaves the logs normal (D-102).
+--
+-- No service_name: only web-gateway writes logs here, so the table says the service, as
+-- service_error_rate does since D-099. There is no Kafka message key: a log line has no field
+-- to key on, so the generator produces each record with no key (opsgen/kafka_io.py).
+--
+-- The watermark trails event_time by 1 s, as service_metrics' does: one producer writes the
+-- topic's one partition in order, so no line arrives late, and the tick at a window's end
+-- carries the watermark past it, so lab 4.3's 10-second TUMBLE over this table (the log-windows
+-- INSERT) closes on that tick.
+--
+-- delete retention (not compaction) with 24 h: an append-only log is never compacted, and 24 h
+-- caps storage while covering a workshop day.
+
+CREATE TABLE IF NOT EXISTS `web_gateway_logs` (
+  `event_time` TIMESTAMP(3) COMMENT 'When web-gateway emitted this log line (inside the second it describes); also the Kafka record timestamp',
+  `message` STRING COMMENT 'The raw log line, its level in the text: INFO for a 2xx/3xx request, ERROR with an exception from the gateway code during a bad release',
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '1' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
 WITH (
@@ -2195,15 +2244,13 @@ WITH (
 --
 -- Append-only and read-uncommitted, like the other tables. Delete cleanup (not
 -- compaction) with 24h matches them and is what lets `uv run reset` and
--- `uv run reset-all` empty the topic with delete-records. Ten buckets and no key:
--- Flink picks each record's partition itself, and as seen live it writes a run of
--- rows to one partition before moving to the next, so the spread evens out over
--- minutes, not row by row. Nothing needs the rows in order: the release agent's
--- INSERT calls the agent once per HIGH row, and ops-wall and `uv run evaluate` sort
--- by window_end. A partition can sit empty for minutes, though, so an event-time
--- operator on this table (a window, an interval join) would wait on it; none reads
--- it that way. No custom watermark: the default $rowtime is the Kafka record time
--- the INSERT writes.
+-- `uv run reset-all` empty the topic with delete-records. One bucket and no key
+-- (D-102; it was ten): one row every 10 seconds is little, and with ten partitions
+-- Flink wrote a run of rows to one before moving to the next, so a partition could
+-- sit empty for minutes and stall the watermark of any event-time operator on this
+-- table (a window, an interval or temporal join). In one partition it never stalls.
+-- No custom watermark: the default $rowtime is the Kafka record time the INSERT
+-- writes.
 
 CREATE TABLE IF NOT EXISTS `service_error_rate` (
   `window_start` TIMESTAMP(3) NOT NULL COMMENT 'Start of the 10-second tumbling window',
@@ -2218,7 +2265,7 @@ CREATE TABLE IF NOT EXISTS `service_error_rate` (
   `seconds_since_deploy` INT COMMENT 'Seconds from the last deploy to window_end',
   `detected_at` TIMESTAMP_LTZ(3) NOT NULL COMMENT 'When the rule produced this verdict (CURRENT_TIMESTAMP, an instant)'
 )
-DISTRIBUTED INTO 10 BUCKETS
+DISTRIBUTED INTO 1 BUCKETS
 WITH (
   'changelog.mode' = 'append',
   'kafka.cleanup-policy' = 'delete',
@@ -2227,7 +2274,6 @@ WITH (
   'scan.startup.mode' = 'earliest-offset',
   'value.format' = 'avro-registry'
 );
-
 
 -- ============================================================
 -- sql/web-gateway/02_insert_service_error_rate.sql
@@ -2292,13 +2338,96 @@ SELECT
 FROM windowed;
 
 -- ============================================================
--- sql/web-gateway/03_create_agent_release_agent.sql
+-- sql/web-gateway/03_create_table_web_gateway_log_windows.sql
+-- ============================================================
+-- Output table: web_gateway_log_windows (one row per web-gateway 10-second window, append-only)
+--
+-- SINGLE SOURCE OF TRUTH for the web_gateway_log_windows schema (D-102). The platform team's
+-- Terraform (platform-team/modules/workshop_stack/statements.tf) creates it with the other
+-- intermediate tables, so it exists before any lab. Attendees write only the INSERT in lab 4.3
+-- (04_insert_web_gateway_log_windows.sql): the gateway's log lines for each 10-second window
+-- rolled up into one value with TUMBLE + LISTAGG, so the window's text can be joined to its
+-- error-rate row and handed to the release agent.
+--
+-- The 3 columns are the 3 columns of the 04 INSERT's query, in order (the INSERT is positional):
+-- the window bounds and log_lines, every log message in the window joined into one string. No
+-- service_name: web_gateway_logs holds only web-gateway's lines (D-099, D-102).
+--
+-- window_end is the row identity and the join key: the release agent's INSERT
+-- (07_insert_web_gateway_decisions.sql) joins service_error_rate's HIGH rows to this table on
+-- window_end, so each breach carries its own window's logs. Both tables window the same 10-second
+-- tumbling boundaries (aligned to the epoch), so equal window_end means the same window.
+--
+-- Append-only, read-uncommitted, delete cleanup with 24 h and one bucket, like service_health:
+-- the agent INSERT reads this table with a regular equi-join on window_end (not an event-time
+-- operator), so no reader needs a watermark here and the bucket count does not matter. Delete
+-- cleanup is what lets `uv run reset` and `uv run reset-all` empty the topic with delete-records.
+--
+-- Types are derived from the SQL (LISTAGG yields a nullable STRING, the window bounds are NOT
+-- NULL) and are proven by the first apply: if a type is wrong, DROP TABLE
+-- web_gateway_log_windows, fix this file and statements.tf together, and apply again. IF NOT
+-- EXISTS never changes an existing table.
+
+CREATE TABLE IF NOT EXISTS `web_gateway_log_windows` (
+  `window_start` TIMESTAMP(3) NOT NULL COMMENT 'Start of the 10-second tumbling window',
+  `window_end` TIMESTAMP(3) NOT NULL COMMENT 'End of the window, the row identity and the join key to service_error_rate',
+  `log_lines` STRING COMMENT 'Every web-gateway log line in the window joined into one string, separated by | (LISTAGG); null if the window has no lines'
+)
+DISTRIBUTED INTO 1 BUCKETS
+WITH (
+  'changelog.mode' = 'append',
+  'kafka.cleanup-policy' = 'delete',
+  'kafka.consumer.isolation-level' = 'read-uncommitted',
+  'kafka.retention.time' = '24 h',
+  'scan.startup.mode' = 'earliest-offset',
+  'value.format' = 'avro-registry'
+);
+
+-- ============================================================
+-- sql/web-gateway/04_insert_web_gateway_log_windows.sql
+-- ============================================================
+-- 4.3 The web_gateway_log_windows INSERT (D-102): web-gateway's log lines rolled up per
+-- 10-second window, written continuously to the table. `web_gateway_log_windows` already
+-- exists: the platform team's Terraform created it with its 3 columns
+-- (sql/web-gateway/03_create_table_web_gateway_log_windows.sql), so this one statement is all you
+-- write. One row per 10-second window, in the table's column order (the INSERT is positional).
+--
+-- It windows web_gateway_logs with the same 10-second TUMBLE as lab 2.2's error-rate rule, so a
+-- log-window row and an error-rate row with the same window_end cover the same window. LISTAGG
+-- joins the window's messages into one string, separated by ' | ' (its separator must be a literal,
+-- so not CHR(10), D-102); the release agent's INSERT puts log_lines into agent_input. The
+-- release agent reads this value next to the breach to tell a bad release (exceptions in the
+-- gateway's own code) from a network fault (all INFO lines), which breaches the metrics the same
+-- way but leaves the logs normal.
+--
+-- Reads web_gateway_logs from the earliest offset, so it replays the history ops-sim has built
+-- (up to 24 hours): there is nothing to train, so the windows are right from the first row.
+-- Running it twice writes every window twice. To change the query and start clean, run
+-- `uv run reset`, then run the new INSERT.
+--
+-- LISTAGG has no ORDER BY in Flink SQL, so the lines within a window may be in any order; the
+-- agent only needs to see whether any line is an exception, so order does not matter. Confirm on
+-- Confluent Cloud Flink that LISTAGG is accepted as written (D-102).
+INSERT INTO `web_gateway_log_windows`
+SELECT
+  window_start,
+  window_end,
+  LISTAGG(`message`, ' | ') AS log_lines
+FROM TABLE(
+  TUMBLE(TABLE `web_gateway_logs` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */, DESCRIPTOR(event_time), INTERVAL '10' SECOND)
+)
+GROUP BY window_start, window_end;
+
+-- ============================================================
+-- sql/web-gateway/05_create_agent_release_agent.sql
 -- ============================================================
 -- 4.2 The release agent: web-gateway's agent. It decides what to do about a release when a
 -- window breaches the error-rate threshold.
--- Input: one HIGH row of service_error_rate (lab 2.2, D-067) as one JSON object, built by its
--- one INSERT, 05_insert_web_gateway_decisions.sql: the trigger, the error rate against the
--- threshold, the errors out of the requests, and the last change (D-092).
+-- Input: one HIGH row of service_error_rate (lab 2.2, D-067), joined to its window's log lines
+-- (web_gateway_log_windows, lab 4.3, D-102), as one JSON object built by its one INSERT,
+-- 07_insert_web_gateway_decisions.sql: the trigger, the error rate against the threshold, the
+-- errors out of the requests, the last change, the previous version, and log_lines, the gateway's
+-- own log for the window (D-092).
 -- Output: one JSON object on one line, which that INSERT reads with JSON_VALUE: action
 -- (ROLLBACK or OBSERVE), target and reason. The contract is spelt out just above CREATE AGENT
 -- (D-092).
@@ -2306,8 +2435,10 @@ FROM windowed;
 -- One agent per use case (D-072): the release agent answers web-gateway alone, and every
 -- anomaly the ARIMA detector flags on payments goes to the health agent
 -- (payments/03_create_agent_health_agent.sql).
--- Two answers: a breach right after a deploy with a previous version is rolled back, and any
--- other breach is observed.
+-- The threshold says something is wrong; the logs say whether the release did it (D-102). Two
+-- answers: a breach whose logs show exceptions from the gateway's own code after a deploy, with a
+-- previous version, is rolled back; any other breach is observed. A breach whose logs are all
+-- normal INFO lines is a network fault, another team's job: OBSERVE.
 --
 -- llm_textgen_model is pre-deployed by the platform team's Terraform, so there is no
 -- CREATE CONNECTION and no CREATE MODEL here. The agent calls no tools: it reasons over
@@ -2331,20 +2462,23 @@ USING PROMPT 'OUTPUT FORMAT — your final answer is exactly one JSON object on 
 Use null for a value that does not apply. Never omit a key, never write an empty string.
 
 Correct ROLLBACK example:
-{"action":"ROLLBACK","target":"3.4.3","reason":"Web-gateway failed 206 of 500 requests in this window, an error rate of 41.2 percent against a threshold of 25 percent, and the current version went live 10 seconds ago. Returning to 3.4.3 is the fastest safe fix."}
+{"action":"ROLLBACK","target":"3.4.3","reason":"Web-gateway failed 206 of 500 requests in this window, an error rate of 41.2 percent against a threshold of 25 percent, and the log lines show ERROR lines with a NullPointerException in the gateway code right after a DEPLOY. Returning to 3.4.3 is the fastest safe fix."}
 
 Correct OBSERVE example:
-{"action":"OBSERVE","target":null,"reason":"Web-gateway failed 131 of 500 requests in this window, an error rate of 26.2 percent against a threshold of 25 percent, but the last deploy went live 41 minutes ago, so there is no recent release to roll back. Keep watching."}
+{"action":"OBSERVE","target":null,"reason":"Web-gateway failed 198 of 500 requests in this window, an error rate of 39.6 percent against a threshold of 25 percent, but a release just went live and the log lines are all normal INFO requests with no exceptions, so this is a network fault for the network team, not the release. Keep watching."}
+
+Correct OBSERVE example:
+{"action":"OBSERVE","target":null,"reason":"Web-gateway failed 203 of 500 requests in this window, an error rate of 40.6 percent against a threshold of 25 percent, but the last change is already ROLLBACK, so the bad release has been reverted and this window is its tail. Keep watching."}
 
 ---
 
-You are the release reliability engineer on call for River Shop, an online store running three microservices on Kubernetes. The service you watch is web-gateway. Each input is one JSON object for one 10-second window of web-gateway that has just breached a fixed threshold: at least 25 percent of its requests in the window failed (trigger is ERROR_RATE_HIGH). Decide what the on-call team should do about the release.
+You are the release reliability engineer on call for River Shop, an online store running three microservices on Kubernetes. The service you watch is web-gateway. Each input is one JSON object for one 10-second window of web-gateway that has just breached a fixed threshold: at least 25 percent of its requests in the window failed (trigger is ERROR_RATE_HIGH). The input also carries log_lines, the log web-gateway itself wrote for that window, so you can see whether the failures come from web-gateway code. Decide what the on-call team should do about the release.
 
 DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
-1. ROLLBACK — only when ALL THREE hold: last_change is DEPLOY, seconds_since_deploy is less than 600, and previous_version is not null. A deploy in the last ten minutes is the prime suspect for a burst of failing requests. Copy previous_version into target exactly as given.
-2. OBSERVE — everything rule 1 does not cover: there was no deploy, the deploy is older than 600 seconds, or there is no previous version to return to. With no recent release to blame, there is nothing to roll back, so keep watching.
+1. ROLLBACK — only when ALL THREE hold: log_lines has ERROR lines with an exception from web-gateway code, last_change is DEPLOY, and previous_version is not null. Exceptions in the log during a breach are the fingerprint of a bad release. Copy previous_version into target exactly as given.
+2. OBSERVE — everything rule 1 does not cover: the log_lines are all normal INFO request lines with no exceptions, so the failures are not web-gateway code and the release is not to blame (requests lost to a network fault never reach web-gateway, so it logs nothing unusual: a job for the network team); or there was no deploy; or there is no previous version to return to. Keep watching.
 
-STRICT VALUES — action must be exactly ROLLBACK or OBSERVE, with no extra words. target is null unless action is ROLLBACK. Use only the numbers given in the input; never invent a value, a version or a service name.'
+STRICT VALUES — action must be exactly ROLLBACK or OBSERVE, with no extra words. target is null unless action is ROLLBACK. Use only the information given in the input; never invent a value, a version or a service name.'
 WITH (
   'handle_exception' = 'continue',
   'max_consecutive_failures' = '3',
@@ -2352,14 +2486,14 @@ WITH (
 );
 
 -- ============================================================
--- sql/web-gateway/04_create_table_web_gateway_decisions.sql
+-- sql/web-gateway/06_create_table_web_gateway_decisions.sql
 -- ============================================================
 -- Output table: web_gateway_decisions (the release agent's decision on each web-gateway error-rate breach, upsert)
 --
 -- SINGLE SOURCE OF TRUTH for the web_gateway_decisions schema. The platform team's Terraform
 -- (platform-team/modules/workshop_stack/statements.tf) creates this table up front. This step is
 -- already done, then, and running it again is harmless: IF NOT EXISTS leaves the existing table as
--- it is. One agent writes it, in the first INSERT of lab 4.3 (05_insert_web_gateway_decisions.sql):
+-- it is. One agent writes it, in the first INSERT of lab 4.3 (07_insert_web_gateway_decisions.sql):
 -- the release agent's answer on each window where web-gateway's error rate is HIGH
 -- (service_error_rate, lab 2.2). ops-sim, ops-wall and `uv run evaluate` read it. (D-050, D-065,
 -- D-067, D-072, D-091)
@@ -2406,7 +2540,7 @@ WITH (
 -- IF NOT EXISTS never changes an existing table: a changed DDL needs a DROP TABLE first.
 
 CREATE TABLE IF NOT EXISTS `web_gateway_decisions` (
-  `window_end` TIMESTAMP(3) NOT NULL COMMENT 'End of the service_error_rate window the decision was made on',
+  `window_end` TIMESTAMP(3) NOT NULL COMMENT 'End of the 10-second window the decision was made on',
   `action` STRING COMMENT 'ROLLBACK or OBSERVE; anything else, null included, is an invalid answer',
   `target` STRING COMMENT 'Version for a ROLLBACK, otherwise null',
   `reason` STRING COMMENT 'The agent explanation, one or two sentences',
@@ -2426,40 +2560,56 @@ WITH (
 );
 
 -- ============================================================
--- sql/web-gateway/05_insert_web_gateway_decisions.sql
+-- sql/web-gateway/07_insert_web_gateway_decisions.sql
 -- ============================================================
--- 4.3 Web-gateway's error-rate breaches to the release agent (D-067). Lab 4.3 is two INSERTs,
--- one per use case (D-072): this one for web-gateway, and payments/05_insert_payments_decisions.sql
--- for payments. Run this one first, in the order of the detection labs: lab 2.2's threshold before
--- the ARIMA labs.
+-- 4.3 Web-gateway's error-rate breaches to the release agent (D-067, D-102). Lab 4.3 is two
+-- INSERTs, one per use case (D-072): this one for web-gateway, and
+-- payments/05_insert_payments_decisions.sql for payments. Run this one first, in the order of the
+-- detection labs: lab 2.2's threshold before the ARIMA labs. The log-windows INSERT
+-- (04_insert_web_gateway_log_windows.sql) must be running first: this statement joins its rows.
 --
 -- If a decision looks wrong: `uv run debug-agent --use-case web-gateway` (D-093).
 --
--- It reads service_error_rate, lab 2.2's table, where only web-gateway has rows, and no other
--- INSERT reads it, so no window reaches two agents. The release agent rolls back a breach that
--- comes right after a DEPLOY with a previous version, and observes any other. It writes
--- web_gateway_decisions, web-gateway's own decisions table (D-091), which has no service_name: the
--- table says the service (D-098). The agent is still told it, in its input.
+-- It reads service_error_rate, lab 2.2's table, where only web-gateway has rows, and joins each
+-- HIGH row to its window's log lines (web_gateway_log_windows, lab 4.3, D-102) on window_end. No
+-- other INSERT reads service_error_rate, so no window reaches two agents. The release agent rolls
+-- back a breach whose log lines show exceptions from web-gateway code after a DEPLOY with a
+-- previous version, and observes any other, including a network fault, whose log lines are all
+-- INFO (D-102). It writes web_gateway_decisions, web-gateway's own decisions table (D-091), which
+-- has no service_name: the table says the service (D-098). The agent is still told it, in its input.
+--
+-- The join is a regular equi-join on window_end (D-102). It needs no watermark: when a HIGH row
+-- and its log-window row have arrived, whatever the order, the join emits once. A regular join
+-- keeps every row it has seen, so the STATE_TTL hint drops each side's rows an hour after they
+-- arrive (processing time): the two rows of a window arrive seconds apart, and an hour also
+-- covers starting the log-windows INSERT late. Without it Confluent Cloud warns
+-- HIGH_STATE_OPERATOR_WITHOUT_TTL. An interval join, or a temporal join on the log windows (keyed
+-- by a constant service_name, versioned by window_end), would also work, but both wait on
+-- watermarks and the temporal join needs one on window_end in both tables; the regular join is
+-- the simplest. INNER, so a breach is handed to the agent only once its log window is present,
+-- which it always is (two log lines a second). Confirm on Confluent Cloud Flink that the join
+-- runs and emits one row per breach (D-102).
 --
 -- The filter sits in a derived table *below* the LATERAL join on purpose: the agent is
--- called once per HIGH row, not once per window. service_error_rate is read from the
--- earliest offset, so a start replays the table's history, up to 24 hours, through the
+-- called once per HIGH row, not once per window. Both tables are read from the
+-- earliest offset, so a start replays the history, up to 24 hours, through the
 -- model: one call per HIGH row it holds, then the new ones as they come (D-071). After
--- `uv run reset`, which empties service_error_rate and drops the agents, the table fills
--- again as lab 2.2's INSERT replays; create the agents again (4.2) before you start this.
+-- `uv run reset`, which empties service_error_rate and web_gateway_log_windows and drops the
+-- agents, both tables fill again as lab 2.2's and lab 4.3's INSERTs replay; create the agents
+-- again (4.2) before you start this.
 --
 -- The agent reads the breach as one JSON object, built with JSON_OBJECT (D-092): each column
--- under its own name, and four values written here: service_name, always web-gateway, since
+-- under its own name, and five values written here: service_name, always web-gateway, since
 -- service_error_rate holds no other and has no such column (D-099); trigger, always
--- ERROR_RATE_HIGH; error_rate_pct, the error rate in percent to one decimal; and threshold_pct,
--- 25. A null
+-- ERROR_RATE_HIGH; error_rate_pct, the error rate in percent to one decimal; threshold_pct, 25;
+-- and log_lines, the window's log from web_gateway_log_windows (D-102). A null
 -- column, such as previous_version before the first deploy, goes in as JSON null (JSON_OBJECT's
 -- default, NULL ON NULL), and the counts and the rate as JSON numbers.
 --
 -- The statement has three levels, each there because it names a value the level above uses
 -- more than once (a SELECT cannot use a name it gives in its own list). The innermost, the one
--- with the filter, builds the object once, as agent_input, next to the window, the only other
--- column the levels above need (named, not added to a SELECT *). The LATERAL
+-- with the join and the filter, builds the object once, as agent_input, next to the window, the
+-- only other column the levels above need (named, not added to a SELECT *). The LATERAL
 -- join hands agent_input to AI_RUN_AGENT, and the outer SELECT writes it unchanged into
 -- web_gateway_decisions' agent_input, so each decision records exactly what the agent was given
 -- (D-093).
@@ -2490,21 +2640,23 @@ FROM (
     a.`agent_response` AS `raw_response`,
     REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
   FROM (
-    SELECT
-      `window_end`,
+    SELECT /*+ STATE_TTL('e'='1h', 'w'='1h') */
+      e.`window_end`,
       JSON_OBJECT(
         KEY 'service_name' VALUE 'web-gateway',
         KEY 'trigger' VALUE 'ERROR_RATE_HIGH',
-        KEY 'error_rate_pct' VALUE ROUND(`error_rate` * 100, 1),
+        KEY 'error_rate_pct' VALUE ROUND(e.`error_rate` * 100, 1),
         KEY 'threshold_pct' VALUE 25,
-        KEY 'error_count' VALUE `error_count`,
-        KEY 'traffic_count' VALUE `traffic_count`,
-        KEY 'last_change' VALUE `last_change`,
-        KEY 'seconds_since_deploy' VALUE `seconds_since_deploy`,
-        KEY 'previous_version' VALUE `previous_version`
+        KEY 'error_count' VALUE e.`error_count`,
+        KEY 'traffic_count' VALUE e.`traffic_count`,
+        KEY 'last_change' VALUE e.`last_change`,
+        KEY 'previous_version' VALUE e.`previous_version`,
+        KEY 'log_lines' VALUE w.`log_lines`
       ) AS `agent_input`
-    FROM `service_error_rate` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
-    WHERE `error_status` = 'HIGH'
+    FROM `service_error_rate` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */ e
+    JOIN `web_gateway_log_windows` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */ w
+      ON e.`window_end` = w.`window_end`
+    WHERE e.`error_status` = 'HIGH'
   ) h,
   LATERAL TABLE(AI_RUN_AGENT(
     'release_agent',

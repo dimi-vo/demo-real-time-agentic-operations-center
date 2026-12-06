@@ -176,6 +176,7 @@ run "no_lab_statement_and_the_rtce_topic" {
       "answer_key",
       "support_tickets",
       "cve_scans",
+      "web_gateway_logs",
       "web_gateway_decisions",
       "payments_decisions",
       "checkout_decisions",
@@ -186,7 +187,7 @@ run "no_lab_statement_and_the_rtce_topic" {
       "hackathon_ready",
       "insert_hackathon_ready",
     ])
-    error_message = "the shared environment must run the five input tables, the four decision tables, progress, the model, the progress INSERT and the setup check's table and INSERT, and no intermediate table or lab statement"
+    error_message = "the shared environment must run the six input tables, the four decision tables, progress, the model, the progress INSERT and the setup check's table and INSERT, and no intermediate table or lab statement"
   }
 
   assert {

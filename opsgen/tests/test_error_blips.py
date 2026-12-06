@@ -103,9 +103,10 @@ def test_no_blip_without_room_for_one_or_at_share_zero():
 
 def _run(seed, hours, **config):
     """The real Simulation (nothing resolves, so every bad deploy runs its 35 s): web-gateway's
-    records, the bad deploys' start times, the deploys' times and the blips."""
+    records, the bad deploys' start times, the deploys' times, the blips and the network faults'
+    start times (D-102)."""
     sim = Simulation(seed, start=0.0, config=Config(**config))
-    metrics, bad, deploys, blips = [], [], [], []
+    metrics, bad, deploys, blips, faults = [], [], [], [], []
     for k in range(int(hours * 3600)):
         tick = sim.tick(float(k))
         metrics += [r for r in tick.metrics if r["service_name"] == GATEWAY]
@@ -116,27 +117,31 @@ def _run(seed, hours, **config):
                 bad.append(ev.now)
             if ev.kind == "blip":
                 blips.append(ev.blip)
-    return metrics, bad, deploys, blips
+            if ev.kind == "network_fault":
+                faults.append(ev.now)
+    return metrics, bad, deploys, blips, faults
 
 
 @pytest.mark.parametrize("seed", range(3))
-def test_lab_2_2_flags_no_window_but_a_bad_deploys(seed):
+def test_lab_2_2_flags_only_bad_releases_and_network_faults(seed):
     # Every interval between two deploys gets a blip here (share 1, ~48 an hour): none of them
-    # is flagged, and every bad deploy still is.
-    metrics, bad, _, blips = _run(seed, 2, blip_share=1.0)
+    # is flagged, and every bad deploy and every network fault (D-102) still is: in the metrics
+    # the two look the same, only web-gateway's logs tell them apart.
+    metrics, bad, _, blips, faults = _run(seed, 2, blip_share=1.0)
     assert {b.kind for b in blips} == set(BLIP_KINDS)
+    assert len(faults) > 10  # about 11 an hour
     windows = {}
     for r in metrics:
         w = (r["event_time"] // 1000) // WINDOW_SECONDS * WINDOW_SECONDS
         t, e = windows.get(w, (0, 0))
         windows[w] = (t + r["traffic_count"], e + r["error_count"])
     high = {w for w, (t, e) in windows.items() if t > 0 and e >= ERROR_RATE_THRESHOLD * t}
-    assert high <= {b + j for b in bad for j in (0, 10, 20, 30)}
-    assert {b + j for b in bad for j in (0, 10, 20)} & windows.keys() <= high
+    assert high <= {s + j for s in bad + faults for j in (0, 10, 20, 30)}
+    assert {s + j for s in bad + faults for j in (0, 10, 20)} & windows.keys() <= high
 
 
 def test_a_blip_starts_40_s_after_a_deploy_and_ends_by_the_next():
-    _, _, deploys, blips = _run(1, 2, blip_share=1.0)
+    _, _, deploys, blips, _ = _run(1, 2, blip_share=1.0)
     assert len(blips) == len(deploys) - 1 or len(blips) == len(deploys)
     for b in blips:
         last = max(d for d in deploys if d <= b.start)
@@ -147,10 +152,11 @@ def test_a_blip_starts_40_s_after_a_deploy_and_ends_by_the_next():
 
 def test_a_blip_fails_requests_and_changes_nothing_else():
     # Blips draw from their own rng, so the deploys, the bad deploys and the traffic and latency
-    # are the same with and without them; only errors differ, and only inside a blip.
+    # are the same with and without them; only errors differ, and only inside a blip. The network
+    # faults (D-102) are the same in both runs, so they make no difference either.
     quiet = _run(4, 1, blip_share=0.0)
     noisy = _run(4, 1, blip_share=1.0)
-    assert quiet[1:3] == noisy[1:3] and quiet[3] == [] and noisy[3]
+    assert quiet[1:3] == noisy[1:3] and quiet[4] == noisy[4] and quiet[3] == [] and noisy[3]
     inside = {s for b in noisy[3] for s in range(int(b.start), int(b.end))}
     for q, n in zip(quiet[0], noisy[0], strict=True):
         assert (q["traffic_count"], q["latency_ms"]) == (n["traffic_count"], n["latency_ms"])

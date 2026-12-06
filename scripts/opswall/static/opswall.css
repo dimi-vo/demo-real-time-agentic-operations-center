@@ -225,7 +225,8 @@ body {
 
 /* The charts' pills, the timelines' sticky callouts under the marker strip: one per detection, its
    head and edge in the detection's blue, and one per mitigation, in its amber; the words under the
-   head in their tone. A pill glides when its mark moves or a neighbour pushes it. */
+   head in their tone. A mitigation that is a false alarm (D-102) has its head, "False alarm", in the
+   score's false-alarm tone (.false). A pill glides when its mark moves or a neighbour pushes it. */
 .cp { cursor: default; transition: transform 250ms ease-out; }
 .cp-box, .cp-caret { fill: var(--raised); }
 .cp-caret-edge { fill: none; }
@@ -237,6 +238,7 @@ body {
 .chart .cp-head { font-family: var(--mono); font-size: calc(12px * var(--fs)); font-weight: 500; }
 .cp.cp-det .cp-head { fill: var(--blue); }
 .cp.cp-ans .cp-head { fill: var(--accent); }
+.cp.cp-ans.false .cp-head { fill: var(--tone); }
 .cp-status { font-size: calc(12px * var(--fs)); fill: var(--text); }
 .cp-status.good { fill: var(--green); }
 .cp-status.muted { fill: var(--text-2); }

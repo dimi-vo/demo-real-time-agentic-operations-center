@@ -21,10 +21,12 @@ from collections.abc import Collection
 from scripts.common.tls import tls_conf
 from scripts.common.topic_reader import decode_key, schema_registry
 
-# The five topics the generator writes to (checkout's tickets since D-068, the scanner's
-# findings since D-070, and answer_key, the one answer key for every use case since D-076, which
-# replaced service_incidents, ticket_answer_key and cve_answer_key), and the eleven the labs'
-# INSERTs write to (lab 2.2's error-rate rule, D-067; the ARIMA detection; the section 4 agents'
+# The six topics the generator writes to (checkout's tickets since D-068, the scanner's
+# findings since D-070, answer_key, the one answer key for every use case since D-076, which
+# replaced service_incidents, ticket_answer_key and cve_answer_key, and web-gateway's log lines
+# since D-102), and the twelve the labs'
+# INSERTs write to (lab 2.2's error-rate rule, D-067, and lab 4.3's log windows, D-102; the ARIMA
+# detection; the section 4 agents'
 # decisions, one table per use case, D-091; the two ticket classifiers' verdicts, lab 5.1's two
 # lanes, and the two queues lab 5.2's router fills from them, D-089, and lab 5.3's ticket
 # decisions, D-073; lab 6.1's findings, each kept once, D-088, and its critical findings, and
@@ -37,9 +39,11 @@ SOURCE_TOPICS = (
     "support_tickets",
     "cve_scans",
     "answer_key",
+    "web_gateway_logs",
 )
 OUTPUT_TOPICS = (
     "service_error_rate",
+    "web_gateway_log_windows",
     "service_health",
     "web_gateway_decisions",
     "payments_decisions",
@@ -53,15 +57,16 @@ OUTPUT_TOPICS = (
 )
 # The four output topics behind upsert tables, keyed by their leading columns (D-076), one per
 # use case (D-091): the section 4 agents' decisions, web-gateway's and payments', lab 5.3's and
-# lab 6.4's. `reset` tombstones them and empties only the other seven; `reset-all` empties all
-# eleven, since it deletes every statement downstream too.
+# lab 6.4's. `reset` tombstones them and empties only the other eight; `reset-all` empties all
+# twelve, since it deletes every statement downstream too.
 DECISION_TOPICS = ("web_gateway_decisions", "payments_decisions", "checkout_decisions", "code_security_decisions")
-# The seven output topics between the inputs and the decision tables, in OUTPUT_TOPICS' order:
-# web-gateway's, payments', checkout's three and code-security's two. Only demo/ creates their
+# The eight output topics between the inputs and the decision tables, in OUTPUT_TOPICS' order:
+# web-gateway's two (D-102), payments', checkout's three and code-security's two. Only demo/ creates their
 # tables (D-090): a hackathon team designs its own, so the readiness check doesn't expect them,
 # and the plain `reset` and `reset-all` skip one that is missing.
 INTERMEDIATE_TOPICS = (
     "service_error_rate",
+    "web_gateway_log_windows",
     "service_health",
     "ticket_verdicts",
     "ticket_triage",

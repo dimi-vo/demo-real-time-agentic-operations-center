@@ -1,0 +1,10 @@
+{
+  "type": "record",
+  "name": "web_gateway_logs_value",
+  "namespace": "io.confluent.aiops",
+  "doc": "Value schema for the web_gateway_logs topic (D-102). Repo copy for --dry-run and the schema-vs-DDL drift test (tests/test_schema_vs_ddl.py); live serialization uses the schema Flink registers from sql/source_web_gateway_logs.sql.",
+  "fields": [
+    {"name": "event_time", "type": ["null", {"type": "long", "logicalType": "local-timestamp-millis"}], "default": null},
+    {"name": "message", "type": ["null", "string"], "default": null}
+  ]
+}

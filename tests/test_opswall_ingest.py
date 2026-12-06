@@ -561,7 +561,9 @@ def test_the_hackathon_view_tails_ten_topics_and_no_intermediate_one(monkeypatch
     assert set(by_topic) == {"service_metrics", "service_deployments", "support_tickets", "cve_scans", "answer_key",
                              "web_gateway_decisions", "payments_decisions", "checkout_decisions",
                              "code_security_decisions", "progress"}
-    assert set(by_topic) == {*topics.SOURCE_TOPICS, *topics.DECISION_TOPICS, topics.PROGRESS_TOPIC}
+    # every source but web_gateway_logs: the wall draws no logs (D-102)
+    sources = set(topics.SOURCE_TOPICS) - {"web_gateway_logs"}
+    assert set(by_topic) == {*sources, *topics.DECISION_TOPICS, topics.PROGRESS_TOPIC}
     assert len(tails) == 10
     assert not set(by_topic) & set(topics.INTERMEDIATE_TOPICS)
     # each read as the demo view reads it

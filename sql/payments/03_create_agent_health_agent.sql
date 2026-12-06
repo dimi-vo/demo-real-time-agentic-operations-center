@@ -8,13 +8,13 @@
 -- above CREATE AGENT (D-092).
 --
 -- One agent per use case (D-072): web-gateway's error-rate breaches go to the release agent
--- (web-gateway/03_create_agent_release_agent.sql), and every payments anomaly comes here, whichever
+-- (web-gateway/05_create_agent_release_agent.sql), and every payments anomaly comes here, whichever
 -- metric was flagged. The INSERT works out the trigger, so the agent never has to choose between
 -- latency and traffic. Three answers: a drop in traffic is investigated upstream, even right after
 -- a deploy; a latency anomaly within ten minutes of a deploy with a previous version is rolled
 -- back, and target names that version; everything else is observed. No surge is ever
 -- injected (D-068), so more traffic than forecast has no capacity action to take. See
--- web-gateway/03_create_agent_release_agent.sql for why there is no CREATE MODEL and no USING TOOLS
+-- web-gateway/05_create_agent_release_agent.sql for why there is no CREATE MODEL and no USING TOOLS
 -- here, and for the apostrophe rule.
 --
 -- The answer's contract (D-092): one JSON object on one line and nothing else, every key always

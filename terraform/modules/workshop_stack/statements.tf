@@ -1,23 +1,25 @@
-# The workshop's tables and model, created as the platform team: the five source tables
+# The workshop's tables and model, created as the platform team: the six source tables
 # (service_metrics, service_deployments, answer_key, the one answer key for every use case,
-# D-076, checkout's support_tickets, D-068, and the scanner's cve_scans, D-070), the eleven
+# D-076, checkout's support_tickets, D-068, the scanner's cve_scans, D-070, and web-gateway's
+# web_gateway_logs, D-102), the eleven
 # output tables the labs fill with INSERT statements (service_error_rate, service_health,
 # web_gateway_decisions and payments_decisions, one per use case, D-091; section 5's
 # ticket_verdicts, ticket_triage and ticket_backlog, D-089, and checkout_decisions, D-073;
 # section 6's cve_findings, D-088, critical_cves and code_security_decisions, D-070),
 # progress, the running score, the model, the INSERT that keeps progress filled (D-076), and
-# the setup check, hackathon_ready and the INSERT that writes its one record: 21 statements.
+# the setup check, hackathon_ready and the INSERT that writes its one record: 22 statements.
 # code_security_decisions also gets its RTCE topic (D-070).
-# Seven of the output tables are intermediate, between the inputs and the four decision
-# tables: service_error_rate, service_health, ticket_verdicts, ticket_triage, ticket_backlog,
-# cve_findings and critical_cves. They come only with intermediate_tables (D-090), which only
+# Eight of the output tables are intermediate, between the inputs and the four decision
+# tables: service_error_rate, web_gateway_log_windows (D-102), service_health, ticket_verdicts,
+# ticket_triage, ticket_backlog, cve_findings and critical_cves. They come only with
+# intermediate_tables (D-090), which only
 # demo/ sets, since its lab statements write them: a hackathon team designs its own pipeline,
 # so it gets the inputs, the decision tables and progress, and nothing in between. Without
-# them, 14 statements; with main.tf's three resources (the cluster, the pool and the settle
-# pause), 18 resources in this module; a per-developer stack (modules/developer) adds the
-# environment, its binding and the root's name suffix, 21 resources per developer. A demo
-# environment (demo/, intermediate_tables and deploy_labs = true, D-069, D-084) gets the seven
-# and the labs' 19 statements, at the end of this file: 40 statements, 44 resources here, 46 in
+# them, 15 statements; with main.tf's three resources (the cluster, the pool and the settle
+# pause), 19 resources in this module; a per-developer stack (modules/developer) adds the
+# environment, its binding and the root's name suffix, 22 resources per developer. A demo
+# environment (demo/, intermediate_tables and deploy_labs = true, D-069, D-084) gets the eight
+# and the labs' 20 statements, at the end of this file: 43 statements, 47 resources here, 49 in
 # the demo root (it has no name suffix). A shared environment (shared-env/, D-079) gets
 # neither: its participants write their own, lab 6.2's connection included (D-085).
 # Each statement is signed with the Global key and runs as that key's owner (principal_id).
@@ -45,10 +47,11 @@
 # table. tests/test_platform_team_sync.py checks the chain. A statement that is off (count 0)
 # still holds its place: Terraform orders the resource blocks, not their instances, so lab
 # 6.2's connection on its own (D-079) still waits for the setup check's INSERT, through the
-# fifteen empty statements before it. The same holds for the seven intermediate tables (D-090):
-# without intermediate_tables, web_gateway_decisions still waits for cve_scans through the two
-# empty tables between them, checkout_decisions for payments_decisions through three, and
-# code_security_decisions for checkout_decisions through two, so the 14 left run in the same
+# sixteen empty statements before it. The same holds for the eight intermediate tables (D-090):
+# without intermediate_tables, web_gateway_decisions still waits for web_gateway_logs through the
+# three empty tables between them (service_error_rate, web_gateway_log_windows and service_health),
+# checkout_decisions for payments_decisions through three, and
+# code_security_decisions for checkout_decisions through two, so the 15 left run in the same
 # order, and the chain is one line in every environment.
 
 resource "confluent_flink_statement" "create_service_metrics_table" {
@@ -261,6 +264,45 @@ resource "confluent_flink_statement" "create_cve_scans_table" {
   depends_on = [confluent_flink_statement.create_support_tickets_table]
 }
 
+# web_gateway_logs, a shared input like service_metrics (D-102): web-gateway's own log lines, two
+# a second, so the release agent (lab 4.3) can tell a bad release from a network fault. Created in
+# every environment, as the other inputs are.
+resource "confluent_flink_statement" "create_web_gateway_logs_table" {
+  organization { id = data.confluent_organization.main.id }
+  environment { id = var.environment_id }
+  compute_pool { id = confluent_flink_compute_pool.main.id }
+  principal { id = var.principal_id }
+  rest_endpoint = data.confluent_flink_region.main.rest_endpoint
+  credentials {
+    key    = var.confluent_cloud_api_key
+    secret = var.confluent_cloud_api_secret
+  }
+
+  statement = <<-EOT
+    CREATE TABLE IF NOT EXISTS `web_gateway_logs` (
+      `event_time` TIMESTAMP(3) COMMENT 'When web-gateway emitted this log line (inside the second it describes); also the Kafka record timestamp',
+      `message` STRING COMMENT 'The raw log line, its level in the text: INFO for a 2xx/3xx request, ERROR with an exception from the gateway code during a bad release',
+      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '1' SECOND
+    )
+    DISTRIBUTED INTO 1 BUCKETS
+    WITH (
+      'changelog.mode' = 'append',
+      'kafka.cleanup-policy' = 'delete',
+      'kafka.consumer.isolation-level' = 'read-uncommitted',
+      'kafka.retention.time' = '24 h',
+      'scan.startup.mode' = 'earliest-offset',
+      'value.format' = 'avro-registry'
+    );
+  EOT
+
+  properties = {
+    "sql.current-catalog"  = var.environment_name
+    "sql.current-database" = confluent_kafka_cluster.main.display_name
+  }
+
+  depends_on = [confluent_flink_statement.create_cve_scans_table]
+}
+
 resource "confluent_flink_statement" "create_service_error_rate_table" {
   count = var.intermediate_tables ? 1 : 0
 
@@ -288,7 +330,7 @@ resource "confluent_flink_statement" "create_service_error_rate_table" {
       `seconds_since_deploy` INT COMMENT 'Seconds from the last deploy to window_end',
       `detected_at` TIMESTAMP_LTZ(3) NOT NULL COMMENT 'When the rule produced this verdict (CURRENT_TIMESTAMP, an instant)'
     )
-    DISTRIBUTED INTO 10 BUCKETS
+    DISTRIBUTED INTO 1 BUCKETS
     WITH (
       'changelog.mode' = 'append',
       'kafka.cleanup-policy' = 'delete',
@@ -304,7 +346,48 @@ resource "confluent_flink_statement" "create_service_error_rate_table" {
     "sql.current-database" = confluent_kafka_cluster.main.display_name
   }
 
-  depends_on = [confluent_flink_statement.create_cve_scans_table]
+  depends_on = [confluent_flink_statement.create_web_gateway_logs_table]
+}
+
+# web_gateway_log_windows (D-102): the gateway's log lines rolled up per 10-second window, one of
+# the intermediate tables (D-090), so it comes only with intermediate_tables. Lab 4.3's log-windows
+# INSERT writes it, and the release agent's INSERT joins it to service_error_rate on window_end.
+resource "confluent_flink_statement" "create_web_gateway_log_windows_table" {
+  count = var.intermediate_tables ? 1 : 0
+
+  organization { id = data.confluent_organization.main.id }
+  environment { id = var.environment_id }
+  compute_pool { id = confluent_flink_compute_pool.main.id }
+  principal { id = var.principal_id }
+  rest_endpoint = data.confluent_flink_region.main.rest_endpoint
+  credentials {
+    key    = var.confluent_cloud_api_key
+    secret = var.confluent_cloud_api_secret
+  }
+
+  statement = <<-EOT
+    CREATE TABLE IF NOT EXISTS `web_gateway_log_windows` (
+      `window_start` TIMESTAMP(3) NOT NULL COMMENT 'Start of the 10-second tumbling window',
+      `window_end` TIMESTAMP(3) NOT NULL COMMENT 'End of the window, the row identity and the join key to service_error_rate',
+      `log_lines` STRING COMMENT 'Every web-gateway log line in the window joined into one string, separated by | (LISTAGG); null if the window has no lines'
+    )
+    DISTRIBUTED INTO 1 BUCKETS
+    WITH (
+      'changelog.mode' = 'append',
+      'kafka.cleanup-policy' = 'delete',
+      'kafka.consumer.isolation-level' = 'read-uncommitted',
+      'kafka.retention.time' = '24 h',
+      'scan.startup.mode' = 'earliest-offset',
+      'value.format' = 'avro-registry'
+    );
+  EOT
+
+  properties = {
+    "sql.current-catalog"  = var.environment_name
+    "sql.current-database" = confluent_kafka_cluster.main.display_name
+  }
+
+  depends_on = [confluent_flink_statement.create_service_error_rate_table]
 }
 
 resource "confluent_flink_statement" "create_service_health_table" {
@@ -358,7 +441,7 @@ resource "confluent_flink_statement" "create_service_health_table" {
     "sql.current-database" = confluent_kafka_cluster.main.display_name
   }
 
-  depends_on = [confluent_flink_statement.create_service_error_rate_table]
+  depends_on = [confluent_flink_statement.create_web_gateway_log_windows_table]
 }
 
 resource "confluent_flink_statement" "create_web_gateway_decisions_table" {
@@ -1058,7 +1141,7 @@ resource "confluent_flink_statement" "insert_hackathon_ready" {
   depends_on = [confluent_flink_statement.create_hackathon_ready_table]
 }
 
-# The labs' nineteen statements, for a demo environment only (D-069): off unless deploy_labs
+# The labs' twenty statements, for a demo environment only (D-069): off unless deploy_labs
 # is true, because attendees write these statements themselves in the workshop, in a shared
 # environment too (D-085). Each is copied from its sql/ file, which holds one statement, from
 # the statement's first line to its end (lab 6.1 is two files, the deduplication and the filter,
@@ -1081,7 +1164,7 @@ resource "confluent_flink_statement" "insert_hackathon_ready" {
 # CREATE AGENT, CREATE TOOL or CREATE CONNECTION fails while its object exists, since an
 # agent, like a table, outlives the statement that created it. They have no IF NOT EXISTS
 # here, as in sql/. `uv run reset` deletes these statements, the completed CREATEs included,
-# and drops the agents, the tool and the connection, so a plain apply runs all nineteen
+# and drops the agents, the tool and the connection, so a plain apply runs all twenty
 # again. `uv run reset-all` drops the same objects but deletes only the running statements,
 # so after it re-apply with -replace on the six CREATE AGENT statements and lab 6.2's
 # connection and tool: platform-team/demo/README.md, "Starting the demo over".
@@ -1268,7 +1351,43 @@ resource "confluent_flink_statement" "insert_service_health" {
   depends_on = [confluent_flink_statement.insert_service_error_rate]
 }
 
-# Lab 4.2 (sql/web-gateway/03_create_agent_release_agent.sql): the release agent, web-gateway's agent (D-072).
+# Lab 4.3 (sql/web-gateway/04_insert_web_gateway_log_windows.sql): web-gateway's log lines rolled up per
+# 10-second window (TUMBLE + LISTAGG), read by the release agent's INSERT below (D-102).
+resource "confluent_flink_statement" "insert_web_gateway_log_windows" {
+  count = var.deploy_labs ? 1 : 0
+
+
+  organization { id = data.confluent_organization.main.id }
+  environment { id = var.environment_id }
+  compute_pool { id = confluent_flink_compute_pool.main.id }
+  principal { id = var.principal_id }
+  rest_endpoint = data.confluent_flink_region.main.rest_endpoint
+  credentials {
+    key    = var.confluent_cloud_api_key
+    secret = var.confluent_cloud_api_secret
+  }
+
+  statement = <<-EOT
+    INSERT INTO `web_gateway_log_windows`
+    SELECT
+      window_start,
+      window_end,
+      LISTAGG(`message`, ' | ') AS log_lines
+    FROM TABLE(
+      TUMBLE(TABLE `web_gateway_logs` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */, DESCRIPTOR(event_time), INTERVAL '10' SECOND)
+    )
+    GROUP BY window_start, window_end;
+  EOT
+
+  properties = {
+    "sql.current-catalog"  = var.environment_name
+    "sql.current-database" = confluent_kafka_cluster.main.display_name
+  }
+
+  depends_on = [confluent_flink_statement.insert_service_health]
+}
+
+# Lab 4.2 (sql/web-gateway/05_create_agent_release_agent.sql): the release agent, web-gateway's agent (D-072, D-102).
 resource "confluent_flink_statement" "create_release_agent" {
   count = var.deploy_labs ? 1 : 0
 
@@ -1293,20 +1412,23 @@ resource "confluent_flink_statement" "create_release_agent" {
     Use null for a value that does not apply. Never omit a key, never write an empty string.
 
     Correct ROLLBACK example:
-    {"action":"ROLLBACK","target":"3.4.3","reason":"Web-gateway failed 206 of 500 requests in this window, an error rate of 41.2 percent against a threshold of 25 percent, and the current version went live 10 seconds ago. Returning to 3.4.3 is the fastest safe fix."}
+    {"action":"ROLLBACK","target":"3.4.3","reason":"Web-gateway failed 206 of 500 requests in this window, an error rate of 41.2 percent against a threshold of 25 percent, and the log lines show ERROR lines with a NullPointerException in the gateway code right after a DEPLOY. Returning to 3.4.3 is the fastest safe fix."}
 
     Correct OBSERVE example:
-    {"action":"OBSERVE","target":null,"reason":"Web-gateway failed 131 of 500 requests in this window, an error rate of 26.2 percent against a threshold of 25 percent, but the last deploy went live 41 minutes ago, so there is no recent release to roll back. Keep watching."}
+    {"action":"OBSERVE","target":null,"reason":"Web-gateway failed 198 of 500 requests in this window, an error rate of 39.6 percent against a threshold of 25 percent, but a release just went live and the log lines are all normal INFO requests with no exceptions, so this is a network fault for the network team, not the release. Keep watching."}
+
+    Correct OBSERVE example:
+    {"action":"OBSERVE","target":null,"reason":"Web-gateway failed 203 of 500 requests in this window, an error rate of 40.6 percent against a threshold of 25 percent, but the last change is already ROLLBACK, so the bad release has been reverted and this window is its tail. Keep watching."}
 
     ---
 
-    You are the release reliability engineer on call for River Shop, an online store running three microservices on Kubernetes. The service you watch is web-gateway. Each input is one JSON object for one 10-second window of web-gateway that has just breached a fixed threshold: at least 25 percent of its requests in the window failed (trigger is ERROR_RATE_HIGH). Decide what the on-call team should do about the release.
+    You are the release reliability engineer on call for River Shop, an online store running three microservices on Kubernetes. The service you watch is web-gateway. Each input is one JSON object for one 10-second window of web-gateway that has just breached a fixed threshold: at least 25 percent of its requests in the window failed (trigger is ERROR_RATE_HIGH). The input also carries log_lines, the log web-gateway itself wrote for that window, so you can see whether the failures come from web-gateway code. Decide what the on-call team should do about the release.
 
     DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
-    1. ROLLBACK — only when ALL THREE hold: last_change is DEPLOY, seconds_since_deploy is less than 600, and previous_version is not null. A deploy in the last ten minutes is the prime suspect for a burst of failing requests. Copy previous_version into target exactly as given.
-    2. OBSERVE — everything rule 1 does not cover: there was no deploy, the deploy is older than 600 seconds, or there is no previous version to return to. With no recent release to blame, there is nothing to roll back, so keep watching.
+    1. ROLLBACK — only when ALL THREE hold: log_lines has ERROR lines with an exception from web-gateway code, last_change is DEPLOY, and previous_version is not null. Exceptions in the log during a breach are the fingerprint of a bad release. Copy previous_version into target exactly as given.
+    2. OBSERVE — everything rule 1 does not cover: the log_lines are all normal INFO request lines with no exceptions, so the failures are not web-gateway code and the release is not to blame (requests lost to a network fault never reach web-gateway, so it logs nothing unusual: a job for the network team); or there was no deploy; or there is no previous version to return to. Keep watching.
 
-    STRICT VALUES — action must be exactly ROLLBACK or OBSERVE, with no extra words. target is null unless action is ROLLBACK. Use only the numbers given in the input; never invent a value, a version or a service name.'
+    STRICT VALUES — action must be exactly ROLLBACK or OBSERVE, with no extra words. target is null unless action is ROLLBACK. Use only the information given in the input; never invent a value, a version or a service name.'
     WITH (
       'handle_exception' = 'continue',
       'max_consecutive_failures' = '3',
@@ -1319,7 +1441,7 @@ resource "confluent_flink_statement" "create_release_agent" {
     "sql.current-database" = confluent_kafka_cluster.main.display_name
   }
 
-  depends_on = [confluent_flink_statement.insert_service_health]
+  depends_on = [confluent_flink_statement.insert_web_gateway_log_windows]
 }
 
 # Lab 4.2 (sql/payments/03_create_agent_health_agent.sql): the health agent, payments' agent (D-072).
@@ -1383,7 +1505,8 @@ resource "confluent_flink_statement" "create_health_agent" {
   depends_on = [confluent_flink_statement.create_release_agent]
 }
 
-# Lab 4.3 (sql/web-gateway/05_insert_web_gateway_decisions.sql): web-gateway's error-rate breaches to the release
+# Lab 4.3 (sql/web-gateway/07_insert_web_gateway_decisions.sql): web-gateway's error-rate breaches, joined to their
+# log windows (D-102), to the release
 # agent. Lab 4.3 is two INSERTs, one per use case (D-072).
 resource "confluent_flink_statement" "insert_release_agent" {
   count = var.deploy_labs ? 1 : 0
@@ -1414,21 +1537,23 @@ resource "confluent_flink_statement" "insert_release_agent" {
         a.`agent_response` AS `raw_response`,
         REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
       FROM (
-        SELECT
-          `window_end`,
+        SELECT /*+ STATE_TTL('e'='1h', 'w'='1h') */
+          e.`window_end`,
           JSON_OBJECT(
             KEY 'service_name' VALUE 'web-gateway',
             KEY 'trigger' VALUE 'ERROR_RATE_HIGH',
-            KEY 'error_rate_pct' VALUE ROUND(`error_rate` * 100, 1),
+            KEY 'error_rate_pct' VALUE ROUND(e.`error_rate` * 100, 1),
             KEY 'threshold_pct' VALUE 25,
-            KEY 'error_count' VALUE `error_count`,
-            KEY 'traffic_count' VALUE `traffic_count`,
-            KEY 'last_change' VALUE `last_change`,
-            KEY 'seconds_since_deploy' VALUE `seconds_since_deploy`,
-            KEY 'previous_version' VALUE `previous_version`
+            KEY 'error_count' VALUE e.`error_count`,
+            KEY 'traffic_count' VALUE e.`traffic_count`,
+            KEY 'last_change' VALUE e.`last_change`,
+            KEY 'previous_version' VALUE e.`previous_version`,
+            KEY 'log_lines' VALUE w.`log_lines`
           ) AS `agent_input`
-        FROM `service_error_rate` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
-        WHERE `error_status` = 'HIGH'
+        FROM `service_error_rate` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */ e
+        JOIN `web_gateway_log_windows` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */ w
+          ON e.`window_end` = w.`window_end`
+        WHERE e.`error_status` = 'HIGH'
       ) h,
       LATERAL TABLE(AI_RUN_AGENT(
         'release_agent',

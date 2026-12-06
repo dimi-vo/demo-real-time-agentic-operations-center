@@ -36,24 +36,33 @@ Rules (D-060, which amends D-042; D-065, D-067 and D-068 amend both):
   expired, with a ROLLBACK to the previous version, and metrics return to baseline at that
   moment. On payments these are the only version changes (D-057).
 
-web-gateway's deploy clock (D-067, `DeployClock`), outside the rules above (no quiet period,
-gap or rests) and with its own rng, so it never moves the shared schedule:
-- The first deploy is on the first window boundary at or after start + 60 s and is good; the
-  second is bad. Then each deploy is on a boundary 60, 70, 80 or 90 s (uniform) after the
-  previous one started, bad with probability 1/2 but never a third good one in a row (4/7
-  bad in the long run). Dated from the starts, so it is the same however incidents end.
+web-gateway's deploy clock (D-067, amended by D-102; `DeployClock`), outside the rules above (no
+quiet period, gap or rests) and with its own rng, so it never moves the shared schedule:
+- The first deploy is on the first window boundary at or after start + 60 s. Then each deploy is
+  on a boundary 60, 70, 80 or 90 s (uniform) after the previous one started. Dated from the
+  starts, so it is the same however incidents end.
+- Each deploy is one of three kinds: bad with probability 1/2, good followed by a network fault
+  with probability `network_fault_share` (1/4), plain good otherwise. The first three are fixed,
+  good, bad, then good + network fault, so each story plays in the first four minutes (D-102).
 - A good deploy is a DEPLOY and nothing else. A bad one is the same DEPLOY plus a
   BAD_DEPLOY_ERRORS incident: 40 % of requests fail, traffic and latency stay normal, up to
   35 s, resolved like any incident, ended by a ROLLBACK.
-- `no_incidents` stops the clock too: no version changes at all.
+- A network fault (D-102, `NetworkFault`) looks like a bad release in the metrics: it starts on
+  the tick of a good deploy and fails 40 % of web-gateway's requests, traffic and latency normal,
+  for the full 35 s. Nothing ends it early (another team fixes it). It is no incident: no
+  answer-key record, nothing to resolve, so a ROLLBACK during one does nothing. Only
+  web-gateway's logs tell the two apart (`web_gateway_logs`, `opsgen/simulation.py`): a bad
+  release's are full of exceptions, a network fault's all INFO, as the requests are lost before
+  they reach the gateway.
+- `no_incidents` stops the clock too: no version changes and no network faults at all.
 
 web-gateway's error blips (D-082, `ErrorBlip`, `plan_blip`), with their own rng too: at each
-deploy, good or bad, a blip with probability `blip_share` (0.4) somewhere between the first
-boundary 40 s after it (past a bad deploy's last window) and the next deploy. A blip fails more
-requests for a while, shaped against lab 2.2's rule so that no window it touches reaches 25 %:
-a raised band (ELEVATED), a short burst inside one window (BURST), or a burst split across a
-window boundary that one window would have flagged (SPLIT). It is no incident, and
-`no_incidents` stops it too.
+deploy, of any kind, a blip with probability `blip_share` (0.4) somewhere between the first
+boundary 40 s after it (past a bad deploy's or a network fault's last window) and the next
+deploy, so a blip never shares a window with either. A blip fails more requests for a while,
+shaped against lab 2.2's rule so that no window it touches reaches 25 %: a raised band
+(ELEVATED), a short burst inside one window (BURST), or a burst split across a window boundary
+that one window would have flagged (SPLIT). It is no incident, and `no_incidents` stops it too.
 """
 
 from __future__ import annotations
@@ -111,19 +120,20 @@ DROP_LAMBDA_MULT = 0.1
 # almost never does (0.5 % offline). Traffic and latency stay normal.
 BAD_DEPLOY_ERRORS_ERROR_RATE = 0.40
 
-# D-067: web-gateway's deploy clock. Each deploy is bad with this probability, except that
-# the third after two good ones in a row is always bad, so 4/7 of the deploys are bad in the
-# long run. Its timings are in Config.
+# D-067, amended by D-102: web-gateway's deploy clock. Each deploy is bad with this probability,
+# good followed by a network fault with Config.network_fault_share (NETWORK_FAULT_SHARE), plain
+# good otherwise. Its timings are in Config.
 DEPLOY_CLOCK_SERVICE = "web-gateway"
 DEPLOY_CLOCK_BAD_SHARE = 0.5
-DEPLOY_CLOCK_MAX_GOOD_IN_A_ROW = 2
+NETWORK_FAULT_SHARE = 0.25  # in Config
 
 WINDOW_SECONDS = 10  # Flink's tumbling window; incidents start on its boundaries
 
-# D-082: web-gateway's error blips. Errors that rise without a bad deploy and that lab 2.2 must
-# NOT flag, so the errors chart shows more than "0.5 % or 40 %". Lab 2.2 flags a 10-second,
-# epoch-aligned window when SUM(error_count) >= 25 % of SUM(traffic_count): the per-second
-# rate never matters, only the window's sum. Each kind is shaped on that rule:
+# D-082: web-gateway's error blips. Errors that rise without a bad deploy or a network fault
+# (D-102) and that lab 2.2 must NOT flag, so the errors chart shows more than "0.5 % or 40 %".
+# Lab 2.2 flags a 10-second, epoch-aligned window when SUM(error_count) >= 25 % of
+# SUM(traffic_count): the per-second rate never matters, only the window's sum. Each kind is
+# shaped on that rule:
 # - ELEVATED: 15-40 s at 6-15 %, a raised band that stays under the line;
 # - BURST: 1-3 s at 40-90 %, inside one window: the seconds cross the line on the chart, and
 #   the other seconds of the window dilute them to at most 15 %;
@@ -178,6 +188,18 @@ class ErrorBlip:
             rates.append((bad * self.error_rate + (WINDOW_SECONDS - bad) * ERROR_RATE) / WINDOW_SECONDS)
             w += WINDOW_SECONDS
         return rates
+
+
+@dataclass(frozen=True)
+class NetworkFault:
+    """Requests to web-gateway lost in the network from `start` to `end` (whole seconds), D-102.
+    In the metrics it is a bad release: the same share of failed requests, traffic and latency
+    normal. It starts on a good deploy's tick and runs its full length: another team fixes it,
+    so no decision ends it. Its requests never reach the gateway, so its logs stay all INFO."""
+
+    start: float
+    end: float
+    error_rate: float = BAD_DEPLOY_ERRORS_ERROR_RATE
 
 
 def plan_blip(rng: random.Random, slot_start: float, slot_end: float, share: float) -> ErrorBlip | None:
@@ -250,7 +272,11 @@ class Config:
     deploy_clock_gaps: tuple[float, ...] = (60.0, 70.0, 80.0, 90.0)
     # D-082: the chance of an error blip on web-gateway between two of its deploys.
     blip_share: float = BLIP_SHARE
-    no_incidents: bool = False  # no incidents, deploys or blips at all, web-gateway's included
+    # D-102: the chance that a web-gateway deploy is good and followed by a network fault. At 0
+    # that share is plain good, the opening's third deploy too: no errors outside incidents
+    # but the blips.
+    network_fault_share: float = NETWORK_FAULT_SHARE
+    no_incidents: bool = False  # no incidents, deploys, faults or blips, web-gateway's included
 
 
 @dataclass
@@ -306,47 +332,59 @@ class Decision:
 class Event:
     """Something that happened this tick, for the console/log and the ground-truth file."""
 
-    kind: str  # "deploy" (a good one, D-067) | "bad_deploy" | "incident_start" | "incident_end" | "blip" (D-082)
+    # "deploy" (a good one, D-067) | "bad_deploy" | "incident_start" | "incident_end" | "blip" (D-082)
+    # | "network_fault" (D-102)
+    kind: str
     now: float
     service_name: str
     old_version: str | None = None
     new_version: str | None = None
     incident: Incident | None = None
     blip: ErrorBlip | None = None
+    fault: NetworkFault | None = None
 
 
 @dataclass
 class DeployClock:
-    """When web-gateway deploys next, and whether that deploy is good or bad (D-067). The
-    engine carries the deploy out. It draws from its own rng, twice per deploy and always in
-    the same order (good or bad, then the gap to the next one), so `--seed` reproduces it and
-    it never moves the shared scheduler's draws. It is dated from the deploys' starts, never
-    from when an incident ended."""
+    """When web-gateway deploys next, and what kind of deploy that is (D-067, D-102). The engine
+    carries the deploy out. It draws from its own rng, twice per deploy and always in the same
+    order (the kind, then the gap to the next one), so `--seed` reproduces it and it never moves
+    the shared scheduler's draws. It is dated from the deploys' starts, never from when an
+    incident ended."""
 
     GOOD = "good"
     BAD = "bad"
+    GOOD_THEN_FAULT = "good then network fault"  # D-102
+    OPENING = (GOOD, BAD, GOOD_THEN_FAULT)  # the first three deploys, whatever the draws
 
     rng: random.Random
     next_at: float  # a window boundary
     gaps: tuple[float, ...]
+    network_fault_share: float = NETWORK_FAULT_SHARE
     deploys: int = 0
-    good_in_a_row: int = 0
 
     def due(self, now: float) -> str | None:
-        """GOOD or BAD when a deploy is due at `now` (the first tick at or after `next_at`),
-        else None. The first deploy is good and the second bad, so the story plays once in
-        the first minutes whatever the draws."""
+        """GOOD, BAD or GOOD_THEN_FAULT when a deploy is due at `now` (the first tick at or
+        after `next_at`), else None. One uniform draw picks the kind: under 1/2 bad, then
+        `network_fault_share` good + fault, the rest plain good, so the share of faults never
+        changes which deploys are bad. The first three are OPENING, so each story plays once in
+        the first minutes; with no faults (share 0) the third is plain good."""
         if now < self.next_at:
             return None
-        bad = self.rng.random() < DEPLOY_CLOCK_BAD_SHARE
-        if self.deploys < 2:
-            bad = self.deploys == 1
-        elif self.good_in_a_row >= DEPLOY_CLOCK_MAX_GOOD_IN_A_ROW:
-            bad = True
+        r = self.rng.random()
+        if self.deploys < len(self.OPENING):
+            kind = self.OPENING[self.deploys]
+        elif r < DEPLOY_CLOCK_BAD_SHARE:
+            kind = self.BAD
+        elif r < DEPLOY_CLOCK_BAD_SHARE + self.network_fault_share:
+            kind = self.GOOD_THEN_FAULT
+        else:
+            kind = self.GOOD
+        if kind == self.GOOD_THEN_FAULT and self.network_fault_share <= 0:
+            kind = self.GOOD  # the opening's third deploy, with faults off
         self.deploys += 1
-        self.good_in_a_row = 0 if bad else self.good_in_a_row + 1
         self.next_at += self.rng.choice(self.gaps)
-        return self.BAD if bad else self.GOOD
+        return kind
 
 
 @dataclass
@@ -368,6 +406,7 @@ class Engine:
     quiet_until: float = field(default=0.0, init=False)
 
     clock: DeployClock | None = field(default=None, init=False)  # None with no_incidents
+    fault: NetworkFault | None = field(default=None, init=False)  # the last one started (D-102)
     blip: ErrorBlip | None = field(default=None, init=False)  # the last one planned (D-082)
     blip_announced: bool = field(default=False, init=False)
 
@@ -380,16 +419,30 @@ class Engine:
                 rng=self.deploy_rng if self.deploy_rng is not None else random.Random(0),
                 next_at=next_window_boundary(self.start + self.config.deploy_clock_first),
                 gaps=tuple(self.config.deploy_clock_gaps),
+                network_fault_share=self.config.network_fault_share,
             )
 
     # --- effects ---------------------------------------------------------------
 
-    def effect_for(self, service_name: str, now: float) -> Effect:
+    def degrading(self, service_name: str, now: float) -> Incident | None:
+        """The service's incident if it degrades the service at `now`, else None."""
         inc = self.active.get(service_name)
         if inc is not None and inc.degradation_start <= now < inc.degradation_end:
+            return inc
+        return None
+
+    def effect_for(self, service_name: str, now: float) -> Effect:
+        """What the service's metrics get at `now`: its incident's effect, else (web-gateway
+        only) a network fault's, else a blip's, else none. They never overlap anyway."""
+        if (inc := self.degrading(service_name, now)) is not None:
             return inc.effect()
+        if service_name != DEPLOY_CLOCK_SERVICE:
+            return NEUTRAL
+        f = self.fault
+        if f is not None and f.start <= now < f.end:
+            return Effect(error_rate=f.error_rate)  # errors only, like a bad deploy's (D-102)
         b = self.blip
-        if service_name == DEPLOY_CLOCK_SERVICE and b is not None and b.start <= now < b.end:
+        if b is not None and b.start <= now < b.end:
             return Effect(error_rate=b.error_rate)  # errors only, like a bad deploy's (D-082)
         return NEUTRAL
 
@@ -401,7 +454,8 @@ class Engine:
         window that ends after the incident started (so an answer about an earlier incident
         can't end this one). The incident then ends on the tick at `now`, as it would at
         its cap. The first match wins: an incident already resolved ignores the decision.
-        Returns whether it resolved one."""
+        Returns whether it resolved one. A network fault is no incident, so a ROLLBACK during
+        one matches nothing and does nothing (D-102)."""
         inc = self.active.get(decision.service_name)
         if (
             inc is None
@@ -440,10 +494,16 @@ class Engine:
         else:
             old, new = deployments[svc].deploy(now)
             events.append(Event("deploy", now, svc, old, new))
+        if due == DeployClock.GOOD_THEN_FAULT:
+            # D-102: on the deploy's own tick, for the same whole seconds a bad deploy's incident
+            # would last, so its windows and seconds_since_deploy match a bad release's.
+            self.fault = NetworkFault(now, now + float(math.ceil(self.config.max_duration)))
+            events.append(Event("network_fault", now, svc, fault=self.fault))
         # D-082: maybe a blip before the next deploy, from the first boundary after this one's
-        # incident would be over (+40 s), good or bad, so the two never share a window; and
-        # whole windows to the next deploy, so it never meets the next one's first window.
-        # Dated from the deploys like the clock, so it is the same however incidents end.
+        # incident or network fault would be over (+40 s), whatever its kind, so the two never
+        # share a window; and whole windows to the next deploy, so it never meets the next one's
+        # first window. Dated from the deploys like the clock, so it is the same however
+        # incidents end.
         slot_start = next_window_boundary(at + self.config.max_duration)
         self.blip = plan_blip(self.blip_rng, slot_start, self.clock.next_at, self.config.blip_share)
         self.blip_announced = False

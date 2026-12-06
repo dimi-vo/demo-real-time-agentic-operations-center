@@ -331,10 +331,37 @@ def test_a_high_error_rate_window_detects_a_bad_deploy_errors():
     assert rep.by_type() == {"BAD_DEPLOY_ERRORS": (1, 1)}
 
 
-def test_a_high_error_rate_window_outside_every_incident_is_a_false_alarm():
+def test_a_high_error_rate_window_outside_every_incident_is_a_breach_with_no_bad_release():
+    """D-102: no false positive (blips never breach, so in practice a network fault, which has no
+    answer_key record), listed for information."""
     rows = [_err("web-gateway", k, "HIGH" if k == 70 else "NORMAL") for k in range(90)]
     s = _score(rows, []).services["web-gateway"]
-    assert [fp.signal for fp in s.false_positives] == ["ERROR_RATE_HIGH"]
+    assert s.false_positives == [] and s.fp_per_hour == 0
+    assert [(fp.signal, fp.row.window_end) for fp in s.no_bad_release] == [("ERROR_RATE_HIGH", T0 + 710)]
+
+
+def test_a_breach_with_no_bad_release_is_no_fresh_start_noise_and_no_echo():
+    """D-102: one in the first 5 minutes is no fresh-start noise, and one in the minute after a bad
+    release ended (a network fault on the next release) is no echo."""
+    rows = [_err("web-gateway", k, "HIGH" if k in (5, 40, 46) else "NORMAL") for k in range(90)]
+    inc = _inc("web-gateway", 40, 0, 11, trigger="ERROR_RATE_HIGH", typ="BAD_DEPLOY_ERRORS")
+    rep = _score(rows, [inc])
+    s = rep.services["web-gateway"]
+    assert s.fresh_start_noise == [] and s.false_positives == []
+    assert [fp.row.window_end for fp in s.no_bad_release] == [T0 + 60, T0 + 470]
+    assert rep.incidents[0].status == DETECTED  # window 40 is the incident's
+
+
+def test_a_breach_with_no_bad_release_outside_the_range_is_not_listed():
+    rows = [_err("web-gateway", k, "HIGH" if k in (40, 70) else "NORMAL") for k in range(90)]
+    s = _score(rows, [], frm=T0 + 500).services["web-gateway"]
+    assert [fp.row.window_end for fp in s.no_bad_release] == [T0 + 710]
+
+
+def test_payments_signals_outside_incidents_are_still_false_positives():
+    rows = _series("payments", 90, {70: {"lat": "HIGH"}})
+    s = _score(rows, []).services["payments"]
+    assert [fp.signal for fp in s.false_positives] == ["LATENCY_HIGH"] and s.no_bad_release == []
 
 
 def test_error_rate_rows_never_warm_up():

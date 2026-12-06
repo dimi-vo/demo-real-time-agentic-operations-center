@@ -1,12 +1,12 @@
 """`uv run deploy --track pre-provisioned` — mint the developer's keys, write the card,
 and check the environment is ready.
 
-The platform team already built the environment (cluster, Flink pool, the five source
+the platform team already built the environment (cluster, Flink pool, the six source
 tables, the four decision tables, `progress` and the INSERT that keeps the running score in it,
 the model). This deploy runs no Terraform: it mints a
 Global key with the Confluent CLI (as the logged-in developer), uses it to mint a Kafka
 and a Schema Registry key over REST, writes the credential card, and verifies that those
-ten tables and `llm_textgen_model` exist. It doesn't look for the seven intermediate tables:
+eleven tables and `llm_textgen_model` exist. It doesn't look for the eight intermediate tables:
 only the demo environment has them (D-090). Key IDs are recorded in deployment.env the moment
 each exists; a run that stops before the card is written deletes the keys it minted, so
 a premature run never burns a Global-key slot.
@@ -38,8 +38,8 @@ KEY_LOCATION = "Console → API keys → My account"
 MODEL_NAME = "llm_textgen_model"
 # Each table is its topic's: the generator writes the sources, every team's architecture ends
 # in a decision table, and the platform's own INSERT keeps the running score in progress
-# (D-076); the platform team's Terraform creates these ten in every environment (D-050, D-068,
-# D-070, D-073, D-076, D-091). The seven intermediate tables (INTERMEDIATE_TOPICS) are not checked:
+# (D-076); the platform team's Terraform creates these eleven in every environment (D-050, D-068,
+# D-070, D-073, D-076, D-091, D-102). The eight intermediate tables (INTERMEDIATE_TOPICS) are not checked:
 # Terraform creates them only in demo/, and a hackathon team designs its own (D-090). The lists
 # are `reset`'s (scripts/common/topics.py).
 SOURCE_TABLES = SOURCE_TOPICS

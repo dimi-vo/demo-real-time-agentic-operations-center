@@ -21,7 +21,7 @@
 -- The generator always sets all five.
 --
 -- The agent answers one JSON object too (D-092), parsed as the 4.3 INSERTs parse theirs (see
--- web-gateway/05_insert_web_gateway_decisions.sql): the level that calls the agent strips a
+-- web-gateway/07_insert_web_gateway_decisions.sql): the level that calls the agent strips a
 -- ```json code fence once, and the outer SELECT reads severity and reason with JSON_VALUE and
 -- writes them as they parsed, the severity upper-cased and trimmed, the reason trimmed. An answer
 -- JSON_VALUE cannot parse, a failed call among them, reads as null. Nothing here checks the

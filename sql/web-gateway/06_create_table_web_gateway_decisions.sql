@@ -3,7 +3,7 @@
 -- SINGLE SOURCE OF TRUTH for the web_gateway_decisions schema. The platform team's Terraform
 -- (platform-team/modules/workshop_stack/statements.tf) creates this table up front. This step is
 -- already done, then, and running it again is harmless: IF NOT EXISTS leaves the existing table as
--- it is. One agent writes it, in the first INSERT of lab 4.3 (05_insert_web_gateway_decisions.sql):
+-- it is. One agent writes it, in the first INSERT of lab 4.3 (07_insert_web_gateway_decisions.sql):
 -- the release agent's answer on each window where web-gateway's error rate is HIGH
 -- (service_error_rate, lab 2.2). ops-sim, ops-wall and `uv run evaluate` read it. (D-050, D-065,
 -- D-067, D-072, D-091)

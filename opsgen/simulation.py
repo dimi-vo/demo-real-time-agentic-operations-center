@@ -1,5 +1,5 @@
-"""Ties the engine, deployment state, metrics generation, the ticket clock and the scan clock
-into per-second ticks.
+"""Ties the engine, deployment state, metrics generation, web-gateway's logs, the ticket clock
+and the scan clock into per-second ticks.
 
 `Simulation` is clock-agnostic: the live driver feeds it `time.time()`, the
 `--simulate` driver feeds it a fast synthetic clock. It never sleeps, never touches
@@ -16,14 +16,18 @@ from typing import NamedTuple
 
 from opsgen.deployments import DeploymentState, highest
 from opsgen.distributions import binomial, mean_latency_ms, poisson
-from opsgen.engine import Config, Decision, Engine, Event
+from opsgen.engine import BAD_DEPLOY_ERRORS, DEPLOY_CLOCK_SERVICE, Config, Decision, Engine, Event
 from opsgen.findings import FIRST_CVE_NUMBER, FIRST_NUMBER, NewFinding, ScanClock
+from opsgen.log_templates import log_line
 from opsgen.services import METRIC_SERVICES
 from opsgen.tickets import SOURCES, NewTicket, TicketClock
 
 REEMIT_INTERVAL = 5  # seconds; the controller reconciliation loop re-emits every metric service
 # A metrics record covers one tick and is stamped at its end: tick + 999 ms (D-058).
 SAMPLE_OFFSET_MS = 999
+# D-102: web-gateway writes two log lines a second, each inside the second it describes, so a
+# 10-second window of logs (20 lines) is the metrics' window.
+LOG_OFFSETS_MS = (250, 750)
 
 
 def to_millis(epoch_seconds: float) -> int:
@@ -35,20 +39,22 @@ class Tick(NamedTuple):
 
     metrics: list[dict]  # service_metrics records, one per metric service
     deployments: list[dict]  # service_deployments records: version changes and the 5 s re-emit
-    events: list[Event]  # incident starts and ends, and deploys
+    events: list[Event]  # incident starts and ends, deploys, network faults (D-102) and blips (D-082)
     tickets: list[NewTicket]  # each a support_tickets record, and an answer_key record if truly HIGH
     findings: list[NewFinding]  # each a cve_scans record (D-070, D-088), and an answer_key record if a
     # critical finding's first report
+    logs: list[dict]  # web_gateway_logs records, two a tick (D-102)
 
 
 class Simulation:
-    """One generator run. Six independent RNG streams derived from `seed`:
+    """One generator run. Seven independent RNG streams derived from `seed`:
     - the scheduler's, `Random(seed)`: payments' incidents;
     - the traffic's, `Random(seed + 1)`: the metric values;
-    - web-gateway's deploy clock, `Random(seed + 2)` (D-067);
+    - web-gateway's deploy clock, `Random(seed + 2)` (D-067), and so its network faults (D-102);
     - checkout's ticket clock, `Random(seed + 3)` (D-068);
     - the scan clock, `Random(seed + 4)`: the CVE scan findings (D-070);
-    - web-gateway's error blips, `Random(seed + 5)` (D-082).
+    - web-gateway's error blips, `Random(seed + 5)` (D-082);
+    - web-gateway's log lines, `Random(seed + 6)` (D-102).
     So each schedule is reproducible, and independent of how much the others draw.
     `seed=None` seeds them all from the OS (not reproducible)."""
 
@@ -84,6 +90,8 @@ class Simulation:
         self.deploy_rng = random.Random(None if seed is None else seed + 2)
         # and so do its error blips (D-082)
         self.blip_rng = random.Random(None if seed is None else seed + 5)
+        # and its log lines (D-102): the metric values and every schedule are the same without them
+        self.log_rng = random.Random(None if seed is None else seed + 6)
         self.engine = Engine(
             rng=self.sched_rng, start=start, config=self.config, deploy_rng=self.deploy_rng, blip_rng=self.blip_rng
         )
@@ -167,13 +175,26 @@ class Simulation:
             )
         return out
 
+    def _gen_logs(self, now: float) -> list[dict]:
+        """web-gateway's log lines for the second that starts at `now` (D-102): LOG_OFFSETS_MS
+        into it, so inside the second the metrics record describes. While a bad release
+        degrades web-gateway, each line is an ERROR with the incident's error share; at every
+        other time (good releases, network faults, blips, baseline errors) every line is INFO:
+        a network fault's requests never reach the gateway, and the others' errors are noise
+        the gateway doesn't log as exceptions."""
+        inc = self.engine.degrading(DEPLOY_CLOCK_SERVICE, now)
+        error_share = inc.effect().error_rate if inc is not None and inc.type == BAD_DEPLOY_ERRORS else 0.0
+        base = self.tick_ms(now)
+        return [{"event_time": base + ms, "message": log_line(self.log_rng, error_share)} for ms in LOG_OFFSETS_MS]
+
     # --- tick ------------------------------------------------------------------
 
     def tick(self, now: float, decisions: Iterable[Decision] = ()) -> Tick:
         """Advance one tick. Each of the `Tick`'s tickets is its `support_tickets` record and
         its truth, and each of its findings a `cve_scans` record, a first report or a re-report
         (D-088), and its truth, all stamped with the tick; a truly HIGH ticket and a critical
-        finding's first report also carry their `answer_key` record (D-076).
+        finding's first report also carry their `answer_key` record (D-076). Its logs are
+        web-gateway's two log lines for the second (D-102).
 
         `decisions` are the agent decisions read since the last tick. They are applied first
         (D-065), so a decision that resolves an incident ends it on this tick: this tick's
@@ -196,7 +217,7 @@ class Simulation:
         metrics = self._gen_metrics(now)
         tickets = self.ticket_clock.tick(self.tick_ms(now))
         findings = self.scan_clock.tick(self.tick_ms(now))
-        return Tick(metrics, dep_records, events, tickets, findings)
+        return Tick(metrics, dep_records, events, tickets, findings, self._gen_logs(now))
 
     def state_snapshot(self) -> dict:
         """The persistable state: each metric service's deployment (versions, the highest

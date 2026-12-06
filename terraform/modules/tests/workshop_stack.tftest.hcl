@@ -94,7 +94,7 @@ run "statements_signed_as_principal_in_the_environment_catalog" {
     error_message = "every statement must target the given environment and its cluster"
   }
 
-  # By default (intermediate_tables off, D-090), the platform's 14: the five input tables, the
+  # By default (intermediate_tables off, D-090), the platform's 15: the six input tables, the
   # four decision tables, progress, the model, the progress INSERT and the setup check's table
   # and INSERT, and nothing else.
   assert {
@@ -104,6 +104,7 @@ run "statements_signed_as_principal_in_the_environment_catalog" {
       "answer_key",
       "support_tickets",
       "cve_scans",
+      "web_gateway_logs",
       "web_gateway_decisions",
       "payments_decisions",
       "checkout_decisions",
@@ -114,7 +115,7 @@ run "statements_signed_as_principal_in_the_environment_catalog" {
       "hackathon_ready",
       "insert_hackathon_ready",
     ])
-    error_message = "by default the module must create the five input tables, the four decision tables, progress, the model, the progress INSERT and the setup check's table and INSERT, and nothing else"
+    error_message = "by default the module must create the six input tables, the four decision tables, progress, the model, the progress INSERT and the setup check's table and INSERT, and nothing else"
   }
 
   # No p1_tickets since D-089: each classifier reads support_tickets itself.
@@ -124,13 +125,13 @@ run "statements_signed_as_principal_in_the_environment_catalog" {
   }
 
   assert {
-    condition     = length(output.flink_statements) == 14
-    error_message = "by default the module must create 14 statements: nine tables and progress, the model, the progress INSERT and the setup check's table and INSERT"
+    condition     = length(output.flink_statements) == 15
+    error_message = "by default the module must create 15 statements: ten tables and progress, the model, the progress INSERT and the setup check's table and INSERT"
   }
 }
 
 # A hackathon team designs its own pipeline (D-090), so by default the module plans none of the
-# seven intermediate tables between the inputs and the decision tables.
+# eight intermediate tables between the inputs and the decision tables.
 run "no_intermediate_tables_by_default" {
   command = plan
 
@@ -142,6 +143,7 @@ run "no_intermediate_tables_by_default" {
     condition = alltrue([
       for s in [
         confluent_flink_statement.create_service_error_rate_table,
+        confluent_flink_statement.create_web_gateway_log_windows_table,
         confluent_flink_statement.create_service_health_table,
         confluent_flink_statement.create_ticket_verdicts_table,
         confluent_flink_statement.create_ticket_triage_table,
@@ -150,12 +152,12 @@ run "no_intermediate_tables_by_default" {
         confluent_flink_statement.create_critical_cves_table,
       ] : length(s) == 0
     ])
-    error_message = "without intermediate_tables, the module must plan none of the seven intermediate tables"
+    error_message = "without intermediate_tables, the module must plan none of the eight intermediate tables"
   }
 }
 
-# demo/ sets intermediate_tables, since its lab statements write the seven (D-090): the module
-# then creates all of them, 20 statements without the labs.
+# demo/ sets intermediate_tables, since its lab statements write the eight (D-090): the module
+# then creates all of them, 23 statements without the labs.
 run "intermediate_tables_creates_the_seven" {
   variables {
     intermediate_tables = true
@@ -167,13 +169,13 @@ run "intermediate_tables_creates_the_seven" {
 
   assert {
     condition = (
-      length(output.flink_statements) == 21 &&
+      length(output.flink_statements) == 23 &&
       alltrue([
-        for key in ["service_error_rate", "service_health", "ticket_verdicts", "ticket_triage", "ticket_backlog", "cve_findings", "critical_cves"] :
+        for key in ["service_error_rate", "web_gateway_log_windows", "service_health", "ticket_verdicts", "ticket_triage", "ticket_backlog", "cve_findings", "critical_cves"] :
         contains(keys(output.flink_statements), key)
       ])
     )
-    error_message = "with intermediate_tables, the module must create the seven intermediate tables on top of the platform's 14 statements"
+    error_message = "with intermediate_tables, the module must create the eight intermediate tables on top of the platform's 15 statements"
   }
 
   assert {
@@ -659,20 +661,20 @@ run "the_four_output_tables_are_created" {
     error_message = "every output table must use 24 h retention, like the source tables"
   }
 
-  # service_error_rate is keyless in ten buckets: no reader needs its rows in order. The
-  # others keep one bucket.
+  # Every table here in one bucket: service_error_rate too, so no partition sits empty and stalls
+  # its watermark (D-102; it was ten).
   assert {
     condition = (
-      strcontains(confluent_flink_statement.create_service_error_rate_table[0].statement, "DISTRIBUTED INTO 10 BUCKETS") &&
       alltrue([
         for s in [
+          confluent_flink_statement.create_service_error_rate_table[0],
           confluent_flink_statement.create_service_health_table[0],
           confluent_flink_statement.create_web_gateway_decisions_table,
           confluent_flink_statement.create_payments_decisions_table,
         ] : can(regex("DISTRIBUTED (BY \\([^)]*\\) )?INTO 1 BUCKETS", s.statement))
       ])
     )
-    error_message = "service_error_rate must be keyless in 10 buckets, and service_health, web_gateway_decisions and payments_decisions in one bucket"
+    error_message = "service_error_rate, service_health, web_gateway_decisions and payments_decisions must each be in one bucket"
   }
 }
 
@@ -690,6 +692,7 @@ run "no_lab_statements_without_deploy_labs" {
       for s in [
         confluent_flink_statement.insert_service_error_rate,
         confluent_flink_statement.insert_service_health,
+        confluent_flink_statement.insert_web_gateway_log_windows,
         confluent_flink_statement.create_release_agent,
         confluent_flink_statement.create_health_agent,
         confluent_flink_statement.insert_release_agent,
@@ -725,8 +728,8 @@ run "deploy_labs_runs_the_nineteen_lab_statements_as_principal_in_the_environmen
   }
 
   assert {
-    condition     = length(output.flink_statements) == 40
-    error_message = "with intermediate_tables and deploy_labs, as in demo/, the module must create the seventeen tables, the model, the progress INSERT, the setup check's table and INSERT, and the labs' 19 statements"
+    condition     = length(output.flink_statements) == 43
+    error_message = "with intermediate_tables and deploy_labs, as in demo/, the module must create the nineteen tables, the model, the progress INSERT, the setup check's table and INSERT, and the labs' 20 statements"
   }
 
   assert {
@@ -741,6 +744,7 @@ run "deploy_labs_runs_the_nineteen_lab_statements_as_principal_in_the_environmen
     condition = (
       can(regex("^INSERT INTO `service_error_rate`\n", confluent_flink_statement.insert_service_error_rate[0].statement)) &&
       can(regex("^INSERT INTO `service_health`\n", confluent_flink_statement.insert_service_health[0].statement)) &&
+      can(regex("^INSERT INTO `web_gateway_log_windows`\n", confluent_flink_statement.insert_web_gateway_log_windows[0].statement)) &&
       can(regex("^INSERT INTO `web_gateway_decisions`\n", confluent_flink_statement.insert_release_agent[0].statement)) &&
       can(regex("^INSERT INTO `payments_decisions`\n", confluent_flink_statement.insert_health_agent[0].statement)) &&
       can(regex("^INSERT INTO `ticket_verdicts`\n", confluent_flink_statement.insert_p1_ticket_classifier[0].statement)) &&
@@ -750,7 +754,7 @@ run "deploy_labs_runs_the_nineteen_lab_statements_as_principal_in_the_environmen
       can(regex("^INSERT INTO `critical_cves`\n", confluent_flink_statement.insert_critical_cves[0].statement)) &&
       can(regex("^INSERT INTO `code_security_decisions`\n", confluent_flink_statement.insert_security_agent[0].statement))
     )
-    error_message = "the ten lab INSERTs must write the output tables (heredoc indent stripped)"
+    error_message = "the eleven lab INSERTs must write the output tables (heredoc indent stripped)"
   }
 
   # Lab 5.2's router is one statement set, its two INSERTs into the two queues (D-089).

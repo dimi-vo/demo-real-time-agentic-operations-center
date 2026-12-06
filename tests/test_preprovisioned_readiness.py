@@ -1,6 +1,6 @@
 """Readiness check behaviour: table check uses one Flink `SHOW TABLES`, both table and
-model errors surface with `?` instead of being mistaken for "missing" (D-020), and the seven
-intermediate tables are not expected (D-090)."""
+model errors surface with `?` instead of being mistaken for "missing" (D-020), and the eight
+intermediate tables are not expected (D-090, D-102)."""
 
 from __future__ import annotations
 
@@ -125,6 +125,7 @@ def test_the_ticket_cve_and_answer_key_source_tables_are_checked_too():
         "support_tickets",
         "cve_scans",
         "answer_key",
+        "web_gateway_logs",
     )
 
 
@@ -143,13 +144,14 @@ def test_the_progress_table_is_checked_too():
     # INSERT that fills it, so a missing one means the apply never finished.
     assert provision.PROGRESS_TABLE == "progress"
     assert provision.PLATFORM_TABLES == (*provision.SOURCE_TABLES, *provision.DECISION_TABLES, "progress")
-    assert len(provision.PLATFORM_TABLES) == 10
+    assert len(provision.PLATFORM_TABLES) == 11
 
 
-def test_the_intermediate_topics_are_the_seven_output_topics_that_are_not_decisions():
-    # D-090: the tables between the inputs and the decision tables, in OUTPUT_TOPICS' order.
+def test_the_intermediate_topics_are_the_eight_output_topics_that_are_not_decisions():
+    # D-090, D-102: the tables between the inputs and the decision tables, in OUTPUT_TOPICS' order.
     assert INTERMEDIATE_TOPICS == (
         "service_error_rate",
+        "web_gateway_log_windows",
         "service_health",
         "ticket_verdicts",
         "ticket_triage",
@@ -161,7 +163,7 @@ def test_the_intermediate_topics_are_the_seven_output_topics_that_are_not_decisi
 
 
 def test_no_intermediate_table_is_checked():
-    # D-090: Terraform creates the seven only in demo/, so no other environment would ever have them.
+    # D-090: Terraform creates the eight only in demo/, so no other environment would ever have them.
     assert not set(provision.PLATFORM_TABLES) & set(INTERMEDIATE_TOPICS)
     assert "hackathon_ready" not in provision.PLATFORM_TABLES  # not checked today either
 

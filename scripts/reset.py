@@ -5,8 +5,9 @@ again, and the whole retained history flows through the new version.
 
 A plain `uv run reset` starts the reference labs over, every use case at once. It:
 
-1. deletes every statement, in any phase, that writes one of the eleven lab output tables
-   (`INSERT INTO service_error_rate`, `service_health`, section 4's `web_gateway_decisions` and
+1. deletes every statement, in any phase, that writes one of the twelve lab output tables
+   (`INSERT INTO service_error_rate`, web-gateway's `web_gateway_log_windows` (D-102),
+   `service_health`, section 4's `web_gateway_decisions` and
    `payments_decisions`, section 5's `ticket_verdicts`, `ticket_triage`, `ticket_backlog` and
    `checkout_decisions`, section 6's `cve_findings`, `critical_cves` and
    `code_security_decisions`, also from inside a statement set, as lab 5.2's router writes two
@@ -26,7 +27,7 @@ A plain `uv run reset` starts the reference labs over, every use case at once. I
    decisions back out. Emptying the topics would not: a running statement that has already read
    a record never hears that it is gone. The topics are read uncommitted, since a statement just
    deleted can leave a transaction open;
-4. empties the other seven output topics, the intermediate ones, with delete-records. The tables
+4. empties the other eight output topics, the intermediate ones, with delete-records. The tables
    are the platform team's (D-050), so they stay. Only demo/ creates them (D-090), so one that is
    missing is skipped without a word.
 
@@ -140,7 +141,7 @@ _INSERT_INTO = re.compile(rf"INSERT\s+INTO\s+({_IDENT}(?:\s*\.\s*{_IDENT})*)(?![
 _STATEMENT_SET = re.compile(r"EXECUTE\s+STATEMENT\s+SET\s+BEGIN\b", re.IGNORECASE)
 _LAB_OBJECT = re.compile(rf"(?<!\w)(?:{'|'.join(LAB_OBJECT_NAMES)})(?!\w)", re.IGNORECASE)
 # A column or table COMMENT '...' (quotes doubled inside): the platform team's DDL names the
-# agents in them (04_create_table_web_gateway_decisions.sql, 04_create_table_payments_decisions.sql),
+# agents in them (06_create_table_web_gateway_decisions.sql, 04_create_table_payments_decisions.sql),
 # and its CREATE TABLE is not a use (D-050).
 _COMMENT_CLAUSE = re.compile(r"(?<!\w)COMMENT\s+'(?:[^']|'')*'", re.IGNORECASE)
 
@@ -255,10 +256,11 @@ def _clean_up(session: FlinkSession, card: dict) -> list[str]:
 def _print_next_steps() -> None:
     print("\nNext, run your statements again with Run in the Flink workspace. Every INSERT reads from the")
     print("earliest offset, so the only rule is CREATE before INSERT. In lab order:")
-    print("  1. 2.2 and 2.5: your `INSERT INTO service_error_rate` (02_insert_service_error_rate.sql)")
-    print("     and `INSERT INTO service_health` (02_insert_service_health.sql).")
-    print("  2. 4.2's agents (03_create_agent_release_agent.sql, 03_create_agent_health_agent.sql), then")
-    print("     4.3's INSERTs (05_insert_web_gateway_decisions.sql, 05_insert_payments_decisions.sql).")
+    print("  1. 2.2 and 2.5: your `INSERT INTO service_error_rate` (02_insert_service_error_rate.sql),")
+    print("     `INSERT INTO service_health` (02_insert_service_health.sql) and `INSERT INTO")
+    print("     web_gateway_log_windows` (04_insert_web_gateway_log_windows.sql).")
+    print("  2. 4.2's agents (05_create_agent_release_agent.sql, 03_create_agent_health_agent.sql), then")
+    print("     4.3's INSERTs (07_insert_web_gateway_decisions.sql, 05_insert_payments_decisions.sql).")
     print("  3. 5.1's two agents (02_create_agent_p1_ticket_classifier.sql,")
     print("     03_create_agent_non_p1_ticket_classifier.sql), then its two INSERTs")
     print("     (04_insert_ticket_verdicts_p1.sql, 05_insert_ticket_verdicts_non_p1.sql).")
@@ -395,11 +397,12 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description=(
             "Without options, start the reference labs over: delete the statements that write service_error_rate, "
-            "service_health, web_gateway_decisions, payments_decisions, ticket_verdicts, ticket_triage, "
-            "ticket_backlog, checkout_decisions, cve_findings, critical_cves or code_security_decisions, or use a lab "
+            "web_gateway_log_windows, service_health, web_gateway_decisions, payments_decisions, ticket_verdicts, "
+            "ticket_triage, ticket_backlog, checkout_decisions, cve_findings, critical_cves or "
+            "code_security_decisions, or use a lab "
             "agent, tool or connection; drop the agents, the tool and the connection; delete every decision in "
             "web_gateway_decisions, payments_decisions, checkout_decisions and code_security_decisions with a "
-            "tombstone, and empty the other seven topics. The source topics, ops-sim and its state are left alone. "
+            "tombstone, and empty the other eight topics. The source topics, ops-sim and its state are left alone. "
             "With --use-case, --topics or --prefix, start your own work over instead: no statement is deleted and no "
             "agent dropped, so stop your statements first."
         ),

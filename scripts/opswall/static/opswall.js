@@ -50,8 +50,9 @@
  *    while it waits), and the right half, pointing on, in amber at that decision. An answer in
  *    the same second closes the two halves into the whole diamond
  *  - under the strip, the timelines' pills: one per detection ("Detected" and what it read) and
- *    one per mitigation ("Mitigated" and the agent's action), each pointing up at its triangle
- *    and following it as it moves left
+ *    one per mitigation ("Mitigated" and the agent's action; "False alarm" for an action on a
+ *    block no incident owns, D-102), each pointing up at its triangle and following it as it
+ *    moves left
  *  The rows' status and the score's medians come ready-made as well; what each mark means is in
  *  its tooltip.
  *  The view (D.view, D-090): everything above is the demo view's (`ops-wall --demo`). The
@@ -257,6 +258,7 @@ const CHART_INFO = {
     data: {
       event: "mitigated",
       service: m.service,
+      false_alarm: !!b.falseAlarm,  // an action on a block no incident owns, as progress counts it (D-102)
       action: b.action ?? null,
       target: b.target ?? null,
       summary: actionSummary(b),
@@ -269,7 +271,7 @@ const CHART_INFO = {
       decisions: b.decisions ?? null,
       reason: b.reason ?? null,
     },
-    flags: ["action"],
+    flags: ["action", ...(b.falseAlarm ? ["false_alarm"] : [])],
   }),
   block: (m, b) => ({
     data: {
@@ -674,8 +676,11 @@ function drawChart(host) {
 // detection's: "Detected" in its blue, and
 // what the metric read at that second ("Error rate 58.8%"), or "False alarm" in grey when no
 // incident owns it. The mitigation's: "Mitigated" in its amber ("Answered" for an observe),
-// and the agent's action in its tone, green, or grey for an observe. A pill centres under its mark,
-// stops at the chart's edges and is pushed by its neighbours, 6 px apart; one that no longer fits at
+// and the agent's action in its tone, green, or grey for an observe. An action (not an observe) on
+// a block no incident owns (b.falseAlarm) is a false alarm, as progress counts it (D-102): "False
+// alarm" in the score's false-alarm tone (the "false" class), and the action in grey. A pill
+// centres under its mark, stops at the chart's edges and is pushed by its neighbours, 6 px apart;
+// one that no longer fits at
 // the left drops out, so the oldest goes first (spreadPills, the timelines' rule). A caret on its top
 // edge and a tether point up at its mark, and it glides (CSS) as the marks move left with the clock.
 // Hovering it shows its mark's tooltip and lights its block (see "Hot marks"); its mark keeps the
@@ -693,6 +698,11 @@ function chartPill(m, q) {
     q.head = "Detected";
     q.status = b.incidentId == null ? "False alarm" : v == null ? triggerLabel(b) : READING[m.kind](v);
     q.tone = b.incidentId == null ? "muted" : null;
+  } else if (b.falseAlarm) {
+    q.head = "False alarm";
+    q.status = actionSummary(b);
+    q.tone = "muted";
+    q.falseAlarm = true;
   } else {
     const observe = b.action === "OBSERVE";
     q.head = observe ? "Answered" : "Mitigated";
@@ -720,7 +730,7 @@ function createChartPill() {
 // the caret up to the mark.
 function updateChartPill(g, q, m, top) {
   const P = g._p, h = TL_Y.pillH, L = r1(q.left);
-  setClass(g, `cp cp-${q.kind}`);  // not "det" / "ans": those are the marks' own classes
+  setClass(g, `cp cp-${q.kind}${q.falseAlarm ? " false" : ""}`);  // not "det" / "ans": those are the marks' own classes
   setAttr(g, "data-tip", jsonTip(q.kind === "det" ? CHART_INFO.detection(m, q.b) : CHART_INFO.mitigation(m, q.b)));
   setAttr(g, "data-hk", blockKeys(q.b));
   if (g.style.transform !== `translate(${L}px, 0px)`) g.style.transform = `translate(${L}px, 0px)`;

@@ -2625,6 +2625,14 @@ latency ROLLBACK example is on payments too.
 **Amended by D-082.** Outside a bad deploy, web-gateway's errors are no longer always 0.5 %:
 error blips rise below lab 2.2's threshold between deploys.
 
+**Amended by D-102.** Each deploy is bad with probability ½, good and followed by a network fault
+with probability ¼ (`Config.network_fault_share`), plain good otherwise; the first three are good,
+bad, good + network fault, and "never three good in a row" is gone. A network fault fails 40 % of
+web-gateway's requests for 35 s from a good deploy's start, a bad deploy in the metrics, with no
+incident and no answer-key record. The release agent no longer goes by the deploy's age: it rolls
+back only when the window's log lines (`web_gateway_logs`) show exceptions, the last change is
+`DEPLOY` and there is a previous version.
+
 ### D-068 · DECISION · checkout becomes a ticket pipeline; payments alone keeps ARIMA (partly superseded by D-072, D-073, D-076, D-081 and D-089)
 **What.** checkout and payments were detected the same way: the simulator produced per-second
 metrics, labs 2.3–2.5 windowed them, and `ML_DETECT_ANOMALIES` (ARIMA) flagged latency and
@@ -4481,6 +4489,13 @@ agents can no longer be seen: `two_agents`, "One agent per window" in `evaluate`
 Acceptance, and `remediation_routing.sql`'s second problem are gone. The wrong agent for a
 trigger is still checked, on the decision that is left.
 
+**Amended by D-102.** The release agent's rule: `ROLLBACK` only when the window's log lines show
+exceptions from web-gateway's code, the last change is `DEPLOY` and the previous version is not
+null. The 600 s condition and `seconds_since_deploy` leave its input and prompt; `log_lines` joins
+them, from `web_gateway_log_windows`. Its examples are a `ROLLBACK` (exceptions in the logs), an
+`OBSERVE` on a network fault (a release just went live, the logs all INFO) and an `OBSERVE` on the
+window a rollback landed in.
+
 ### D-073 · DECISION · One decisions table per use case: the ticket responder writes `ticket_decisions`
 **What.** D-068 put the ticket responder's decisions (lab 5.3) into `remediation_decisions`,
 with a nullable `ticket_id`, "so there is one decisions table for ops-sim, the wall and
@@ -5728,6 +5743,12 @@ deploys; blips change only errors; `--no-incidents`; the console line), and
 `test_deploy_clock.py`'s baseline check runs without blips. Nothing reads them downstream: no
 SQL, Terraform, wall or `evaluate` change.
 
+**Amended by D-102.** Lab 2.2's rule no longer flags only bad deploys' windows: a network fault,
+40 % of requests failing for 35 s from a good deploy's start, breaches too, and `evaluate` lists
+those windows as "breaches with no bad release", not as false positives. Blips keep their slots,
+which start after a fault's 35 s as after a bad deploy's, so a blip never meets a fault. The lab
+2.2 test is now `test_lab_2_2_flags_only_bad_releases_and_network_faults`.
+
 ### D-083 · DECISION · The score becomes a scoreboard; the Total's medians pool every use case
 **What.** The user wanted the score table redrawn after a mock: a hero card with the Total's
 accuracy as a ring and a level with XP, tiles for its counts and two medians, then a team
@@ -6746,3 +6767,150 @@ followed it. The user asked for a light theme on both.
 - **Not themed.** `docs/data-flow.html`, the diagram the demo view opens over the wall: its
   generator (`.scratch/data-flow/build.py`) writes hex into SVG attributes, so it stays dark.
 Built 2026-12-06, uncommitted. Supersedes D-035.
+
+### D-102 · DECISION · web-gateway's release agent reads the logs: a network fault breaches like a bad release
+**What.** Every web-gateway breach of lab 2.2's threshold (25 % of requests failing in a 10-second
+tumbling window) came from a bad release: blips never breach (D-082) and good releases add no
+errors. Deploys are 60-90 s apart, so the release agent's `seconds_since_deploy < 600` always held,
+and its rule came down to `CASE WHEN last_change = 'DEPLOY' THEN 'ROLLBACK' ELSE 'OBSERVE' END`.
+The agent served no purpose. Spec: `.scratch/web-gateway-logs/spec.md`.
+**Options.**
+- What the agent needs to tell apart: (a) nothing new, keep the rule (a CASE would do); (b) a new
+  cause with a new action, or other non-release causes (upstream, clients); (c) one new cause that
+  breaches exactly like a bad release in the metrics but leaves web-gateway's own logs normal, with
+  the actions kept at `ROLLBACK | OBSERVE`.
+- The new cause in the score: (a) an answer-key record of its own; (b) none, like a blip.
+- The agent INSERT's join to the logs: a temporal join on the log windows (keyed by a constant
+  `service_name`, versioned by `window_end`), an interval join on `$rowtime`, or a regular join
+  on `window_end`. The temporal join works but needs a watermark on `window_end` in both tables
+  and a forced key column; the user kept the regular join for simplicity.
+- The wall: (a) a log panel or a "network" label; (b) no new element.
+**Choice.** (c), (b), the regular join and (b), decided with the user in a grilling session on
+2026-12-06. Keep everything simple: a small LLM must be able to decide.
+- **`web_gateway_logs`**, a new shared input (`event_time TIMESTAMP(3)`, `message STRING`), no
+  `service_name` (only web-gateway logs, as D-099 dropped it from `service_error_rate`), append,
+  one bucket, watermark 1 s like `service_metrics`, created by Terraform in every environment and
+  listed wherever the inputs are. A steady 2 lines a second, at tick + 250 ms and + 750 ms, so a
+  10-second window of logs matches the metrics' window (20 lines). The level is in the text, like a
+  raw log line: `INFO GET /search 200 41ms` (2xx and 3xx only), or `ERROR GET /cart 500
+  NullPointerException: ... at CartHandler.java:88`, an exception in the gateway's own code. While
+  a bad release degrades web-gateway, each line is ERROR with the incident's error share (0.40);
+  at every other time (good releases, network faults, blips, the baseline) every line is INFO.
+  8 INFO routes and 7 Java exception templates (`opsgen/log_templates.py`). The logs draw from
+  their own RNG, `Random(seed + 6)`, so the metrics and every schedule are unchanged by them.
+  ops-sim produces them with no key.
+- **The network fault** (`NETWORK_FAULT`, console `NETWORK FAULT`): in the metrics a bad release,
+  40 % of web-gateway's requests failing, traffic and latency unchanged. It starts on the same tick
+  as a good release, so `seconds_since_deploy` matches a bad release's, and runs its full 35 s:
+  another team fixes it. Modelled like a blip (D-082): no incident, no answer-key record, a console
+  line and a dry-run event at its start. A ROLLBACK during one does nothing on the platform
+  (`Engine.resolve` drops a decision that matches no active incident) and prints nothing.
+- **The deploy clock** (D-067): each deploy is bad with probability ½, good followed by a network
+  fault with probability ¼ (`Config.network_fault_share`, 0.25), plain good otherwise, from one
+  uniform draw, so the fault share never changes which deploys are bad, nor the gaps. The first
+  three are fixed: good, bad, good + network fault, so each story plays in the first four minutes.
+  "Never three good in a row" is gone. `--seed` still reproduces the clock; schedules differ from
+  earlier runs. At `network_fault_share = 0` the faults' share is plain good, the opening's third
+  deploy included; `--no-incidents` stops faults with the clock. Blips keep their slots, after a
+  fault's 35 s too, so a blip never meets a fault.
+- **Scoring is unchanged.** A network fault has no answer-key record, so a ROLLBACK on one of its
+  windows is already a false alarm in `progress` and `debug-agent`, and an OBSERVE counts nowhere.
+- **The reference solution** (`deploy_labs`). A new intermediate table, `web_gateway_log_windows`
+  (`window_start`, `window_end`, `log_lines`), gated with the others (`intermediate_tables`, D-090),
+  and its lab 4.3 INSERT: a 10-second `TUMBLE` over `web_gateway_logs`, `LISTAGG(message, ' | ')`
+  (the separator must be a literal: Confluent Cloud Flink rejected `CHR(10)`). The release
+  agent's INSERT joins `service_error_rate`'s HIGH rows to it with a regular
+  INNER equi-join on `window_end` and adds `log_lines` to `agent_input`; `seconds_since_deploy`
+  leaves the input (the column stays in `service_error_rate`). The release agent rolls back only
+  when all three hold: the log lines show exceptions, `last_change` is `DEPLOY`, and
+  `previous_version` is not null; OBSERVE otherwise. `last_change` stays for the window a rollback
+  lands in, which still breaches with the bad release's exceptions in its logs. Three examples: a
+  ROLLBACK (exceptions in the logs), an OBSERVE on a network fault (a release just went live, the
+  logs all INFO, the reason names the network team) and an OBSERVE on the window a rollback landed
+  in. The house shape of D-092. The SQL files are renumbered in lab order: `03_` and `04_` are the
+  log windows' table and INSERT, then `05_create_agent_release_agent.sql`,
+  `06_create_table_web_gateway_decisions.sql` and `07_insert_web_gateway_decisions.sql`.
+- **`uv run evaluate`.** A web-gateway HIGH window outside every bad release is no false positive
+  and gets no echo tag: it is listed for information as "breaches with no bad release: N" (in
+  practice each is a network fault), only within the scored range and only when N > 0. An acting
+  decision (ROLLBACK; INVESTIGATE_UPSTREAM on payments) on a window that overlaps no incident at
+  all is a false alarm, progress's rule, in place of the plain "outside" line.
+- **The ops wall.** No new element. In the demo view, a ROLLBACK on a breach no incident owns
+  reads "False alarm" in the scoreboard's false-alarm tone (`.false`) over the action, instead of
+  green "Mitigated"; an OBSERVE still reads "Answered". The rule covers INVESTIGATE_UPSTREAM too,
+  as progress does. Two fixes in both views: the "Rolled back to v…" tile follows the ROLLBACK
+  records in `service_deployments`, not ROLLBACK decisions (so it also shows on-call's rollback
+  after a missed bad release, for 120 s); and a breach is never owned by an incident that ended at
+  or before the latest DEPLOY before the end of the breach's first window (the 30 s grace could
+  hand a fault on the next release to the previous bad release). The hackathon view's diamonds are unchanged.
+- **The web-gateway page** (`site/web-gateway.html`): a sentence in the story (some breaches come
+  from the network, another team's job); the runbook rolls back when `web_gateway_logs` shows
+  exceptions, the last change was a release and there is a version to return to, and calls a
+  breach with normal logs the network, so OBSERVE; the cue "went live long before" becomes "a
+  release just went live, but the logs are all INFO", the first cue adds that its logs show
+  exceptions, and the caption says the logs pick the action too; a new edge case, a network fault right after
+  a good release → no ROLLBACK; `web_gateway_logs` in the job diagram (a third input), the input
+  and output prose, its DDL hand-copied from `statements.tf` (D-098) and What you're given; and
+  `agent_input` holds what the agent was given, log lines included. The hints page gains its two
+  patterns (TUMBLE + LISTAGG; a join of two per-window tables on `window_end`) only after the user
+  has checked the reference SQL on Confluent Cloud Flink.
+**Why.**
+- The threshold says something is wrong; web-gateway's own logs say whether the release did it.
+  A network fault matches a bad release on every number the agent had, so no CASE on the metrics
+  can tell them apart, and reading a window's log lines for exceptions is a judgement a small LLM
+  can make.
+- Keeping `ROLLBACK | OBSERVE` and leaving the fault out of the answer key changes neither the
+  score, `progress` nor `debug-agent`: a ROLLBACK on a fault is a false alarm by the rules they
+  already have.
+- The logs' own RNG and the one uniform draw per deploy keep everything else a seed produces where
+  it was; the fixed opening shows each story within minutes of a start.
+- The regular join needs no watermark; an interval or temporal join waits on watermarks. A
+  regular join keeps every row, so a
+  `STATE_TTL('e'='1h', 'w'='1h')` hint drops each side's rows an hour after they arrive: Confluent
+  Cloud warned HIGH_STATE_OPERATOR_WITHOUT_TTL without it, and a window's two rows arrive seconds
+  apart.
+- **`service_error_rate` moves from ten buckets to one.** One row every 10 seconds spread over ten
+  partitions left each empty for minutes, which stalls the watermark of any event-time operator on
+  the table (a team's interval or temporal join). The table must be dropped and re-created: a
+  table's bucket count can't change in place.
+**Impact.** Built 2026-12-06 in four issues (`.scratch/web-gateway-logs/issues/`), uncommitted.
+- ops-sim (01): `opsgen/engine.py` (`DeployClock`'s three kinds and `OPENING`,
+  `NETWORK_FAULT_SHARE`, `Config.network_fault_share`, `NetworkFault`, `Event.fault`,
+  `Engine.fault`, `Engine.degrading`), the new `opsgen/log_templates.py`, `simulation.py`
+  (`LOG_OFFSETS_MS`, the seventh RNG stream, `Tick.logs`), `kafka_io.py` (`LOGS_TOPIC`,
+  `emit_logs`, no key), `sinks.py` (the console line, the dry-run JSON, `key=null`), `driver.py`,
+  `cli.py` (`--show-records web-gateway` prints the log records too), `__init__.py`,
+  `deployments.py`; `scripts/tuning/sweep.py` unpacks the longer `Tick`. Tests: the new
+  `opsgen/tests/test_network_faults.py` and `test_web_gateway_logs.py`; `test_deploy_clock.py`,
+  `test_error_blips.py`, `test_output.py`, `test_decisions.py`, `test_incident_records.py`,
+  `test_tickets.py`, `test_findings.py`.
+- Terraform and the reference SQL (02): the new `sql/source_web_gateway_logs.sql`,
+  `schemas/web_gateway_logs.avsc`, `sql/web-gateway/03_create_table_web_gateway_log_windows.sql`
+  and `04_insert_web_gateway_log_windows.sql`; the release agent and its INSERT (`05_`, `07_`,
+  renamed from `03_` and `05_`) and `06_create_table_web_gateway_decisions.sql` (was `04_`); the
+  renamed paths in `sql/checkout/`, `sql/code-security/` and `sql/payments/` comments and in
+  `all-sql-statements.txt`. `terraform/modules/workshop_stack/statements.tf` (the input, the
+  intermediate table, the lab INSERT; platform statements 14 → 15, intermediate tables 7 → 8, lab
+  statements 19 → 20), the `flink_statements` outputs of `workshop_stack`, `developer`,
+  `per-developer` and `shared-env`, and every `.tftest.hcl`. `scripts/common/topics.py`
+  (`SOURCE_TOPICS`, `OUTPUT_TOPICS`, `INTERMEDIATE_TOPICS`), `scripts/preprovisioned/provision.py`
+  (the readiness check), `scripts/reset.py`, `scripts/reset_all.py`, `scripts/debug_agent.py`.
+  Tests: `test_platform_team_sync.py`, `test_schema_vs_ddl.py`, `test_agent_sql.py`,
+  `test_reset.py`, `test_reset_all.py`, `test_preprovisioned_readiness.py`,
+  `test_presenter_guards.py`, `test_debug_agent.py`, and `test_opswall_ingest.py` (the wall reads
+  every source but `web_gateway_logs`).
+- evaluate and the wall (03): `scripts/evaluation/detection.py` (`ServiceSummary.no_bad_release`),
+  `scripts/evaluation/decisions.py` (`ACTING`, `DecisionReport.false_alarms`),
+  `scripts/evaluate.py`, `scripts/opswall/state.py` (`_owner`, `_status` and `_fix_status` take the
+  deploys; `falseAlarm` in a block), `static/opswall.js`, `opswall.css`. Tests:
+  `test_evaluate_detection.py`, `test_evaluate_decisions.py`, `test_opswall_state.py`.
+- The page and this record (04): `site/web-gateway.html`; `docs/data-flow.md` and
+  `docs/data-flow.html`, regenerated by `.scratch/data-flow/build.py` with web-gateway's logs as a
+  second row (the drawing 90 px taller; the generator also takes D-097's "invalid" wording, which
+  the drawing had been edited by hand to carry); this entry and the notes on D-067, D-072 and
+  D-082.
+Not checked live, for the user to confirm on the next apply (re-apply Terraform): the regular
+join runs and emits one row per breach with `log_lines` filled; `LISTAGG(message, ' | ')` over
+a tumbling window is accepted as written; the release agent's new prompt and examples behave.
+Amends D-067, D-072, D-082 and D-100 (the
+web-gateway page).

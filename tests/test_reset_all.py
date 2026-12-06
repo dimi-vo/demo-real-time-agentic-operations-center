@@ -38,6 +38,7 @@ def test_source_topics_are_exactly_the_generator_streams():
         "support_tickets",
         "cve_scans",
         "answer_key",
+        "web_gateway_logs",
     }
 
 
@@ -48,13 +49,14 @@ def test_the_source_topics_are_every_topic_the_generator_writes():
     assert written == set(SOURCE_TOPICS)
 
 
-def test_output_topics_are_exactly_the_eleven_lab_tables():
+def test_output_topics_are_exactly_the_twelve_lab_tables():
     # D-067's error rate; D-091's section 4 decisions, one table per use case; D-089's verdicts (lab
     # 5.1's two lanes) and the router's two queues (lab 5.2); D-073's ticket decisions (lab 5.3);
     # D-088's findings, each kept once, and D-070's critical findings (lab 6.1) and the security
     # agent's decisions (lab 6.4).
     assert set(OUTPUT_TOPICS) == {
         "service_error_rate",
+        "web_gateway_log_windows",
         "service_health",
         "web_gateway_decisions",
         "payments_decisions",
@@ -78,9 +80,9 @@ def run_reset(install_fakes):
     return run
 
 
-def test_empties_all_seventeen_topics(run_reset):
-    # The five source topics, the eleven output topics and progress, the running score (D-076).
-    assert len(ALL_TOPICS) == 17
+def test_empties_all_nineteen_topics(run_reset):
+    # The six source topics, the twelve output topics and progress, the running score (D-076).
+    assert len(ALL_TOPICS) == 19
     h = run_reset()
     assert sorted(h.admin.emptied) == sorted(ALL_TOPICS)
     # The decision topics too, with delete-records: they keep delete cleanup, and reset-all deletes

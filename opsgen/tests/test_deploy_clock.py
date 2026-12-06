@@ -1,4 +1,5 @@
-"""web-gateway's deploy clock (D-067): good deploys, and bad ones that fail 40% of requests."""
+"""web-gateway's deploy clock (D-067, amended by D-102): good deploys, bad ones that fail 40% of
+requests, and good ones followed by a network fault (opsgen/tests/test_network_faults.py)."""
 
 import random
 import statistics
@@ -14,6 +15,7 @@ from opsgen.engine import (
     WINDOW_SECONDS,
     Config,
     Decision,
+    DeployClock,
     Engine,
 )
 from opsgen.groundtruth import start_record
@@ -47,17 +49,25 @@ def _run(eng, horizon, resolve_after=None):
 
 
 def _gateway_deploys(events):
-    """web-gateway's deploys in order, as (time, "good" | "bad")."""
+    """web-gateway's deploys in order, as (time, "good" | "bad" | "fault"): "fault" is a good
+    deploy with a network fault on the same tick (D-102)."""
     kinds = {"deploy": "good", "bad_deploy": "bad"}
-    return [(e.now, kinds[e.kind]) for e in events if e.service_name == GATEWAY and e.kind in kinds]
+    faults = {e.now for e in events if e.kind == "network_fault"}
+    return [
+        (e.now, "fault" if e.now in faults else kinds[e.kind])
+        for e in events
+        if e.service_name == GATEWAY and e.kind in kinds
+    ]
 
 
 @pytest.mark.parametrize("seed", range(10))
-def test_the_opening_is_a_good_deploy_then_a_bad_one(seed):
+def test_the_opening_is_good_then_bad_then_good_with_a_network_fault(seed):
+    # D-102: each story plays once in the first four minutes, whatever the draws.
     events = _run(_engine(seed), 400)
-    (t1, k1), (t2, k2) = _gateway_deploys(events)[:2]
+    (t1, k1), (t2, k2), (t3, k3) = _gateway_deploys(events)[:3]
     assert (t1, k1) == (60.0, "good")
     assert k2 == "bad" and t2 - t1 in {60.0, 70.0, 80.0, 90.0}
+    assert k3 == "fault" and t3 - t2 in {60.0, 70.0, 80.0, 90.0} and t3 <= 240
     # the bad deploy starts its incident on the same tick, before the 150 s quiet period ends
     [inc] = [e.incident for e in events if e.kind == "incident_start" and e.service_name == GATEWAY][:1]
     assert (inc.type, inc.degradation_start) == (BAD_DEPLOY_ERRORS, t2)
@@ -72,15 +82,49 @@ def test_deploys_land_on_boundaries_60_to_90_seconds_apart(seed):
     assert gaps == {60.0, 70.0, 80.0, 90.0}
 
 
-def test_never_three_good_deploys_in_a_row_and_four_in_seven_are_bad():
-    # Bad with probability 1/2, but the third after two good ones is forced bad: in the long
-    # run that makes 4/7 of the deploys bad (a three-state chain: 0, 1 or 2 good in a row).
+def test_half_the_deploys_are_bad_a_quarter_good_with_a_fault_the_rest_plain_good():
+    # D-102: no more "never three good in a row"; past the opening, each deploy draws its kind.
     kinds = []
     for seed in range(10):
-        mine = [k for _, k in _gateway_deploys(_run(_engine(seed), 3 * 3600))]
-        assert "good,good,good" not in ",".join(mine), seed
-        kinds += mine
-    assert kinds.count("bad") / len(kinds) == pytest.approx(4 / 7, abs=0.03)
+        kinds += [k for _, k in _gateway_deploys(_run(_engine(seed), 3 * 3600))][3:]
+    assert len(kinds) > 1000
+    assert kinds.count("bad") / len(kinds) == pytest.approx(0.50, abs=0.04)
+    assert kinds.count("fault") / len(kinds) == pytest.approx(0.25, abs=0.04)
+    assert kinds.count("good") / len(kinds) == pytest.approx(0.25, abs=0.04)
+    assert "good,good,good" in ",".join(kinds)
+
+
+def test_the_clock_draws_the_kind_then_the_gap_on_every_deploy():
+    # One uniform for the kind (under 1/2 bad, then 1/4 good + fault, the rest good), then the
+    # gap, on every deploy, the opening's included: so --seed reproduces it.
+    gaps = Config().deploy_clock_gaps
+    clock = DeployClock(random.Random(9), next_at=60.0, gaps=gaps)
+    mirror = random.Random(9)
+    for n in range(300):
+        at = clock.next_at
+        assert clock.due(at - 1) is None  # not due yet: nothing drawn
+        kind = clock.due(at)
+        r, gap = mirror.random(), mirror.choice(gaps)
+        if n < 3:
+            expected = DeployClock.OPENING[n]
+        else:
+            expected = DeployClock.BAD if r < 0.5 else DeployClock.GOOD_THEN_FAULT if r < 0.75 else DeployClock.GOOD
+        assert (kind, clock.next_at) == (expected, at + gap), n
+
+
+def test_the_same_seed_gives_the_same_deploys_and_faults():
+    assert _gateway_deploys(_run(_engine(3), 3600)) == _gateway_deploys(_run(_engine(3), 3600))
+    assert _gateway_deploys(_run(_engine(3), 3600)) != _gateway_deploys(_run(_engine(4), 3600))
+
+
+def test_with_no_network_faults_their_share_is_plain_good():
+    # D-102: at network_fault_share 0, the opening's third deploy and every drawn fault are plain
+    # good deploys, on the same ticks; the bad ones and the gaps don't move.
+    with_faults = _gateway_deploys(_run(_engine(6), 3 * 3600))
+    without = _run(_engine(6, Config(network_fault_share=0.0)), 3 * 3600)
+    assert not [e for e in without if e.kind == "network_fault"]
+    assert _gateway_deploys(without) == [(t, "good" if k == "fault" else k) for t, k in with_faults]
+    assert sum(k == "fault" for _, k in with_faults) > 30
 
 
 @pytest.mark.parametrize("seed", range(4))
@@ -171,8 +215,9 @@ def test_a_bad_deploy_record_looks_like_a_good_one():
 
 
 def test_a_bad_deploy_fails_40_percent_and_leaves_traffic_and_latency_alone():
-    # Without error blips (D-082, opsgen/tests/test_error_blips.py), so "outside" is the baseline.
-    sim = Simulation(4, start=0.0, config=Config(blip_share=0.0))
+    # Without error blips (D-082, opsgen/tests/test_error_blips.py) or network faults (D-102,
+    # opsgen/tests/test_network_faults.py), so "outside" is the baseline.
+    sim = Simulation(4, start=0.0, config=Config(blip_share=0.0, network_fault_share=0.0))
     during, outside = [], []
     for k in range(3600):
         metrics = sim.tick(float(k)).metrics
