@@ -29,16 +29,15 @@
       <section class="sec" aria-labelledby="s-story">
         <header class="sec-head"><h3 id="s-story">The story</h3></header>
         <div class="prose">
-          <p>Agents write code and CI/CD ships it within minutes, so every release is scanned for known
-            vulnerabilities, CVEs. Finding them is the easy part. Deciding which ones need a patch takes context, and
-            that's where agents come in.</p>
-          <p>At R-Taco, a scanner watches five repositories: the services web-gateway, checkout and payments,
-            plus ci-tools and the archived storefront-legacy. A finding is one CVE in one package in one repository.
-            The scanner repeats itself: a finding comes back on later scans as an exact copy, with a new
-            <code>finding_id</code>.</p>
-          <p>The security team acts only on critical findings, a CVSS score of 9.0 or more, and even then, where the
-            package sits decides, not the score. You run the team's automation: every critical finding gets one
-            decision, and every real risk gets patched.</p>
+          <p>Agents write and ship code within minutes. Quantum has almost broken cryptography, and you're still
+            patching systems by prompting Claude?</p>
+          <p>It's time you adopt an agent-driven architecture that reacts and acts in real time.</p>
+          <p>Scans report continuously. A CVE may appear in one package in one specific repository. The scanner may
+            repeat itself: the same CVE for the same package of the same repository may be reported under a
+            different ID. Make sure you don't overload your agents with unnecessary work.</p>
+          <p>By the way, the security team acts only on critical findings, i.e. a CVSS score of 9.0 or more. The
+            score alone is not a reason to patch anything. Let the agents decide if the systems are exposed before
+            ordering a patch.</p>
         </div>
       </section>
 
