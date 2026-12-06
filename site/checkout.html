@@ -30,15 +30,14 @@
         <div class="sec">
           <header class="sec-head"><h3 id="s-story">The story</h3></header>
           <div class="prose">
-            <p>River Shop is an online store. Its checkout service sends no metrics: you hear about its
-              problems from customers and staff, through support tickets filed in Zendesk and ServiceNow, a
-              few every minute.</p>
-            <p>Whoever files a ticket sets its priority, and they aren't good at it. An angry customer with a
-              broken discount code files a P1, and a polite one reporting that nobody can pay files a P3.</p>
-            <p>A real outage is a ticket that reports many customers can't complete checkout or pay, right
-              now. One customer's problem, a question or a request isn't one, however loudly it's put.</p>
-            <p>You run the service desk's automation. Every real outage needs the fix that ends it fastest,
-              and nothing else should page anyone.</p>
+            <p>The checkout service sends no metrics. Let's not ask why, but bottom line is that you hear about
+              its problems from customers and staff, through support tickets filed in Zendesk and ServiceNow.</p>
+            <p>Those who file a ticket set its priority. An angry customer with a broken discount code files a
+              P1, while somebody else who does not understand what priority is, creates a P3 to report that
+              nobody can pay.</p>
+            <p>You can't manually track every request. But you must abide by the SLAs. High priority tickets go
+              to the priority lane. This does not mean you can ignore the rest. But no agent needs to react to
+              those.</p>
           </div>
         </div>
 
@@ -57,16 +56,12 @@
             <text class="d-name" x="28" y="134" text-anchor="end">P3</text>
             <rect class="d-outage" x="40" y="16" width="187.5" height="28"><title>Filed P1, a real outage</title></rect>
             <path class="d-calm" d="M229.5,16 H411 A4,4 0 0 1 415,20 V40 A4,4 0 0 1 411,44 H229.5 Z"><title>Filed P1, not an outage</title></path>
-            <text class="d-in-outage" x="52" y="34">real outage</text>
-            <text class="d-in-calm" x="241" y="34">not an outage</text>
             <rect class="d-outage" x="40" y="66" width="37.5" height="28"><title>Filed P2, a real outage</title></rect>
             <path class="d-calm" d="M79.5,66 H411 A4,4 0 0 1 415,70 V90 A4,4 0 0 1 411,94 H79.5 Z"><title>Filed P2, not an outage</title></path>
             <rect class="d-outage" x="40" y="116" width="50" height="28"><title>Filed P3, a real outage</title></rect>
             <path class="d-calm" d="M92,116 H536 A4,4 0 0 1 540,120 V140 A4,4 0 0 1 536,144 H92 Z"><title>Filed P3, not an outage</title></path>
             <line class="d-axis" x1="40" y1="8" x2="40" y2="152" />
           </svg>
-          <figcaption>The tickets by the priority their reporter set. A bar's length is how many tickets are filed
-            at that priority, and its orange part is the real outages among them.</figcaption>
         </figure>
       </section>
 
@@ -74,8 +69,7 @@
         <header class="sec-head"><h3 id="s-job">Your job</h3></header>
         <div class="prose">
           <p>Write one row into <code>checkout_decisions</code> for every ticket that's a real outage, with the
-            action that fixes it. An agent picks that action. What sits between the two tables is yours to
-            design.</p>
+            action that fixes it. An agent picks that action.</p>
         </div>
         <figure class="viz panel frame" aria-labelledby="f-job">
           <h4 id="f-job" hidden>From support_tickets to checkout_decisions</h4>
@@ -112,10 +106,11 @@
       <section class="sec" aria-labelledby="s-tables">
         <header class="sec-head"><h3 id="s-tables">Input and output</h3></header>
         <div class="prose">
-          <p><code>support_tickets</code> is the ticket stream. <code>checkout_decisions</code> is created for
-            you and starts empty. The INSERT that writes it fills <code>action</code> and <code>reason</code>
-            from the agent's answer, <code>agent_input</code> with what the agent was given, and
-            <code>raw_response</code> with what it answered.</p>
+          <p><code>support_tickets</code> is the ticket stream.<br>
+            <code>checkout_decisions</code> is created for you and starts empty.<br>
+            The INSERT that writes it fills <code>action</code> and <code>reason</code> from the agent's answer,
+            <code>agent_input</code> with what the agent was given, and <code>raw_response</code> with what it
+            answered.</p>
         </div>
         <ul class="legend" aria-label="Legend">
           <li class="travel">Travels from the input to the output (same column name)</li>
@@ -225,44 +220,10 @@
             </li>
             <li class="none">
               <p class="quote"><span class="chip">P1</span>“URGENT!!! My voucher won't apply to my order.”</p>
-              <span class="to" aria-hidden="true">→</span><span class="act">no row: one customer</span>
+              <span class="to" aria-hidden="true">→</span><span class="act">no agent needs to react here</span>
             </li>
           </ol>
-          <figcaption>Invented tickets. The words in a ticket pick its action; its priority doesn't.</figcaption>
         </figure>
-      </section>
-
-      <section class="sec" aria-labelledby="s-score">
-        <header class="sec-head"><h3 id="s-score">How you're scored</h3></header>
-        <div class="prose">
-          <p>Every real outage counts once, matched on <code>ticket_id</code>. Your score shows on the ops wall
-            as it changes, and in the <code>progress</code> table.</p>
-        </div>
-        <ul class="outcomes">
-          <li class="panel"><strong>✅ Correct</strong><span>The outage has a row with the right action.</span></li>
-          <li class="panel"><strong>❌ Wrong action</strong><span>The outage has a row, with another action or one
-            that didn't parse.</span></li>
-          <li class="panel"><strong>❔ Unanswered</strong><span>The outage has no row.</span></li>
-          <li class="panel"><strong>🚨 False alarm</strong><span>A row with an action, for a ticket that isn't a real
-            outage.</span></li>
-        </ul>
-        <div class="prose">
-          <p>Only real outages belong in <code>checkout_decisions</code>. The score doesn't time you: a late
-            answer still counts.</p>
-        </div>
-      </section>
-
-      <section class="sec" aria-labelledby="s-lanes">
-        <header class="sec-head"><h3 id="s-lanes">Priority lanes</h3><span class="tag">Unscored</span></header>
-        <div class="prose">
-          <p>The service desk works in priority lanes. A P1 ticket is handled in its own lane and never waits
-            behind P2 and P3 tickets. The lane follows the priority the reporter set, because that's what the desk
-            promised them. Whether the ticket is really an outage is decided inside the lane.</p>
-          <p>Tickets that aren't outages aren't dropped either: the desk works them later, from a backlog, so
-            they need a table of their own.</p>
-          <p>Neither shows in the score, which doesn't time your answers or read your backlog. Build them
-            because that's how the desk runs.</p>
-        </div>
       </section>
 
       <section class="sec" aria-labelledby="s-edges">
@@ -296,34 +257,21 @@
         </div>
       </section>
 
-      <section class="sec split" aria-labelledby="s-given">
-        <div class="sec">
-          <header class="sec-head"><h3 id="s-given">What you're given</h3></header>
-          <div class="prose">
-            <ul>
-              <li><code>support_tickets</code>: the ticket stream, a few tickets a minute.</li>
-              <li><code>checkout_decisions</code>: created for you, empty until you write to it.</li>
-              <li><code>llm_textgen_model</code>: the model your agents use, in <code>USING MODEL</code>. There's
-                no connection or model to create.</li>
-            </ul>
-          </div>
-        </div>
-        <div class="sec">
-          <header class="sec-head"><h3 id="s-rules">House rules</h3></header>
-          <div class="prose">
-            <ul>
-              <li>The <code>action</code> in <code>checkout_decisions</code> is always an agent's answer: the INSERT
-                into it calls <code>AI_RUN_AGENT</code>. Everything before that INSERT is yours.</li>
-              <li>Fill <code>agent_input</code> with the JSON you gave the agent and <code>raw_response</code> with
-                what it answered, so that <code>uv run debug-agent --use-case checkout</code> can show you your
-                wrong decisions.</li>
-              <li>Start the name of every table you create with <code>team-checkout-</code>.</li>
-              <li>The patterns for this use case are on the <a href="hints.html#checkout">hints page</a>.</li>
-              <li>To start over, stop your statements, then run
-                <code>uv run reset --use-case checkout --prefix team-checkout</code>. It takes back your decisions
-                and empties your own tables. It doesn't stop statements.</li>
-            </ul>
-          </div>
+      <section class="sec" aria-labelledby="s-rules">
+        <header class="sec-head"><h3 id="s-rules">House rules</h3></header>
+        <div class="prose">
+          <ul>
+            <li>The <code>action</code> in <code>checkout_decisions</code> is always an agent's answer: the INSERT
+              into it calls <code>AI_RUN_AGENT</code>. Everything before that INSERT is yours.</li>
+            <li>Fill <code>agent_input</code> with the JSON you gave the agent and <code>raw_response</code> with
+              what it answered, so that <code>uv run debug-agent --use-case checkout</code> can show you your
+              wrong decisions.</li>
+            <li>Start the name of every table you create with <code>team-checkout-</code>.</li>
+            <li>The patterns for this use case are on the <a href="hints.html#checkout">hints page</a>.</li>
+            <li>To start over, stop your statements, then run
+              <code>uv run reset --use-case checkout --prefix team-checkout</code>. It takes back your decisions
+              and empties your own tables. It doesn't stop statements.</li>
+          </ul>
         </div>
       </section>
     </main>
