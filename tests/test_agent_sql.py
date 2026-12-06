@@ -1686,9 +1686,10 @@ def test_the_column_comments_name_the_agent_that_writes_and_nothing_else(metric_
     """One agent writes each table, its use case's (4.3, D-072, D-091). The other agent writes
     the other table, the ticket responder checkout_decisions (D-073) and the classifiers
     ticket_verdicts, never this table, so the comments name the one agent, its triggers and its
-    actions, and a window_end is only ever a window of the table its INSERT reads."""
+    actions. window_end names the 10-second window, never the table its INSERT reads: a hackathon
+    team has no service_error_rate or service_health (D-090, D-100)."""
     name, table_sql = metric_table
-    agent, source = INSERTS[name]
+    agent, _source = INSERTS[name]
     assert "`agent_name`" not in table_sql  # the table is the agent's (D-094)
     triggers = {t for t, owner in AGENT_FOR_TRIGGER.items() if owner == agent}
     if name == HEALTH_INSERT:
@@ -1696,7 +1697,7 @@ def test_the_column_comments_name_the_agent_that_writes_and_nothing_else(metric_
     else:  # web-gateway's one trigger, not written (D-094)
         assert "`trigger`" not in table_sql and triggers == {"ERROR_RATE_HIGH"}
     assert _named(_comment(table_sql, "action")) == set(ALLOWED_ACTIONS[agent])
-    assert _comment(table_sql, "window_end") == f"End of the {source} window the decision was made on"
+    assert _comment(table_sql, "window_end") == "End of the 10-second window the decision was made on"
 
 
 # --- checkout_decisions, lab 5.3's own table (D-073) -----------------------------------------

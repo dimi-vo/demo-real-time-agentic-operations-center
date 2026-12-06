@@ -68,7 +68,7 @@ resource "confluent_flink_statement" "create_service_metrics_table" {
       `service_name` STRING COMMENT 'Which River Shop service the sample describes (foreign key to service_deployments)',
       `traffic_count` INT COMMENT 'Requests served in that second',
       `latency_ms` DOUBLE COMMENT 'Mean latency of the requests in that second, in milliseconds; set even when traffic_count is 0',
-      `error_count` INT COMMENT 'Failed requests in that second; lab 2.2 reads it for web-gateway',
+      `error_count` INT COMMENT 'Failed requests in that second',
       WATERMARK FOR `event_time` AS `event_time` - INTERVAL '1' SECOND
     )
     DISTRIBUTED INTO 1 BUCKETS
@@ -194,7 +194,7 @@ resource "confluent_flink_statement" "create_support_tickets_table" {
       `ticket_id` STRING COMMENT 'The ticket id in its source: ZD-48215 for Zendesk, INC0041872 for ServiceNow',
       `source` STRING COMMENT 'Where the ticket was filed: ZENDESK or SERVICENOW',
       `service_name` STRING COMMENT 'The service the ticket is about: always checkout',
-      `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it; lab 5.1 classifies the P1 tickets in one lane and the others in a second',
+      `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it',
       `subject` STRING COMMENT 'The ticket subject line',
       `description` STRING COMMENT 'The ticket text: one to three sentences in English',
       WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
@@ -238,7 +238,7 @@ resource "confluent_flink_statement" "create_cve_scans_table" {
       `package` STRING COMMENT 'The vulnerable package, e.g. urllib3',
       `installed_version` STRING COMMENT 'The version the repository has',
       `fixed_version` STRING COMMENT 'The first version without the vulnerability',
-      `cvss_score` DOUBLE COMMENT 'CVSS score, 0.0 to 10.0 with one decimal; critical at 9.0 or more (lab 6.1)',
+      `cvss_score` DOUBLE COMMENT 'CVSS score, 0.0 to 10.0 with one decimal; critical at 9.0 or more',
       `finding` STRING COMMENT 'What the scanner said: where the package sits and whether the vulnerable code is used',
       WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
     )
@@ -374,7 +374,7 @@ resource "confluent_flink_statement" "create_web_gateway_decisions_table" {
 
   statement = <<-EOT
     CREATE TABLE IF NOT EXISTS `web_gateway_decisions` (
-      `window_end` TIMESTAMP(3) NOT NULL COMMENT 'End of the service_error_rate window the decision was made on',
+      `window_end` TIMESTAMP(3) NOT NULL COMMENT 'End of the 10-second window the decision was made on',
       `action` STRING COMMENT 'ROLLBACK or OBSERVE; anything else, null included, is an invalid answer',
       `target` STRING COMMENT 'Version for a ROLLBACK, otherwise null',
       `reason` STRING COMMENT 'The agent explanation, one or two sentences',
@@ -415,7 +415,7 @@ resource "confluent_flink_statement" "create_payments_decisions_table" {
 
   statement = <<-EOT
     CREATE TABLE IF NOT EXISTS `payments_decisions` (
-      `window_end` TIMESTAMP(3) NOT NULL COMMENT 'End of the service_health window the decision was made on',
+      `window_end` TIMESTAMP(3) NOT NULL COMMENT 'End of the 10-second window the decision was made on',
       `trigger` STRING NOT NULL COMMENT 'LATENCY_HIGH, TRAFFIC_HIGH or TRAFFIC_LOW',
       `action` STRING COMMENT 'ROLLBACK, INVESTIGATE_UPSTREAM or OBSERVE; anything else, null included, is an invalid answer',
       `target` STRING COMMENT 'Version for a ROLLBACK, otherwise null',
@@ -595,14 +595,14 @@ resource "confluent_flink_statement" "create_checkout_decisions_table" {
 
   statement = <<-EOT
     CREATE TABLE IF NOT EXISTS `checkout_decisions` (
-      `event_time` TIMESTAMP(3) COMMENT 'When the ticket was created, copied from ticket_triage',
+      `event_time` TIMESTAMP(3) COMMENT 'When the ticket was created, copied from support_tickets',
       `ticket_id` STRING COMMENT 'The ticket id in its source: ZD-48215 for Zendesk, INC0041872 for ServiceNow',
       `source` STRING COMMENT 'Where the ticket was filed: ZENDESK or SERVICENOW',
       `subject` STRING COMMENT 'The ticket subject line',
-      `action` STRING COMMENT 'The responder decision: ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM; anything else, null included, is an invalid answer',
-      `reason` STRING COMMENT 'The responder explanation, one or two sentences',
-      `agent_input` STRING COMMENT 'The JSON object the responder was given, as the INSERT passed it to AI_RUN_AGENT',
-      `raw_response` STRING COMMENT 'The full responder answer, kept for debugging when parsing returns null',
+      `action` STRING COMMENT 'The agent decision: ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM; anything else, null included, is an invalid answer',
+      `reason` STRING COMMENT 'The agent explanation, one or two sentences',
+      `agent_input` STRING COMMENT 'The JSON object the agent was given, as the INSERT passed it to AI_RUN_AGENT',
+      `raw_response` STRING COMMENT 'The full agent answer, kept for debugging when parsing returns null',
       WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND,
       PRIMARY KEY (`event_time`, `ticket_id`) NOT ENFORCED
     )
@@ -729,18 +729,18 @@ resource "confluent_flink_statement" "create_code_security_decisions_table" {
 
   statement = <<-EOT
     CREATE TABLE IF NOT EXISTS `code_security_decisions` (
-      `event_time` TIMESTAMP(3) COMMENT 'When the scanner reported the finding, copied from critical_cves',
+      `event_time` TIMESTAMP(3) COMMENT 'When the scanner first reported the finding, copied from cve_scans',
       `finding_id` STRING COMMENT 'The id of the first report of the finding: SCAN- and six digits, e.g. SCAN-000123',
       `repository` STRING COMMENT 'The repository: web-gateway, checkout, payments, ci-tools or storefront-legacy (archived)',
       `cve_id` STRING COMMENT 'The CVE, fictional: CVE-2026-4xxxx',
-      `cvss_score` DOUBLE COMMENT 'CVSS score, 9.0 or more, as in critical_cves',
-      `action` STRING COMMENT 'The security agent decision: PATCH or DISMISS; anything else, null included, is an invalid answer',
-      `reason` STRING COMMENT 'The security agent explanation, one or two sentences',
+      `cvss_score` DOUBLE COMMENT 'CVSS score, 9.0 or more, copied from cve_scans',
+      `action` STRING COMMENT 'The agent decision: PATCH or DISMISS; anything else, null included, is an invalid answer',
+      `reason` STRING COMMENT 'The agent explanation, one or two sentences',
       `commit_sha` STRING COMMENT 'The commit the patch agent answered with, 7 hex digits; null unless parsed, so a PATCH without one failed',
       `patch_started_at` TIMESTAMP(3) COMMENT 'When the patch agent started, from its reply; null unless parsed',
       `patch_finished_at` TIMESTAMP(3) COMMENT 'When the patch agent finished, from its reply; null unless parsed',
-      `agent_input` STRING COMMENT 'The JSON object the security agent was given, as the INSERT passed it to AI_RUN_AGENT',
-      `raw_response` STRING COMMENT 'The full security agent answer, kept for debugging when parsing returns null',
+      `agent_input` STRING COMMENT 'The JSON object the agent was given, as the INSERT passed it to AI_RUN_AGENT',
+      `raw_response` STRING COMMENT 'The full agent answer, kept for debugging when parsing returns null',
       WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND,
       PRIMARY KEY (`event_time`, `finding_id`) NOT ENFORCED
     )

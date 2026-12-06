@@ -12,16 +12,133 @@
     <header class="top">
       <img class="logo" src="confluent-mark.svg" alt="Confluent" />
       <h1><a href="index.html">Real Time Agentic Operations Center</a></h1>
+      <a class="nav-link" href="hints.html#payments">Hints</a>
     </header>
 
     <main class="stack">
       <div class="page-head">
         <a class="back" href="index.html">← All use cases</a>
         <h2>payments</h2>
+      </div>
+
+      <section class="sec split" aria-labelledby="s-story">
+        <div class="sec">
+          <header class="sec-head"><h3 id="s-story">The story</h3></header>
+          <div class="prose">
+            <p>A service can fail in more than one way, and each way has its own fix. A bad release makes it slow,
+              and the fix is to put back the version before it. A caller that stops sending makes it quiet, and no
+              rollback brings those requests back: someone has to look upstream. Both show up in the same few
+              numbers, and telling them apart takes context. That's where agents come in.</p>
+            <p>At River Shop, payments takes every order's payment. Its traffic and latency hover around their usual
+              levels, and there's no fixed line for either: what's normal is what payments usually does. An anomaly
+              is a 10-second window, counted from the clock's 10-second marks, whose latency is far above usual or
+              whose traffic is far below it.</p>
+            <p>You run the on-call automation: every anomaly gets the fix that ends it, and nothing else gets a fix.
+              A fix that lands while the anomaly is still live is carried out at once, and you'll see it on the ops
+              wall.</p>
+          </div>
+        </div>
+
+        <figure class="viz panel frame" aria-labelledby="f-numbers">
+          <header class="viz-head"><span class="eyebrow">The numbers</span><h4 id="f-numbers">Two kinds of trouble, one number each</h4></header>
+          <ul class="legend" aria-label="Legend">
+            <li class="second">Each 10-second window</li>
+            <li class="band">Usual range</li>
+            <li class="breach">Far out of range</li>
+          </ul>
+          <svg viewBox="0 0 560 250" role="img" aria-labelledby="f-numbers f-numbers-desc">
+            <desc id="f-numbers-desc">Two charts on one time axis, latency above and traffic below, each a line of
+              10-second windows over its usual range. Release 2.9.5 goes live and latency jumps far above its range
+              for two windows, while traffic stays in its range. A rollback brings latency back. Under a minute
+              later, traffic falls far below its range for three windows, while latency stays in its range.</desc>
+            <rect class="d-band" x="20" y="93.9" width="520" height="10.8" />
+            <rect class="d-band" x="20" y="162.4" width="520" height="20.2" />
+            <line class="d-axis" x1="20" y1="120" x2="540" y2="120" />
+            <line class="d-axis" x1="20" y1="240" x2="540" y2="240" />
+            <text class="d-note" x="24" y="44">latency</text>
+            <text class="d-note" x="24" y="156">traffic</text>
+            <line class="d-mark" x1="117.5" y1="24" x2="117.5" y2="240" />
+            <text class="d-note" x="113" y="18" text-anchor="end">release 2.9.5</text>
+            <line class="d-mark" x1="182.5" y1="24" x2="182.5" y2="240" />
+            <text class="d-note" x="187" y="18">rollback</text>
+            <polyline class="d-second" points="36.2,99.5 68.8,98.8 101.2,99.8 133.8,37.4 166.2,35.9 198.8,99.2 231.2,99.7 263.8,98.5 296.2,100.0 328.8,99.0 361.2,98.3 393.8,99.4 426.2,99.8 458.8,98.9 491.2,99.3 523.8,99.6" />
+            <polyline class="d-second" points="36.2,172.1 68.8,174.5 101.2,170.2 133.8,173.2 166.2,171.4 198.8,175.2 231.2,172.7 263.8,169.8 296.2,173.8 328.8,233.0 361.2,233.9 393.8,232.3 426.2,172.3 458.8,173.4 491.2,170.7 523.8,174.1" />
+            <circle class="d-out" cx="133.8" cy="37.4" r="4"><title>Latency far above usual, right after release 2.9.5</title></circle>
+            <circle class="d-out" cx="166.2" cy="35.9" r="4"><title>Latency far above usual</title></circle>
+            <circle class="d-out" cx="328.8" cy="233" r="4"><title>Traffic far below usual: a caller stopped sending</title></circle>
+            <circle class="d-out" cx="361.2" cy="233.9" r="4"><title>Traffic far below usual</title></circle>
+            <circle class="d-out" cx="393.8" cy="232.3" r="4"><title>Traffic far below usual</title></circle>
+            <text class="d-note" x="361" y="216" text-anchor="middle">caller stops</text>
+          </svg>
+          <figcaption>Invented: payments over nearly three minutes. The bad release moves latency alone, and the
+            caller that stops sending moves traffic alone. The drop comes right after the rollback, but the rollback
+            isn't its cause.</figcaption>
+        </figure>
+      </section>
+
+      <section class="sec" aria-labelledby="s-job">
+        <header class="sec-head"><h3 id="s-job">Your job</h3></header>
+        <div class="prose">
+          <p>Write a row into <code>payments_decisions</code> for every window that looks out of the ordinary, with
+            the action it needs: <code>ROLLBACK</code>, <code>INVESTIGATE_UPSTREAM</code> or <code>OBSERVE</code>.
+            An agent picks that action. What sits between the tables is yours to design.</p>
+        </div>
+        <figure class="viz panel frame" aria-labelledby="f-job">
+          <h4 id="f-job" hidden>From service_metrics and service_deployments to payments_decisions</h4>
+          <svg viewBox="0 0 960 224" role="img" aria-labelledby="f-job f-job-desc">
+            <desc id="f-job-desc">service_metrics and service_deployments flow into a dashed box, your design, which
+              holds any filters, tables and agents you need. Inside it, the last step is always an agent, which picks
+              the action and writes payments_decisions. Two dashed arrows run back from payments_decisions: one to
+              service_metrics, where an upstream fix brings traffic back, and one to service_deployments, where a
+              ROLLBACK changes the live version.</desc>
+            <defs>
+              <marker id="head" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+                <path class="d-head" d="M0,0 L8,4 L0,8 Z" />
+              </marker>
+            </defs>
+            <path class="d-arrow dashed" d="M850,79 V14 H93 V42" fill="none" marker-end="url(#head)" />
+            <text class="d-label" x="470" y="31" text-anchor="middle">an upstream fix brings traffic back</text>
+            <rect class="d-box" x="1" y="46" width="184" height="52" rx="4" />
+            <text class="d-eyebrow" x="16" y="66">INPUT</text>
+            <text class="d-name" x="16" y="88">service_metrics</text>
+            <line class="d-arrow" x1="185" y1="72" x2="221" y2="72" marker-end="url(#head)" />
+            <rect class="d-box" x="1" y="120" width="184" height="52" rx="4" />
+            <text class="d-eyebrow" x="16" y="140">INPUT</text>
+            <text class="d-name" x="16" y="162">service_deployments</text>
+            <line class="d-arrow" x1="185" y1="146" x2="221" y2="146" marker-end="url(#head)" />
+            <rect class="d-yours" x="225" y="38" width="480" height="142" rx="6" />
+            <text class="d-eyebrow quiet" x="241" y="60">YOUR DESIGN</text>
+            <text class="d-label" x="362" y="104" text-anchor="middle">filters, tables, agents:</text>
+            <text class="d-label" x="362" y="124" text-anchor="middle">as many as you need</text>
+            <line class="d-arrow" x1="491" y1="109" x2="531" y2="109" marker-end="url(#head)" />
+            <rect class="d-agent" x="535" y="79" width="150" height="60" rx="4" />
+            <text class="d-eyebrow" x="550" y="101">ALWAYS LAST</text>
+            <text class="d-name" x="550" y="124">an agent</text>
+            <text class="d-label" x="610" y="164" text-anchor="middle">picks the action</text>
+            <line class="d-arrow" x1="685" y1="109" x2="737" y2="109" marker-end="url(#head)" />
+            <rect class="d-box" x="741" y="79" width="218" height="60" rx="4" />
+            <text class="d-eyebrow" x="756" y="101">OUTPUT</text>
+            <text class="d-name" x="756" y="124">payments_decisions</text>
+            <path class="d-arrow dashed" d="M850,139 V212 H93 V176" fill="none" marker-end="url(#head)" />
+            <text class="d-label" x="470" y="204" text-anchor="middle">a ROLLBACK changes the version</text>
+          </svg>
+        </figure>
+      </section>
+
+      <section class="sec" aria-labelledby="s-tables">
+        <header class="sec-head"><h3 id="s-tables">Input and output</h3></header>
+        <div class="prose">
+          <p><code>service_metrics</code> holds a sample a second for each of web-gateway and payments.
+            <code>service_deployments</code> holds each service's live version and the one before it.
+            <code>payments_decisions</code> is created for you and starts empty. The INSERT that writes it fills
+            <code>window_end</code> with the end of the 10-second window the decision is about, <code>trigger</code>
+            with what was out of range, <code>action</code>, <code>target</code> and <code>reason</code> from the
+            agent's answer, <code>agent_input</code> with what the agent was given, and <code>raw_response</code>
+            with what it answered.</p>
+        </div>
         <ul class="legend" aria-label="Legend">
           <li class="prog">Used to calculate progress</li>
         </ul>
-      </div>
 
       <div class="tables">
         <div class="inputs">
@@ -33,7 +150,7 @@
               <span class="l">  `service_name` STRING <span class="cmt">COMMENT 'Which River Shop service the sample describes (foreign key to service_deployments)'</span>,</span>
               <span class="l">  `traffic_count` INT <span class="cmt">COMMENT 'Requests served in that second'</span>,</span>
               <span class="l">  `latency_ms` DOUBLE <span class="cmt">COMMENT 'Mean latency of the requests in that second, in milliseconds; set even when traffic_count is 0'</span>,</span>
-              <span class="l">  `error_count` INT <span class="cmt">COMMENT 'Failed requests in that second; lab 2.2 reads it for web-gateway'</span>,</span>
+              <span class="l">  `error_count` INT <span class="cmt">COMMENT 'Failed requests in that second'</span>,</span>
               <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '1' SECOND</span>
               <span class="l">)</span>
               <span class="l">DISTRIBUTED INTO 1 BUCKETS</span>
@@ -80,7 +197,7 @@
           <header class="ddl-head"><span class="eyebrow">Output</span><h3 id="t-payments_decisions">payments_decisions</h3></header>
           <div class="sql">
             <span class="l">CREATE TABLE IF NOT EXISTS `payments_decisions` (</span>
-            <span class="l prog">  `window_end` TIMESTAMP(3) NOT NULL <span class="cmt">COMMENT 'End of the service_health window the decision was made on'</span>,</span>
+            <span class="l prog">  `window_end` TIMESTAMP(3) NOT NULL <span class="cmt">COMMENT 'End of the 10-second window the decision was made on'</span>,</span>
             <span class="l">  `trigger` STRING NOT NULL <span class="cmt">COMMENT 'LATENCY_HIGH, TRAFFIC_HIGH or TRAFFIC_LOW'</span>,</span>
             <span class="l prog">  `action` STRING <span class="cmt">COMMENT 'ROLLBACK, INVESTIGATE_UPSTREAM or OBSERVE; anything else, null included, is an invalid answer'</span>,</span>
             <span class="l">  `target` STRING <span class="cmt">COMMENT 'Version for a ROLLBACK, otherwise null'</span>,</span>
@@ -102,6 +219,170 @@
           </div>
         </section>
       </div>
+      </section>
+
+      <section class="sec split" aria-labelledby="s-fix">
+        <div class="sec">
+          <header class="sec-head"><h3 id="s-fix">The right fix</h3></header>
+          <div class="prose">
+            <p>Every window that looks off has one right action. Your agent answers with exactly one of these
+              three:</p>
+          </div>
+          <dl class="runbook">
+            <div>
+              <dt>ROLLBACK</dt>
+              <dd>Latency is far above usual while traffic is as usual, and it starts right after a release, with a
+                version before it to return to. A bad release slows payments the moment it goes live, so putting that
+                version back is the fastest fix. Name it in <code>target</code>.</dd>
+            </div>
+            <div>
+              <dt>INVESTIGATE_UPSTREAM</dt>
+              <dd>Traffic is far below usual, whatever changed just before. The requests aren't arriving, so no
+                rollback brings them back: whoever stopped sending has to be found.</dd>
+            </div>
+            <div>
+              <dt>OBSERVE</dt>
+              <dd>Anything else that looks off: more traffic than usual, a latency rise with no release just before
+                it, or a window barely out of range. No fix would help, so keep watching.</dd>
+            </div>
+          </dl>
+        </div>
+
+        <figure class="viz panel frame" aria-labelledby="f-cues">
+          <header class="viz-head"><span class="eyebrow">The cues</span><h4 id="f-cues">What moved, what changed before it, and what it gets</h4></header>
+          <ol class="cues">
+            <li>
+              <p class="quote"><span class="chip">latency far up</span><mark>2.9.5 went live</mark> as the window
+                began, replacing 2.9.4. Traffic is as usual.</p>
+              <span class="to" aria-hidden="true">→</span><span class="act">ROLLBACK</span>
+            </li>
+            <li>
+              <p class="quote"><span class="chip">traffic far down</span><mark>A rollback</mark> went live under a
+                minute before, and latency is as usual.</p>
+              <span class="to" aria-hidden="true">→</span><span class="act">INVESTIGATE_UPSTREAM</span>
+            </li>
+            <li>
+              <p class="quote"><span class="chip">traffic a bit up</span>A few more requests than usual, and
+                <mark>nothing far out of range</mark>.</p>
+              <span class="to" aria-hidden="true">→</span><span class="act">OBSERVE</span>
+            </li>
+            <li>
+              <p class="quote"><span class="chip">latency far up</span>The last release <mark>went live long
+                before</mark>, and nothing has changed since.</p>
+              <span class="to" aria-hidden="true">→</span><span class="act">OBSERVE</span>
+            </li>
+          </ol>
+          <figcaption>Invented windows. Which number moved, and what changed just before, pick the action.</figcaption>
+        </figure>
+      </section>
+
+      <section class="sec" aria-labelledby="s-score">
+        <header class="sec-head"><h3 id="s-score">How you're scored</h3></header>
+        <div class="prose">
+          <p>Every anomaly counts once. It's matched to your first row whose window overlaps it, with
+            <code>window_end</code> read as the end of a 10-second window. Your score shows on the ops wall as it
+            changes, and in the <code>progress</code> table.</p>
+        </div>
+        <ul class="outcomes">
+          <li class="panel"><strong>✅ Correct</strong><span>Your first row on the anomaly has its fix:
+            <code>ROLLBACK</code> for a bad release, <code>INVESTIGATE_UPSTREAM</code> for a drop in traffic.</span></li>
+          <li class="panel"><strong>❌ Wrong action</strong><span>That row has another action, or one that didn't
+            parse.</span></li>
+          <li class="panel"><strong>❔ Unanswered</strong><span>No row's window overlaps the anomaly.</span></li>
+          <li class="panel"><strong>🚨 False alarm</strong><span>A <code>ROLLBACK</code> or
+            <code>INVESTIGATE_UPSTREAM</code> on a window that overlaps no anomaly.</span></li>
+        </ul>
+        <div class="prose">
+          <p>Only your first row on an anomaly counts; later ones count nowhere. The score doesn't time you: it reads
+            <code>window_end</code>, not the clock, so a late answer, or a replay, still counts.</p>
+        </div>
+      </section>
+
+      <section class="sec" aria-labelledby="s-normal">
+        <header class="sec-head"><h3 id="s-normal">Learn what normal is</h3><span class="tag">Unscored</span></header>
+        <div class="prose">
+          <p>Payments' normal moves: it's busier at lunch and in December, and slower for a while after a dependency
+            moves. A line you fix today is wrong next month. So whatever judges a window unusual should learn it from
+            payments' own recent history, not from a number you picked.</p>
+          <p>The score doesn't check how you decide. Today's traffic is steady enough that a fixed line would score;
+            it just wouldn't last.</p>
+        </div>
+      </section>
+
+      <section class="sec" aria-labelledby="s-edges">
+        <header class="sec-head"><h3 id="s-edges">Edge cases</h3></header>
+        <div class="prose">
+          <p>Invented moments, each one a trap your design has to handle.</p>
+          <ul>
+            <li><strong>A bad release.</strong> 2.9.5 replaces 2.9.4, and from that moment latency is far above usual
+              while traffic stays as usual. → <strong>A row: <code>ROLLBACK</code>, target 2.9.4</strong>, on the
+              first window after it went live. A bad release shows at once, and your first row on it is the one that
+              counts.</li>
+            <li><strong>A drop right after a rollback.</strong> Under a minute after a rollback, traffic falls to a
+              fraction of usual while latency stays put. → <strong>A row: <code>INVESTIGATE_UPSTREAM</code>.</strong>
+              The recent change is in sight but isn't the cause, and rolling back the rollback would bring the bad
+              release back.</li>
+            <li><strong>Busy after a drop.</strong> Traffic comes back a little above usual for a window. →
+              <strong>No fix.</strong> More requests than usual never needs one at River Shop.</li>
+            <li><strong>Barely out of range.</strong> Latency just over the top of its usual range, with no release in
+              sight. → <strong>No fix.</strong> Barely out isn't far out.</li>
+            <li><strong>The echo.</strong> In the window after an anomaly, your detector flags payments, though it's
+              back to usual. → <strong>No fix.</strong> Something that learns from history has just learned from the
+              anomaly too.</li>
+            <li><strong>The window your fix lands in.</strong> Your <code>ROLLBACK</code> lands late in the next
+              window, so that window is still slow. → <strong>No second fix.</strong> Its last change is your
+              rollback.</li>
+            <li><strong>Before your detector has learned.</strong> An anomaly comes while your detector is still
+              warming up, with no verdict yet. → <strong>Unanswered.</strong> How much history does your design learn
+              from, and where does it start reading?</li>
+            <li><strong>The agent's call fails.</strong> On an anomaly's first window, the call fails and the row's
+              action is null. → <strong>Wrong action</strong>, and a row on a later window won't change the score.
+              Should your pipeline try again on the next window? On the wall, a later right fix still ends the
+              anomaly.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="sec split" aria-labelledby="s-given">
+        <div class="sec">
+          <header class="sec-head"><h3 id="s-given">What you're given</h3></header>
+          <div class="prose">
+            <ul>
+              <li><code>service_metrics</code>: a sample every second for web-gateway and payments: requests,
+                failed requests and latency.</li>
+              <li><code>service_deployments</code>: each service's live version and the one before it, updated on
+                every release and rollback, and sent again unchanged every few seconds.</li>
+              <li><code>payments_decisions</code>: created for you, empty until you write to it.</li>
+              <li><code>llm_textgen_model</code>: the model your agents use, in <code>USING MODEL</code>. There's
+                no model to create.</li>
+              <li>No tools: your agent decides, and the platform carries out a <code>ROLLBACK</code> or an
+                <code>INVESTIGATE_UPSTREAM</code>.</li>
+            </ul>
+          </div>
+        </div>
+        <div class="sec">
+          <header class="sec-head"><h3 id="s-rules">House rules</h3></header>
+          <div class="prose">
+            <ul>
+              <li>The <code>action</code> in <code>payments_decisions</code> is always an agent's answer: the INSERT
+                into it calls <code>AI_RUN_AGENT</code>. Everything before that INSERT is yours.</li>
+              <li><code>window_end</code> is the end of the 10-second window the decision is about, and
+                <code>target</code> the version a <code>ROLLBACK</code> returns to, null otherwise.</li>
+              <li><code>trigger</code> is what was out of range: <code>LATENCY_HIGH</code>, <code>TRAFFIC_LOW</code>
+                or <code>TRAFFIC_HIGH</code>. The platform carries out a fix only when its trigger matches what
+                happened.</li>
+              <li>Fill <code>agent_input</code> with the JSON you gave the agent and <code>raw_response</code> with
+                what it answered, so that <code>uv run debug-agent --use-case payments</code> can show you your wrong
+                decisions.</li>
+              <li>Start the name of every table you create with <code>team-payments-</code>.</li>
+              <li>The patterns for this use case are on the <a href="hints.html#payments">hints page</a>.</li>
+              <li>To start over, stop your statements, then run
+                <code>uv run reset --use-case payments --prefix team-payments</code>. It takes back your decisions and
+                empties your own tables. It doesn't stop statements or drop your agents.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 </body>

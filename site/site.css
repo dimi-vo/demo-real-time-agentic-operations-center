@@ -30,6 +30,7 @@
   --accent: #F5B544;      /* the output columns the progress statement reads */
   --blue: #8FB8FF;        /* the columns that travel from the input to the output */
   --green: #5AD08A;
+  --crit: #FF6B6B;        /* the "Don't" side of a hint's comparison, as the wall's critical red */
   --corner: #5C626C;      /* the "+" corner marks */
   --dots: #171A1F;        /* the page's dot grid */
   --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
@@ -62,6 +63,9 @@ a { color: inherit; }
 .top .logo { width: 28px; height: 28px; flex: none; }
 .top h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
 .top h1 a { text-decoration: none; }
+/* The header's link to the hints, at the right, as the wall's "Data flow" link */
+.top .nav-link { margin-left: auto; font-size: 13px; font-weight: 500; color: var(--text-2); text-decoration: none; }
+.top .nav-link:hover { color: var(--text); }
 
 .eyebrow {
   font-family: var(--mono); font-size: 11px; font-weight: 500;
@@ -127,9 +131,146 @@ a { color: inherit; }
 .sql .l { display: block; white-space: pre-wrap; padding-left: 4ch; text-indent: -4ch; }
 .sql .cmt { color: var(--text-2); }
 .sql .travel { color: var(--blue); font-weight: 600; }
-/* A column the progress statement reads: an amber tint and bar on its whole line, so a name that
-   also travels keeps its blue */
-.sql .prog {
+/* A column the progress statement reads, or the lines a hint is about: an amber tint and bar on
+   the whole line, so a name that also travels keeps its blue */
+.sql .prog, .sql .key {
   background: rgb(245 181 68 / 0.13); box-shadow: inset 2px 0 0 var(--accent);
   border-radius: 2px; margin-left: -6px; padding-left: calc(4ch + 6px);
+}
+
+/* The hints page: the use-case filter, as the wall's text-size control, then a panel per hint */
+.intro { margin: 0; max-width: 80ch; line-height: 1.6; color: var(--text-2); }
+.filter { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 6px; }
+.filter-label { font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-3); }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button {
+  font: inherit; font-size: 12px; font-weight: 500; color: var(--text-2);
+  background: none; border: 0; padding: 4px 11px; cursor: pointer;
+}
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button:hover { color: var(--text); background: var(--raised); }
+.seg button:focus-visible { outline: 1px solid var(--green); outline-offset: -1px; }
+.seg button[aria-pressed="true"] { color: var(--green); background: rgb(90 208 138 / 0.12); }
+
+.hints { display: flex; flex-direction: column; gap: 28px; }
+.hint { display: flex; flex-direction: column; gap: 14px; padding: 18px 22px 20px; }
+.hint[hidden] { display: none; }
+.hint-head { display: flex; flex-direction: column; gap: 4px; }
+.hint-head h3 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+.hint .sql {
+  font-size: 12px; padding: 12px 14px;
+  background: var(--bg); border: 1px solid var(--hairline); border-radius: 4px;
+}
+/* A Don't and a Do statement side by side; a narrow screen stacks them, the Don't first */
+.compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.compare-col { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.compare-label { font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; }
+.compare .dont .compare-label { color: var(--crit); }
+.compare .do .compare-label { color: var(--green); }
+.compare .dont .sql { border-top: 2px solid var(--crit); }
+.compare .do .sql { border-top: 2px solid var(--green); }
+.compare-col > .sql { flex: 1; }
+@media (max-width: 1000px) { .compare { grid-template-columns: minmax(0, 1fr); } }
+.prose { max-width: 80ch; display: flex; flex-direction: column; gap: 10px; line-height: 1.6; }
+.prose p { margin: 0; }
+.prose code, .intro code {
+  font-family: var(--mono); font-size: 0.9em;
+  padding: 1px 4px; border-radius: 3px; background: var(--raised);
+}
+
+/* A use-case page's brief (D-100): the sections around the CREATE statements, its diagrams and its
+   edge cases. No SQL here beyond the statements; the patterns live on the hints page. */
+.sec { display: flex; flex-direction: column; gap: 14px; }
+.sec-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+.sec-head h3 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+.tag {
+  font-family: var(--mono); font-size: 10px; font-weight: 500; letter-spacing: 0.12em;
+  text-transform: uppercase; color: var(--text-2);
+  border: 1px solid var(--line); border-radius: 3px; padding: 1px 6px;
+}
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+@media (max-width: 1000px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.prose ul, .prose ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.prose a { color: var(--blue); text-decoration-color: rgb(143 184 255 / 0.4); text-underline-offset: 2px; }
+.prose a:hover { text-decoration-color: var(--blue); }
+
+/* A diagram or chart: a panel with a head, the drawing, a caption */
+.viz { margin: 0; padding: 16px 18px 14px; display: flex; flex-direction: column; gap: 12px; }
+.viz-head { display: flex; flex-direction: column; gap: 2px; }
+.viz-head .eyebrow { font-size: 10px; }
+.viz-head h4 { margin: 0; font-size: 14px; font-weight: 600; }
+.viz svg { display: block; width: 100%; height: auto; }
+.viz figcaption { font-size: 12px; line-height: 1.5; color: var(--text-2); max-width: 80ch; }
+.viz .legend { gap: 14px; }
+.legend .outage::before, .legend .breach::before { background: #E76624; }
+.legend .calm::before, .legend .under::before { background: #626A75; }
+.legend .second::before { width: 12px; height: 2px; border-radius: 1px; background: var(--text); }
+.legend .band::before { background: rgb(139 145 155 / 0.45); }
+
+/* SVG marks, styled here so they take the page's colors */
+.d-box { fill: var(--bg); stroke: var(--line); }
+.d-agent { fill: rgb(90 208 138 / 0.08); stroke: var(--green); }
+.d-yours { fill: none; stroke: var(--corner); stroke-dasharray: 5 5; }
+.d-arrow { stroke: var(--corner); stroke-width: 1.5; }
+.d-arrow.dashed { stroke-dasharray: 4 4; }
+.d-head { fill: var(--corner); }
+.d-name { fill: var(--text); font-family: var(--mono); font-size: 13px; font-weight: 600; }
+.d-label { fill: var(--text-2); font-size: 13px; }
+.d-eyebrow { fill: var(--green); font-family: var(--mono); font-size: 10px; font-weight: 500; letter-spacing: 0.12em; }
+.d-eyebrow.quiet { fill: var(--text-2); }
+.d-axis { stroke: var(--line); }
+.d-outage, .d-breach { fill: #E76624; }
+.d-calm, .d-under { fill: #626A75; }
+.d-second { fill: none; stroke: var(--text); stroke-width: 1.5; stroke-linejoin: round; }
+.d-limit { stroke: var(--text-2); stroke-dasharray: 4 3; }
+.d-mark { stroke: var(--corner); stroke-dasharray: 2 3; }
+.d-note { fill: var(--text-2); font-size: 12px; }
+.d-band { fill: rgb(139 145 155 / 0.24); }
+.d-out { fill: #E76624; stroke: var(--surface); stroke-width: 2; }
+.d-in-outage { fill: var(--bg); font-size: 12px; font-weight: 600; }
+.d-in-calm { fill: var(--text); font-size: 12px; font-weight: 500; }
+
+/* The runbook: an action in an amber box, then what points to it */
+.runbook { margin: 0; display: flex; flex-direction: column; gap: 16px; }
+.runbook div { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.runbook dt, .act { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--text); }
+.runbook dt {
+  padding: 3px 8px; color: var(--accent);
+  background: rgb(245 181 68 / 0.1); border: 1px solid rgb(245 181 68 / 0.45); border-radius: 4px;
+}
+.runbook dd { margin: 0; line-height: 1.6; color: var(--text); }
+
+/* Invented tickets and the action each one's words point to */
+.cues { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.cues li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto 22ch; gap: 12px; align-items: center;
+  padding: 10px 12px; background: var(--bg); border: 1px solid var(--hairline); border-radius: 4px;
+}
+.cues .quote { margin: 0; font-size: 13px; line-height: 1.5; }
+.cues mark { background: none; color: inherit; text-decoration: underline 1.5px var(--green); text-underline-offset: 3px; }
+.cues .to { font-family: var(--mono); color: var(--corner); }
+.cues .none .quote, .cues .none .act { color: var(--text-3); font-weight: 500; }
+.chip {
+  display: inline-block; margin-right: 6px; padding: 0 5px; border: 1px solid var(--line); border-radius: 3px;
+  font-family: var(--mono); font-size: 10.5px; color: var(--text-2); vertical-align: 1px;
+}
+@media (max-width: 640px) {
+  .cues li { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .cues .to { display: none; }
+}
+
+/* An outside agent's contract: what it takes and what it answers, one JSON line each */
+.contract { display: flex; flex-direction: column; gap: 8px; }
+.contract-label { font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-2); }
+.contract .sql { padding: 10px 12px; background: var(--bg); border: 1px solid var(--hairline); border-radius: 4px; font-size: 11.5px; }
+.contract .sql + .contract-label { margin-top: 6px; }
+
+/* The score's four outcomes, with debug-agent's icons */
+.outcomes { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+.outcomes li { padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; line-height: 1.5; }
+.outcomes strong { font-size: 13px; }
+.outcomes span { font-size: 13px; color: var(--text-2); }
+
+.outcomes code, .runbook code {
+  font-family: var(--mono); font-size: 0.9em; padding: 1px 4px; border-radius: 3px; background: var(--raised);
 }

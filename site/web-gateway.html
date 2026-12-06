@@ -12,16 +12,130 @@
     <header class="top">
       <img class="logo" src="confluent-mark.svg" alt="Confluent" />
       <h1><a href="index.html">Real Time Agentic Operations Center</a></h1>
+      <a class="nav-link" href="hints.html#web-gateway">Hints</a>
     </header>
 
     <main class="stack">
       <div class="page-head">
         <a class="back" href="index.html">← All use cases</a>
         <h2>web-gateway</h2>
+      </div>
+
+      <section class="sec split" aria-labelledby="s-story">
+        <div class="sec">
+          <header class="sec-head"><h3 id="s-story">The story</h3></header>
+          <div class="prose">
+            <p>Agents write code, and releases ship many times an hour. Most are fine. A bad one breaks things the
+              moment it goes live, and the fastest fix is to put back the version before it. But errors also rise for
+              reasons a rollback won't fix. Telling the two apart takes context, and that's where agents come in.</p>
+            <p>At River Shop, every request passes through web-gateway, and it's released many times an hour. Its
+              errors come and go between releases. The team's line is the breach: a quarter or more of web-gateway's
+              requests failing in a 10-second window, counted from the clock's 10-second marks. Under that line is
+              noise, however it looks second by second.</p>
+            <p>You run the release automation: every bad release is rolled back, and nothing else is. A
+              <code>ROLLBACK</code> that lands while the bad release is still live is carried out at once, and you'll
+              see it on the ops wall.</p>
+          </div>
+        </div>
+
+        <figure class="viz panel frame" aria-labelledby="f-errors">
+          <header class="viz-head"><span class="eyebrow">The errors</span><h4 id="f-errors">Seconds against windows</h4></header>
+          <ul class="legend" aria-label="Legend">
+            <li class="second">Each second</li>
+            <li class="breach">A window in breach</li>
+            <li class="under">A window under the line</li>
+          </ul>
+          <svg viewBox="0 0 560 196" role="img" aria-labelledby="f-errors f-errors-desc">
+            <desc id="f-errors-desc">A line of the share of web-gateway's requests failing each second, over nine
+              10-second windows drawn as bars behind it, with the breach line across. Release 5.2.1 goes live and the
+              line jumps over the breach line at once; the two windows that follow are in breach. A rollback brings
+              the line back down, and the window it falls in stays under the breach line. Later, a burst of two
+              seconds shoots far over the breach line, but its window stays under it.</desc>
+            <rect class="d-under" x="11" y="178" width="58" height="2"><title>A window under the line</title></rect>
+            <path class="d-breach" d="M71,180 V115.3 A4,4 0 0 1 75,111.3 H125 A4,4 0 0 1 129,115.3 V180 Z"><title>A window in breach, right after release 5.2.1</title></path>
+            <path class="d-breach" d="M131,180 V115.3 A4,4 0 0 1 135,111.3 H185 A4,4 0 0 1 189,115.3 V180 Z"><title>A window in breach</title></path>
+            <path class="d-under" d="M191,180 V169.8 A4,4 0 0 1 195,165.8 H245 A4,4 0 0 1 249,169.8 V180 Z"><title>A window under the line: the rollback came early in it</title></path>
+            <rect class="d-under" x="251" y="178" width="58" height="2"><title>A window under the line</title></rect>
+            <rect class="d-under" x="311" y="178" width="58" height="2"><title>A window under the line</title></rect>
+            <rect class="d-under" x="371" y="178" width="58" height="2"><title>A window under the line</title></rect>
+            <path class="d-under" d="M431,180 V160.8 A4,4 0 0 1 435,156.8 H485 A4,4 0 0 1 489,160.8 V180 Z"><title>A window under the line, burst and all</title></path>
+            <rect class="d-under" x="491" y="178" width="58" height="2"><title>A window under the line</title></rect>
+            <line class="d-axis" x1="10" y1="180" x2="550" y2="180" />
+            <line class="d-mark" x1="70" y1="32" x2="70" y2="180" />
+            <text class="d-note" x="75" y="26">release 5.2.1</text>
+            <line class="d-mark" x1="202" y1="32" x2="202" y2="180" />
+            <text class="d-note" x="207" y="26">rollback</text>
+            <line class="d-limit" x1="10" y1="137.5" x2="550" y2="137.5" />
+            <text class="d-note" x="550" y="131" text-anchor="end">breach line</text>
+            <polyline class="d-second" points="13,179.2 19,179.7 25,178.5 31,179.8 37,178.6 43,179.2 49,179.8 55,178.8 61,179.8 67,179.0 73,110.3 79,115.4 85,106.9 91,113.7 97,108.6 103,112.0 109,117.1 115,110.3 121,105.2 127,113.7 133,112.0 139,108.6 145,115.4 151,110.3 157,113.7 163,106.9 169,112.0 175,115.4 181,108.6 187,110.3 193,113.7 199,112.0 205,179.8 211,179.8 217,179.0 223,178.0 229,179.7 235,179.5 241,178.5 247,177.8 253,178.6 259,179.0 265,177.6 271,179.8 277,178.0 283,179.3 289,179.7 295,179.7 301,179.3 307,178.1 313,179.5 319,178.6 325,178.5 331,179.2 337,178.6 343,179.8 349,179.8 355,179.5 361,178.3 367,179.0 373,179.3 379,178.6 385,179.0 391,179.3 397,178.1 403,178.3 409,179.5 415,178.6 421,178.8 427,178.0 433,178.3 439,179.3 445,177.6 451,54.2 457,83.1 463,179.7 469,179.0 475,178.1 481,179.7 487,178.8 493,179.8 499,178.5 505,178.1 511,178.6 517,178.0 523,179.3 529,178.3 535,178.6 541,178.6 547,179.0" />
+            <text class="d-note" x="454" y="44" text-anchor="middle">a burst</text>
+          </svg>
+          <figcaption>Invented: web-gateway over a minute and a half. The line is the share of requests failing each
+            second, and a bar is a 10-second window on the clock. The bad release breaches at once. The burst crosses
+            the line too, but its window stays under: it isn't a breach.</figcaption>
+        </figure>
+      </section>
+
+      <section class="sec" aria-labelledby="s-job">
+        <header class="sec-head"><h3 id="s-job">Your job</h3></header>
+        <div class="prose">
+          <p>Write a row into <code>web_gateway_decisions</code> for every breach, with the action it needs:
+            <code>ROLLBACK</code> or <code>OBSERVE</code>. An agent picks that action. What sits between the tables is
+            yours to design.</p>
+        </div>
+        <figure class="viz panel frame" aria-labelledby="f-job">
+          <h4 id="f-job" hidden>From service_metrics and service_deployments to web_gateway_decisions</h4>
+          <svg viewBox="0 0 960 200" role="img" aria-labelledby="f-job f-job-desc">
+            <desc id="f-job-desc">service_metrics and service_deployments flow into a dashed box, your design, which
+              holds any filters, tables and agents you need. Inside it, the last step is always an agent, which picks
+              the action and writes web_gateway_decisions. A dashed arrow runs from web_gateway_decisions back to
+              service_deployments: the platform carries out a ROLLBACK, which changes web-gateway's live
+              version.</desc>
+            <defs>
+              <marker id="head" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+                <path class="d-head" d="M0,0 L8,4 L0,8 Z" />
+              </marker>
+            </defs>
+            <rect class="d-box" x="1" y="22" width="184" height="52" rx="4" />
+            <text class="d-eyebrow" x="16" y="42">INPUT</text>
+            <text class="d-name" x="16" y="64">service_metrics</text>
+            <line class="d-arrow" x1="185" y1="48" x2="221" y2="48" marker-end="url(#head)" />
+            <rect class="d-box" x="1" y="96" width="184" height="52" rx="4" />
+            <text class="d-eyebrow" x="16" y="116">INPUT</text>
+            <text class="d-name" x="16" y="138">service_deployments</text>
+            <line class="d-arrow" x1="185" y1="122" x2="221" y2="122" marker-end="url(#head)" />
+            <rect class="d-yours" x="225" y="14" width="480" height="142" rx="6" />
+            <text class="d-eyebrow quiet" x="241" y="36">YOUR DESIGN</text>
+            <text class="d-label" x="362" y="80" text-anchor="middle">filters, tables, agents:</text>
+            <text class="d-label" x="362" y="100" text-anchor="middle">as many as you need</text>
+            <line class="d-arrow" x1="491" y1="85" x2="531" y2="85" marker-end="url(#head)" />
+            <rect class="d-agent" x="535" y="55" width="150" height="60" rx="4" />
+            <text class="d-eyebrow" x="550" y="77">ALWAYS LAST</text>
+            <text class="d-name" x="550" y="100">an agent</text>
+            <text class="d-label" x="610" y="140" text-anchor="middle">picks the action</text>
+            <line class="d-arrow" x1="685" y1="85" x2="737" y2="85" marker-end="url(#head)" />
+            <rect class="d-box" x="741" y="55" width="218" height="60" rx="4" />
+            <text class="d-eyebrow" x="756" y="77">OUTPUT</text>
+            <text class="d-name" x="756" y="100">web_gateway_decisions</text>
+            <path class="d-arrow dashed" d="M850,115 V188 H93 V152" fill="none" marker-end="url(#head)" />
+            <text class="d-label" x="470" y="180" text-anchor="middle">the platform carries out a ROLLBACK</text>
+          </svg>
+        </figure>
+      </section>
+
+      <section class="sec" aria-labelledby="s-tables">
+        <header class="sec-head"><h3 id="s-tables">Input and output</h3></header>
+        <div class="prose">
+          <p><code>service_metrics</code> holds a sample a second for each of web-gateway and payments.
+            <code>service_deployments</code> holds each service's live version and the one before it.
+            <code>web_gateway_decisions</code> is created for you and starts empty. The INSERT that writes it fills
+            <code>window_end</code> with the end of the 10-second window the decision is about, <code>action</code>,
+            <code>target</code> and <code>reason</code> from the agent's answer, <code>agent_input</code> with what
+            the agent was given, and <code>raw_response</code> with what it answered.</p>
+        </div>
         <ul class="legend" aria-label="Legend">
           <li class="prog">Used to calculate progress</li>
         </ul>
-      </div>
 
       <div class="tables">
         <div class="inputs">
@@ -33,7 +147,7 @@
               <span class="l">  `service_name` STRING <span class="cmt">COMMENT 'Which River Shop service the sample describes (foreign key to service_deployments)'</span>,</span>
               <span class="l">  `traffic_count` INT <span class="cmt">COMMENT 'Requests served in that second'</span>,</span>
               <span class="l">  `latency_ms` DOUBLE <span class="cmt">COMMENT 'Mean latency of the requests in that second, in milliseconds; set even when traffic_count is 0'</span>,</span>
-              <span class="l">  `error_count` INT <span class="cmt">COMMENT 'Failed requests in that second; lab 2.2 reads it for web-gateway'</span>,</span>
+              <span class="l">  `error_count` INT <span class="cmt">COMMENT 'Failed requests in that second'</span>,</span>
               <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '1' SECOND</span>
               <span class="l">)</span>
               <span class="l">DISTRIBUTED INTO 1 BUCKETS</span>
@@ -80,7 +194,7 @@
           <header class="ddl-head"><span class="eyebrow">Output</span><h3 id="t-web_gateway_decisions">web_gateway_decisions</h3></header>
           <div class="sql">
             <span class="l">CREATE TABLE IF NOT EXISTS `web_gateway_decisions` (</span>
-            <span class="l prog">  `window_end` TIMESTAMP(3) NOT NULL <span class="cmt">COMMENT 'End of the service_error_rate window the decision was made on'</span>,</span>
+            <span class="l prog">  `window_end` TIMESTAMP(3) NOT NULL <span class="cmt">COMMENT 'End of the 10-second window the decision was made on'</span>,</span>
             <span class="l prog">  `action` STRING <span class="cmt">COMMENT 'ROLLBACK or OBSERVE; anything else, null included, is an invalid answer'</span>,</span>
             <span class="l">  `target` STRING <span class="cmt">COMMENT 'Version for a ROLLBACK, otherwise null'</span>,</span>
             <span class="l">  `reason` STRING <span class="cmt">COMMENT 'The agent explanation, one or two sentences'</span>,</span>
@@ -101,6 +215,160 @@
           </div>
         </section>
       </div>
+      </section>
+
+      <section class="sec split" aria-labelledby="s-fix">
+        <div class="sec">
+          <header class="sec-head"><h3 id="s-fix">The right fix</h3></header>
+          <div class="prose">
+            <p>Every breach has one right action. Your agent answers with exactly one of these two:</p>
+          </div>
+          <dl class="runbook">
+            <div>
+              <dt>ROLLBACK</dt>
+              <dd>The breach starts right after a release, and there's a version before it to return to. A bad
+                release breaks web-gateway the moment it goes live, so putting that version back is the fastest fix.
+                Name it in <code>target</code>.</dd>
+            </div>
+            <div>
+              <dt>OBSERVE</dt>
+              <dd>Any other breach: nothing was released just before it, or there's nothing to return to. A
+                rollback wouldn't fix it, so keep watching.</dd>
+            </div>
+          </dl>
+        </div>
+
+        <figure class="viz panel frame" aria-labelledby="f-cues">
+          <header class="viz-head"><span class="eyebrow">The cues</span><h4 id="f-cues">What changed before the breach, and what it gets</h4></header>
+          <ol class="cues">
+            <li>
+              <p class="quote"><span class="chip">1 in 3 failing</span><mark>5.2.1 went live</mark> as the window
+                began, replacing 5.2.0.</p>
+              <span class="to" aria-hidden="true">→</span><span class="act">ROLLBACK</span>
+            </li>
+            <li>
+              <p class="quote"><span class="chip">1 in 3 failing</span>The last release <mark>went live long
+                before</mark>, and nothing has changed since.</p>
+              <span class="to" aria-hidden="true">→</span><span class="act">OBSERVE</span>
+            </li>
+            <li>
+              <p class="quote"><span class="chip">1 in 3 failing</span><mark>A rollback</mark> from 5.2.1 to 5.2.0
+                went live near the window's end.</p>
+              <span class="to" aria-hidden="true">→</span><span class="act">OBSERVE</span>
+            </li>
+            <li>
+              <p class="quote"><span class="chip">1 in 3 failing</span>web-gateway still runs <mark>the version it
+                started with</mark>: there's nothing to return to.</p>
+              <span class="to" aria-hidden="true">→</span><span class="act">OBSERVE</span>
+            </li>
+          </ol>
+          <figcaption>Invented breaches, each with a third of requests failing. What changed just before picks the
+            action; how bad it is doesn't.</figcaption>
+        </figure>
+      </section>
+
+      <section class="sec" aria-labelledby="s-score">
+        <header class="sec-head"><h3 id="s-score">How you're scored</h3></header>
+        <div class="prose">
+          <p>Every bad release counts once. It's matched to your first row whose window overlaps it, with
+            <code>window_end</code> read as the end of a 10-second window. Your score shows on the ops wall as it
+            changes, and in the <code>progress</code> table.</p>
+        </div>
+        <ul class="outcomes">
+          <li class="panel"><strong>✅ Correct</strong><span>Your first row on the bad release says
+            <code>ROLLBACK</code>.</span></li>
+          <li class="panel"><strong>❌ Wrong action</strong><span>That row says something else, or its answer didn't
+            parse.</span></li>
+          <li class="panel"><strong>❔ Unanswered</strong><span>No row's window overlaps the bad release.</span></li>
+          <li class="panel"><strong>🚨 False alarm</strong><span>A <code>ROLLBACK</code> on a window that overlaps no
+            bad release.</span></li>
+        </ul>
+        <div class="prose">
+          <p>Only your first row on a bad release counts; later ones count nowhere. The score doesn't time you: it
+            reads <code>window_end</code>, not the clock, so a late answer, or a replay, still counts.</p>
+        </div>
+      </section>
+
+      <section class="sec" aria-labelledby="s-speed">
+        <header class="sec-head"><h3 id="s-speed">Roll back before on-call does</h3><span class="tag">Unscored</span></header>
+        <div class="prose">
+          <p>Every second a bad release stays live, a share of web-gateway's requests fail. If your
+            <code>ROLLBACK</code> lands while it's still live, the platform rolls web-gateway back at once. If it
+            comes later, on-call has already rolled back by hand, and yours changes nothing. The ops wall shows each
+            rollback, and the answer behind it when it was yours.</p>
+          <p>The score doesn't time you. Speed is what makes the rollback worth having: what your statements wait
+            for before they write, and how long your agents take to answer, add up.</p>
+        </div>
+      </section>
+
+      <section class="sec" aria-labelledby="s-edges">
+        <header class="sec-head"><h3 id="s-edges">Edge cases</h3></header>
+        <div class="prose">
+          <p>Invented moments, each one a trap your design has to handle.</p>
+          <ul>
+            <li><strong>A bad release.</strong> 5.2.1 replaces 5.2.0, and from that moment a third of requests fail.
+              → <strong>A row: <code>ROLLBACK</code>, target 5.2.0</strong>, on the first window after it went live.
+              A bad release breaks web-gateway at once, and your first row on it is the one that counts.</li>
+            <li><strong>A good release.</strong> 5.2.2 goes live and the errors stay where they were. → <strong>No
+              <code>ROLLBACK</code>.</strong> Nothing's wrong, so a rollback would be a false alarm.</li>
+            <li><strong>A two-second burst.</strong> A minute after a release, most requests fail for two seconds,
+              and the rest of the window is clean. → <strong>No <code>ROLLBACK</code>.</strong> Over its window, it's
+              under the line: not a breach.</li>
+            <li><strong>A burst across a 10-second mark.</strong> Six seconds of heavy failures, three on each side
+              of a mark. → <strong>No <code>ROLLBACK</code>.</strong> Each window stays under the line, though a
+              window shifted by a few seconds would have breached. The breach counts windows on the clock.</li>
+            <li><strong>Raised errors, under the line.</strong> For half a minute, far more requests fail than usual,
+              but every window stays under the line. → <strong>No <code>ROLLBACK</code>.</strong> High isn't a
+              breach.</li>
+            <li><strong>The window your rollback lands in.</strong> Your <code>ROLLBACK</code> lands late in the next
+              window, so that window still breaches. → <strong>No second <code>ROLLBACK</code>.</strong> Its last
+              change is your rollback, and undoing it brings the bad release back.</li>
+            <li><strong>Nothing to return to.</strong> web-gateway breaches while it still runs the version it
+              started with. → <strong>A row: <code>OBSERVE</code>.</strong> There's no version before it.</li>
+            <li><strong>The agent's call fails.</strong> On a bad release's first window, the call fails and the
+              row's action is null. → <strong>Wrong action</strong>, and a row on a later window won't change the
+              score. Should your pipeline try again on the next window? On the wall, a later <code>ROLLBACK</code>
+              still ends the bad release.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="sec split" aria-labelledby="s-given">
+        <div class="sec">
+          <header class="sec-head"><h3 id="s-given">What you're given</h3></header>
+          <div class="prose">
+            <ul>
+              <li><code>service_metrics</code>: a sample every second for web-gateway and payments: requests,
+                failed requests and latency.</li>
+              <li><code>service_deployments</code>: each service's live version and the one before it, updated on
+                every release and rollback, and sent again unchanged every few seconds.</li>
+              <li><code>web_gateway_decisions</code>: created for you, empty until you write to it.</li>
+              <li><code>llm_textgen_model</code>: the model your agents use, in <code>USING MODEL</code>. There's
+                no model to create.</li>
+              <li>No tools: your agent decides, and the platform carries out a <code>ROLLBACK</code>.</li>
+            </ul>
+          </div>
+        </div>
+        <div class="sec">
+          <header class="sec-head"><h3 id="s-rules">House rules</h3></header>
+          <div class="prose">
+            <ul>
+              <li>The <code>action</code> in <code>web_gateway_decisions</code> is always an agent's answer: the
+                INSERT into it calls <code>AI_RUN_AGENT</code>. Everything before that INSERT is yours.</li>
+              <li><code>window_end</code> is the end of the 10-second window the decision is about, and
+                <code>target</code> the version a <code>ROLLBACK</code> returns to, null otherwise.</li>
+              <li>Fill <code>agent_input</code> with the JSON you gave the agent and <code>raw_response</code> with
+                what it answered, so that <code>uv run debug-agent --use-case web-gateway</code> can show you your
+                wrong decisions.</li>
+              <li>Start the name of every table you create with <code>team-web-gateway-</code>.</li>
+              <li>The patterns for this use case are on the <a href="hints.html#web-gateway">hints page</a>.</li>
+              <li>To start over, stop your statements, then run
+                <code>uv run reset --use-case web-gateway --prefix team-web-gateway</code>. It takes back your
+                decisions and empties your own tables. It doesn't stop statements or drop your agents.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 </body>

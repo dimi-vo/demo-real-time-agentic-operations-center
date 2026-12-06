@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS `cve_scans` (
   `package` STRING COMMENT 'The vulnerable package, e.g. urllib3',
   `installed_version` STRING COMMENT 'The version the repository has',
   `fixed_version` STRING COMMENT 'The first version without the vulnerability',
-  `cvss_score` DOUBLE COMMENT 'CVSS score, 0.0 to 10.0 with one decimal; critical at 9.0 or more (lab 6.1)',
+  `cvss_score` DOUBLE COMMENT 'CVSS score, 0.0 to 10.0 with one decimal; critical at 9.0 or more',
   `finding` STRING COMMENT 'What the scanner said: where the package sits and whether the vulnerable code is used',
   WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
 )

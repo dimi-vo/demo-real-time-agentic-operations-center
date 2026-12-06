@@ -12,17 +12,110 @@
     <header class="top">
       <img class="logo" src="confluent-mark.svg" alt="Confluent" />
       <h1><a href="index.html">Real Time Agentic Operations Center</a></h1>
+      <a class="nav-link" href="hints.html#checkout">Hints</a>
     </header>
 
     <main class="stack">
       <div class="page-head">
         <a class="back" href="index.html">← All use cases</a>
         <h2>checkout</h2>
+      </div>
+
+      <section class="sec split" aria-labelledby="s-story">
+        <div class="sec">
+          <header class="sec-head"><h3 id="s-story">The story</h3></header>
+          <div class="prose">
+            <p>River Shop is an online store. Its checkout service sends no metrics: you hear about its
+              problems from customers and staff, through support tickets filed in Zendesk and ServiceNow, a
+              few every minute.</p>
+            <p>Whoever files a ticket sets its priority, and they aren't good at it. An angry customer with a
+              broken discount code files a P1, and a polite one reporting that nobody can pay files a P3.</p>
+            <p>A real outage is a ticket that reports many customers can't complete checkout or pay, right
+              now. One customer's problem, a question or a request isn't one, however loudly it's put.</p>
+            <p>You run the service desk's automation. Every real outage needs the fix that ends it fastest,
+              and nothing else should page anyone.</p>
+          </div>
+        </div>
+
+        <figure class="viz panel frame" aria-labelledby="f-priority">
+          <header class="viz-head"><span class="eyebrow">The tickets</span><h4 id="f-priority">The priority a reporter sets vs real outages</h4></header>
+          <ul class="legend" aria-label="Legend">
+            <li class="outage">Real outage</li>
+            <li class="calm">Not an outage</li>
+          </ul>
+          <svg viewBox="0 0 560 160" role="img" aria-labelledby="f-priority f-priority-desc">
+            <desc id="f-priority-desc">Three bars, one per priority. P1 and P2 are as long as each other and P3 is
+              the longest. Half of the P1 bar is real outages. Only a small part of the P2 and P3 bars is,
+              but together those parts are a good share of all outages.</desc>
+            <text class="d-name" x="28" y="34" text-anchor="end">P1</text>
+            <text class="d-name" x="28" y="84" text-anchor="end">P2</text>
+            <text class="d-name" x="28" y="134" text-anchor="end">P3</text>
+            <rect class="d-outage" x="40" y="16" width="187.5" height="28"><title>Filed P1, a real outage</title></rect>
+            <path class="d-calm" d="M229.5,16 H411 A4,4 0 0 1 415,20 V40 A4,4 0 0 1 411,44 H229.5 Z"><title>Filed P1, not an outage</title></path>
+            <text class="d-in-outage" x="52" y="34">real outage</text>
+            <text class="d-in-calm" x="241" y="34">not an outage</text>
+            <rect class="d-outage" x="40" y="66" width="37.5" height="28"><title>Filed P2, a real outage</title></rect>
+            <path class="d-calm" d="M79.5,66 H411 A4,4 0 0 1 415,70 V90 A4,4 0 0 1 411,94 H79.5 Z"><title>Filed P2, not an outage</title></path>
+            <rect class="d-outage" x="40" y="116" width="50" height="28"><title>Filed P3, a real outage</title></rect>
+            <path class="d-calm" d="M92,116 H536 A4,4 0 0 1 540,120 V140 A4,4 0 0 1 536,144 H92 Z"><title>Filed P3, not an outage</title></path>
+            <line class="d-axis" x1="40" y1="8" x2="40" y2="152" />
+          </svg>
+          <figcaption>The tickets by the priority their reporter set. A bar's length is how many tickets are filed
+            at that priority, and its orange part is the real outages among them.</figcaption>
+        </figure>
+      </section>
+
+      <section class="sec" aria-labelledby="s-job">
+        <header class="sec-head"><h3 id="s-job">Your job</h3></header>
+        <div class="prose">
+          <p>Write one row into <code>checkout_decisions</code> for every ticket that's a real outage, with the
+            action that fixes it. An agent picks that action. What sits between the two tables is yours to
+            design.</p>
+        </div>
+        <figure class="viz panel frame" aria-labelledby="f-job">
+          <h4 id="f-job" hidden>From support_tickets to checkout_decisions</h4>
+          <svg viewBox="0 0 960 160" role="img" aria-labelledby="f-job f-job-desc">
+            <desc id="f-job-desc">support_tickets flows into a dashed box, your design, which holds any filters,
+              tables and agents you need. Inside it, the last step is always an agent, which picks the action and
+              writes checkout_decisions.</desc>
+            <defs>
+              <marker id="head" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto">
+                <path class="d-head" d="M0,0 L8,4 L0,8 Z" />
+              </marker>
+            </defs>
+            <rect class="d-box" x="1" y="50" width="180" height="60" rx="4" />
+            <text class="d-eyebrow" x="16" y="72">INPUT</text>
+            <text class="d-name" x="16" y="95">support_tickets</text>
+            <line class="d-arrow" x1="181" y1="80" x2="217" y2="80" marker-end="url(#head)" />
+            <rect class="d-yours" x="221" y="14" width="530" height="132" rx="6" />
+            <text class="d-eyebrow quiet" x="237" y="36">YOUR DESIGN</text>
+            <text class="d-label" x="391" y="84" text-anchor="middle">filters, tables, agents:</text>
+            <text class="d-label" x="391" y="104" text-anchor="middle">as many as you need</text>
+            <line class="d-arrow" x1="537" y1="80" x2="577" y2="80" marker-end="url(#head)" />
+            <rect class="d-agent" x="581" y="50" width="150" height="60" rx="4" />
+            <text class="d-eyebrow" x="596" y="72">ALWAYS LAST</text>
+            <text class="d-name" x="596" y="95">an agent</text>
+            <text class="d-label" x="656" y="134" text-anchor="middle">picks the action</text>
+            <line class="d-arrow" x1="731" y1="80" x2="787" y2="80" marker-end="url(#head)" />
+            <rect class="d-box" x="791" y="50" width="168" height="60" rx="4" />
+            <text class="d-eyebrow" x="806" y="72">OUTPUT</text>
+            <text class="d-name" x="806" y="95">checkout_decisions</text>
+          </svg>
+        </figure>
+      </section>
+
+      <section class="sec" aria-labelledby="s-tables">
+        <header class="sec-head"><h3 id="s-tables">Input and output</h3></header>
+        <div class="prose">
+          <p><code>support_tickets</code> is the ticket stream. <code>checkout_decisions</code> is created for
+            you and starts empty. The INSERT that writes it fills <code>action</code> and <code>reason</code>
+            from the agent's answer, <code>agent_input</code> with what the agent was given, and
+            <code>raw_response</code> with what it answered.</p>
+        </div>
         <ul class="legend" aria-label="Legend">
           <li class="travel">Travels from the input to the output (same column name)</li>
           <li class="prog">Used to calculate progress</li>
         </ul>
-      </div>
 
       <div class="tables">
         <div class="inputs">
@@ -34,7 +127,7 @@
               <span class="l">  <span class="travel">`ticket_id`</span> STRING <span class="cmt">COMMENT 'The ticket id in its source: ZD-48215 for Zendesk, INC0041872 for ServiceNow'</span>,</span>
               <span class="l">  <span class="travel">`source`</span> STRING <span class="cmt">COMMENT 'Where the ticket was filed: ZENDESK or SERVICENOW'</span>,</span>
               <span class="l">  `service_name` STRING <span class="cmt">COMMENT 'The service the ticket is about: always checkout'</span>,</span>
-              <span class="l">  `priority` STRING <span class="cmt">COMMENT 'P1, P2 or P3, as the reporter set it; lab 5.1 classifies the P1 tickets in one lane and the others in a second'</span>,</span>
+              <span class="l">  `priority` STRING <span class="cmt">COMMENT 'P1, P2 or P3, as the reporter set it'</span>,</span>
               <span class="l">  <span class="travel">`subject`</span> STRING <span class="cmt">COMMENT 'The ticket subject line'</span>,</span>
               <span class="l">  `description` STRING <span class="cmt">COMMENT 'The ticket text: one to three sentences in English'</span>,</span>
               <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND</span>
@@ -56,14 +149,14 @@
           <header class="ddl-head"><span class="eyebrow">Output</span><h3 id="t-checkout_decisions">checkout_decisions</h3></header>
           <div class="sql">
             <span class="l">CREATE TABLE IF NOT EXISTS `checkout_decisions` (</span>
-            <span class="l">  <span class="travel">`event_time`</span> TIMESTAMP(3) <span class="cmt">COMMENT 'When the ticket was created, copied from ticket_triage'</span>,</span>
+            <span class="l">  <span class="travel">`event_time`</span> TIMESTAMP(3) <span class="cmt">COMMENT 'When the ticket was created, copied from support_tickets'</span>,</span>
             <span class="l prog">  <span class="travel">`ticket_id`</span> STRING <span class="cmt">COMMENT 'The ticket id in its source: ZD-48215 for Zendesk, INC0041872 for ServiceNow'</span>,</span>
             <span class="l">  <span class="travel">`source`</span> STRING <span class="cmt">COMMENT 'Where the ticket was filed: ZENDESK or SERVICENOW'</span>,</span>
             <span class="l">  <span class="travel">`subject`</span> STRING <span class="cmt">COMMENT 'The ticket subject line'</span>,</span>
-            <span class="l prog">  `action` STRING <span class="cmt">COMMENT 'The responder decision: ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM; anything else, null included, is an invalid answer'</span>,</span>
-            <span class="l">  `reason` STRING <span class="cmt">COMMENT 'The responder explanation, one or two sentences'</span>,</span>
-            <span class="l">  `agent_input` STRING <span class="cmt">COMMENT 'The JSON object the responder was given, as the INSERT passed it to AI_RUN_AGENT'</span>,</span>
-            <span class="l">  `raw_response` STRING <span class="cmt">COMMENT 'The full responder answer, kept for debugging when parsing returns null'</span>,</span>
+            <span class="l prog">  `action` STRING <span class="cmt">COMMENT 'The agent decision: ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM; anything else, null included, is an invalid answer'</span>,</span>
+            <span class="l">  `reason` STRING <span class="cmt">COMMENT 'The agent explanation, one or two sentences'</span>,</span>
+            <span class="l">  `agent_input` STRING <span class="cmt">COMMENT 'The JSON object the agent was given, as the INSERT passed it to AI_RUN_AGENT'</span>,</span>
+            <span class="l">  `raw_response` STRING <span class="cmt">COMMENT 'The full agent answer, kept for debugging when parsing returns null'</span>,</span>
             <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND,</span>
             <span class="l">  PRIMARY KEY (`event_time`, `ticket_id`) NOT ENFORCED</span>
             <span class="l">)</span>
@@ -80,6 +173,154 @@
           </div>
         </section>
       </div>
+      </section>
+
+      <section class="sec split" aria-labelledby="s-fix">
+        <div class="sec">
+          <header class="sec-head"><h3 id="s-fix">The right fix</h3></header>
+          <div class="prose">
+            <p>Each real outage has one right action. Your agent answers with exactly one of these three:</p>
+          </div>
+          <dl class="runbook">
+            <div>
+              <dt>ROLLBACK</dt>
+              <dd>The failure started with a release, an update, a deploy or a new version. Undoing the change
+                ends it fastest.</dd>
+            </div>
+            <div>
+              <dt>SCALE_OUT</dt>
+              <dd>Checkout is slow or timing out under heavy load: a sale, a campaign, a peak. More capacity ends
+                it fastest.</dd>
+            </div>
+            <div>
+              <dt>INVESTIGATE_UPSTREAM</dt>
+              <dd>Payments fail at the payment provider or the payment gateway. The fault is outside checkout, so
+                the fix starts there.</dd>
+            </div>
+          </dl>
+        </div>
+
+        <figure class="viz panel frame" aria-labelledby="f-cues">
+          <header class="viz-head"><span class="eyebrow">The cues</span><h4 id="f-cues">What a ticket says, and what it gets</h4></header>
+          <ol class="cues">
+            <li>
+              <p class="quote"><span class="chip">P3</span>“Since the <mark>hotfix went out</mark> at 09:20, nobody
+                gets past the delivery step.”</p>
+              <span class="to" aria-hidden="true">→</span><span class="act">ROLLBACK</span>
+            </li>
+            <li>
+              <p class="quote"><span class="chip">P1</span>“Since the <mark>TV ad aired</mark> at 20:05, checkout
+                loads for ages and then <mark>times out</mark>, for everyone.”</p>
+              <span class="to" aria-hidden="true">→</span><span class="act">SCALE_OUT</span>
+            </li>
+            <li>
+              <p class="quote"><span class="chip">P2</span>“Since 15:40 the <mark>payment provider</mark> refuses
+                every wallet payment with error W-17.”</p>
+              <span class="to" aria-hidden="true">→</span><span class="act">INVESTIGATE_UPSTREAM</span>
+            </li>
+            <li class="none">
+              <p class="quote"><span class="chip">P1</span>“URGENT!!! My voucher won't apply to my order.”</p>
+              <span class="to" aria-hidden="true">→</span><span class="act">no row: one customer</span>
+            </li>
+          </ol>
+          <figcaption>Invented tickets. The words in a ticket pick its action; its priority doesn't.</figcaption>
+        </figure>
+      </section>
+
+      <section class="sec" aria-labelledby="s-score">
+        <header class="sec-head"><h3 id="s-score">How you're scored</h3></header>
+        <div class="prose">
+          <p>Every real outage counts once, matched on <code>ticket_id</code>. Your score shows on the ops wall
+            as it changes, and in the <code>progress</code> table.</p>
+        </div>
+        <ul class="outcomes">
+          <li class="panel"><strong>✅ Correct</strong><span>The outage has a row with the right action.</span></li>
+          <li class="panel"><strong>❌ Wrong action</strong><span>The outage has a row, with another action or one
+            that didn't parse.</span></li>
+          <li class="panel"><strong>❔ Unanswered</strong><span>The outage has no row.</span></li>
+          <li class="panel"><strong>🚨 False alarm</strong><span>A row with an action, for a ticket that isn't a real
+            outage.</span></li>
+        </ul>
+        <div class="prose">
+          <p>Only real outages belong in <code>checkout_decisions</code>. The score doesn't time you: a late
+            answer still counts.</p>
+        </div>
+      </section>
+
+      <section class="sec" aria-labelledby="s-lanes">
+        <header class="sec-head"><h3 id="s-lanes">Priority lanes</h3><span class="tag">Unscored</span></header>
+        <div class="prose">
+          <p>The service desk works in priority lanes. A P1 ticket is handled in its own lane and never waits
+            behind P2 and P3 tickets. The lane follows the priority the reporter set, because that's what the desk
+            promised them. Whether the ticket is really an outage is decided inside the lane.</p>
+          <p>Tickets that aren't outages aren't dropped either: the desk works them later, from a backlog, so
+            they need a table of their own.</p>
+          <p>Neither shows in the score, which doesn't time your answers or read your backlog. Build them
+            because that's how the desk runs.</p>
+        </div>
+      </section>
+
+      <section class="sec" aria-labelledby="s-edges">
+        <header class="sec-head"><h3 id="s-edges">Edge cases</h3></header>
+        <div class="prose">
+          <p>Invented tickets, each one a trap your design has to handle.</p>
+          <ul>
+            <li><strong>A loud P1 that isn't an outage.</strong> A P1: “URGENT!!! The gift wrap option vanished from
+              my order. Fix it NOW.” → <strong>No row.</strong> One customer, and checkout works. Capitals and a P1
+              don't make an outage.</li>
+            <li><strong>A calm P3 that is an outage.</strong> A P3: “Not urgent, and maybe it's the newsletter, but
+              since 13:10 every customer's checkout spins and then times out.” → <strong>A row:
+              <code>SCALE_OUT</code>.</strong> Many customers can't buy, right now. Calm words and a P3 don't make it
+              any less of an outage.</li>
+            <li><strong>One customer who can't buy at all.</strong> A P1: “I can't buy anything: my account locks up at
+              the payment step.” → <strong>No row.</strong> Only the reporter has the problem, even though they can't
+              buy.</li>
+            <li><strong>The payment provider, for one customer.</strong> A P2: “The payment provider makes me verify my
+              card again every time I pay. So annoying!” → <strong>No row.</strong> One customer, who can still pay.
+              Naming the provider doesn't make it an outage.</li>
+            <li><strong>One person speaking for many.</strong> A P2: “Our call centre has had 40 callers this hour who
+              can't get past the address step since the 10:05 update.” → <strong>A row: <code>ROLLBACK</code>.</strong>
+              One person filed it, but it speaks for many customers.</li>
+            <li><strong>Two tickets about the same outage.</strong> A P1: “Checkout times out during the sale” and, a
+              minute later, a P3: “Since the sale began, nobody can pay.” → <strong>A row for each.</strong> Every
+              outage ticket is scored on its own <code>ticket_id</code>. Merge them, and one goes unanswered.</li>
+            <li><strong>The agent's call fails.</strong> The call times out, or the answer doesn't parse. Was the ticket
+              an outage? If it was, it's lost either way: no row is unanswered, a row with no action is wrong. Which
+              way should your pipeline lean when it doesn't know?</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="sec split" aria-labelledby="s-given">
+        <div class="sec">
+          <header class="sec-head"><h3 id="s-given">What you're given</h3></header>
+          <div class="prose">
+            <ul>
+              <li><code>support_tickets</code>: the ticket stream, a few tickets a minute.</li>
+              <li><code>checkout_decisions</code>: created for you, empty until you write to it.</li>
+              <li><code>llm_textgen_model</code>: the model your agents use, in <code>USING MODEL</code>. There's
+                no connection or model to create.</li>
+            </ul>
+          </div>
+        </div>
+        <div class="sec">
+          <header class="sec-head"><h3 id="s-rules">House rules</h3></header>
+          <div class="prose">
+            <ul>
+              <li>The <code>action</code> in <code>checkout_decisions</code> is always an agent's answer: the INSERT
+                into it calls <code>AI_RUN_AGENT</code>. Everything before that INSERT is yours.</li>
+              <li>Fill <code>agent_input</code> with the JSON you gave the agent and <code>raw_response</code> with
+                what it answered, so that <code>uv run debug-agent --use-case checkout</code> can show you your
+                wrong decisions.</li>
+              <li>Start the name of every table you create with <code>team-checkout-</code>.</li>
+              <li>The patterns for this use case are on the <a href="hints.html#checkout">hints page</a>.</li>
+              <li>To start over, stop your statements, then run
+                <code>uv run reset --use-case checkout --prefix team-checkout</code>. It takes back your decisions
+                and empties your own tables. It doesn't stop statements.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 </body>

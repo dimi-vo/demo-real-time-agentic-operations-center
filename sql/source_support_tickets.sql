@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS `support_tickets` (
   `ticket_id` STRING COMMENT 'The ticket id in its source: ZD-48215 for Zendesk, INC0041872 for ServiceNow',
   `source` STRING COMMENT 'Where the ticket was filed: ZENDESK or SERVICENOW',
   `service_name` STRING COMMENT 'The service the ticket is about: always checkout',
-  `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it; lab 5.1 classifies the P1 tickets in one lane and the others in a second',
+  `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it',
   `subject` STRING COMMENT 'The ticket subject line',
   `description` STRING COMMENT 'The ticket text: one to three sentences in English',
   WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND

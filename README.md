@@ -32,6 +32,9 @@ uv run ops-wall --validate-setup
 
 ## During the hackathon
 
+Pick your use case and work through its exercises on the
+[team pages](https://dimi-vo.github.io/demo-real-time-agentic-operations-center/site/).
+
 ```bash
 # See your agent's wrong decisions: what it was given, what it answered, what was expected
 uv run debug-agent --use-case web-gateway   # or payments, checkout, code-security

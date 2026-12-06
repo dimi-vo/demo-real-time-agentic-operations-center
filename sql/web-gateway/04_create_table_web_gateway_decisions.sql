@@ -50,7 +50,7 @@
 -- IF NOT EXISTS never changes an existing table: a changed DDL needs a DROP TABLE first.
 
 CREATE TABLE IF NOT EXISTS `web_gateway_decisions` (
-  `window_end` TIMESTAMP(3) NOT NULL COMMENT 'End of the service_error_rate window the decision was made on',
+  `window_end` TIMESTAMP(3) NOT NULL COMMENT 'End of the 10-second window the decision was made on',
   `action` STRING COMMENT 'ROLLBACK or OBSERVE; anything else, null included, is an invalid answer',
   `target` STRING COMMENT 'Version for a ROLLBACK, otherwise null',
   `reason` STRING COMMENT 'The agent explanation, one or two sentences',

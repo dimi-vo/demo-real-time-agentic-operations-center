@@ -6598,3 +6598,124 @@ matches rows to incidents and decisions by service and window.
 this. The table changed shape, so it is dropped and created again on the next apply. Built
 2026-12-06, uncommitted. `uv run pytest`: everything passes. `terraform test`: `modules` 20.
 Amends D-067 (the table's columns) and D-098.
+
+### D-100 · DECISION · A use-case page frames its exercise; the hints page holds the patterns
+**What.** The team pages of D-098 showed only the input and output CREATE statements. Each team
+needs the exercise around them, without the reference solution: what the use case is about, what
+counts, and where to start.
+**Choice.** Decided with the user on 2026-12-06, built for checkout first; the other three use
+cases follow one at a time, on the same rules:
+- **The split.** A use-case page (`site/<use-case>.html`) holds what is particular to the use
+  case: the story, the job, the two DDLs, the runbook of its actions, how it is scored, its
+  unscored requirements, edge cases, what the team is given and the house rules. Every Flink or
+  agent mechanic is a pattern on `site/hints.html`, with placeholder names (a bookshop's returns
+  desk, never a use case's own tables). The page shows no SQL beyond the DDLs.
+- **One hard rule.** The decisions table is always written by an INSERT that calls
+  `AI_RUN_AGENT`; everything before it is the team's design. The page fills `agent_input` and
+  `raw_response` for `uv run debug-agent`, and asks for a `team-<use-case>-` prefix on the team's
+  own tables, so `uv run reset --use-case <use-case> --prefix team-<use-case>` starts it over.
+- **Diagrams, not words.** A black-box flow (input, the team's dashed design with an agent always
+  last, the output), a chart of the input that shows the use case's trap without numbers, and
+  invented examples of each action's cue, never taken from ops-sim's templates.
+- **Edge cases, not milestones.** A first draft had four milestones with nudge questions and
+  hint links; the user replaced them with edge cases, a plain list, no cards. Each item has an
+  invented ticket, the outcome it should get (no row, a row with its action, a row for each) and a one-line reason, or
+  for a failed call an open question. They say what should happen, never how to build it. One
+  House rules line links `hints.html#checkout`. The hints script leaves a hash that names a hint
+  alone, so the browser scrolls to it (`hints.html#h-<slug>`); a use-case hash still filters.
+- **Domain facts are stated, numbers are not.** For checkout: reporters set priorities badly,
+  what a real outage is, the three actions in plain words (not the prompt's order), the four
+  score outcomes, and priority lanes and a backlog as unscored requirements of the service desk.
+  The null-action loophole (a row with no action on a non-outage counts nowhere) stays unsaid.
+Checkout's page teaches filtering before the call, JSON in and out, two agents in a chain and a
+statement set; dedup, window joins and tools are left to the use cases that need them. Six hints
+were added: *Create an agent*, *Make the agent answer in JSON*, *Call an agent with JSON and
+parse its answer*, *Create a table for your own results* (all use cases), *Send one stream to two
+tables* and *Hand one agent's reasoning to the next* (checkout). The priority chart's grey is a
+deliberate neutral; its two colours pass the CVD and contrast checks on the panel surface.
+**code-security**, on the same rules, decided and built 2026-12-06 after checkout:
+- The story opens general, at the user's request: agents write code, CI/CD ships it fast, every
+  release is scanned, and the hard part is deciding on a patch, which agents can do given the
+  context. Then River Shop's facts: the scanner repeats every finding with a new `finding_id`, that a finding is
+  one CVE in one package in one repository, that the team acts only from CVSS 9.0, and that a
+  critical score isn't a risk on its own. No chart beside the story: a stacked bar of the
+  scanner's reports was built and the user removed it as making little sense.
+- The runbook states the policy the answer key follows (PATCH: a runtime dependency of a deployed
+  service whose vulnerable code is used; DISMISS otherwise), with four invented findings on one
+  CVE as cues. The CVSS 9.0 cut is a stated business rule: an ordinary finding's sentence never
+  says where its package sits, so no agent could work it out.
+- The patch agent is the presenter's, deployed as a LangGraph agent, or the team's own (any A2A
+  agent that keeps the contract; `uv run patch-agent` behind a tunnel). It sits outside the dashed design, joined to the
+  design (not to a particular agent) by a two-way tool call, with its request and reply as a
+  contract. One rule: a PATCH counts only with a commit the patch agent returned.
+- Scoring is matched on the first report's `finding_id`; a PATCH without a commit is wrong, a
+  PATCH on a repeat or a non-critical finding a false alarm. That extra DISMISS rows count
+  nowhere stays unsaid. The unscored requirement is *One call per finding*: the model budget.
+- Seven edge cases (a repeat, one CVE in two repositories, an alarming 8.9, a 10.0 in build
+  scripts, shipped but never called, the patch agent unreachable, a patch whose answer didn't
+  parse). Three hints, tagged code-security: *Keep the first of each* (`h-dedup`), *Give an agent
+  a tool* (`h-tool`) and *Read a nested object out of the answer* (`h-nested-json`).
+**web-gateway**, on the same rules, decided and built 2026-12-06 after code-security:
+- The hackathon has no `service_error_rate` (D-090), so a team starts from `service_metrics`
+  and `service_deployments`. The story opens general (releases ship many times an hour, a bad one
+  breaks things at once, errors also rise for reasons a rollback won't fix), then states the
+  breach as River Shop's business rule, numbers included: a quarter or more of requests failing in
+  a 10-second window on the clock's marks. ops-sim's blips (D-082) are shaped against exactly that
+  line, and the progress statement reads `window_end` as a 10-second window, so no team could
+  find the line by itself.
+- A chart beside the story, invented and without numbers: the per-second failing share over
+  10-second window bars (orange in breach, grey under), the breach line and release markers. A
+  bad release breaches at once; a later two-second burst crosses the line but its window
+  doesn't. It shows the trap: a per-second spike looks like a breach.
+- The runbook: ROLLBACK a breach that starts right after a release with a version before it
+  (named in `target`), OBSERVE any other. Four invented breaches as cues, all a third failing:
+  just released, released long ago, right after a rollback, nothing to return to.
+- The job diagram has two inputs and a dashed arrow back from `web_gateway_decisions` to
+  `service_deployments`: ops-sim carries out a ROLLBACK that lands while the bad release is live
+  (D-065), and the wall ties the rollback to the answer.
+- Scoring: a bad release is matched to the first row whose window overlaps it; a ROLLBACK
+  overlapping none is a false alarm; later rows count nowhere, and the score reads event time.
+  That OBSERVE or null rows elsewhere count nowhere stays unsaid. The unscored requirement is
+  *Roll back before on-call does*: only a ROLLBACK that lands while the release is live changes
+  anything.
+- Eight edge cases (a bad release, a good one, a two-second burst, a burst across a mark, raised
+  errors under the line, the window the rollback lands in, nothing to return to, a failed call).
+  One new hint, *Do the arithmetic before the call* (`h-arithmetic`, web-gateway and payments:
+  CAST to DOUBLE, NULLIF, TIMESTAMPDIFF), and a paragraph on when a window's row comes out
+  (watermarks, a temporal join waiting on both sides) in *Take the state at the end of the
+  window*.
+- The DDL comments a hackathon team sees no longer name the reference design: lab numbers, the
+  demo's agents (the responder, the security agent) and its intermediate tables (`ticket_triage`,
+  `critical_cves`, `service_error_rate`) are gone from `service_metrics`, `support_tickets`,
+  `cve_scans`, `web_gateway_decisions`, `checkout_decisions` and `code_security_decisions`, in
+  sql/, statements.tf and the pages alike. IF NOT EXISTS keeps the old comments on existing
+  tables until they're dropped and applied again.
+**payments**, on the same rules, decided and built 2026-12-06 after web-gateway:
+- The story opens general (a service fails in more than one way, each with its own fix: a bad
+  release makes it slow, a caller that stops sending makes it quiet), then River Shop's rule
+  without a number: an anomaly is a 10-second window on the clock's marks whose latency is far
+  above usual or whose traffic is far below it. Payments' incidents are far out of range (D-059),
+  so no team needs a precise line, and the unscored requirement asks for a learned one.
+- A chart beside the story, invented, two small charts on one time axis (latency above, traffic
+  below, each over its usual range): a bad release moves latency alone, and under a minute after
+  its rollback a drop moves traffic alone. It shows the trap: a recent change in sight that isn't
+  the cause.
+- The runbook: ROLLBACK (latency far up, traffic as usual, right after a release with a version
+  before it), INVESTIGATE_UPSTREAM (traffic far down, whatever changed before), OBSERVE (anything
+  else that looks off). Four invented windows as cues, with word chips, not multipliers.
+- The job diagram has two dashed return arrows: an upstream fix brings traffic back
+  (service_metrics), a ROLLBACK changes the version (service_deployments). ops-sim carries out a
+  right fix only when the row's `trigger` matches the incident (D-065), so a House rules line says
+  so; the score never reads `trigger`, and the page doesn't say that.
+- Scoring as on web-gateway, with INVESTIGATE_UPSTREAM as the drop's fix and a second false-alarm
+  action. The unscored requirement is *Learn what normal is*: what judges a window unusual
+  learns from payments' own history, since a fixed line goes stale (the hackathon's traffic is
+  flat, so a fixed line still scores).
+- Eight edge cases (a bad release, a drop right after a rollback, busy after a drop, barely out
+  of range, the echo after an anomaly, the window the fix lands in, an anomaly while the detector
+  warms up, a failed call). One new hint, *Learn what normal is* (`h-learn-normal`, payments:
+  ML_DETECT_ANOMALIES over a TUMBLE, its result fields, warm-up, the band, the echo, where it
+  starts reading), with bookshop values that aren't the demo's.
+- `payments_decisions.window_end` now names the 10-second window, like web-gateway's; the test
+  that pinned a window_end comment to the table its INSERT reads now pins the 10-second wording.
+Built 2026-12-06, uncommitted. Amends D-098 (the pages now carry instructions).

@@ -50,7 +50,7 @@
 -- IF NOT EXISTS never changes an existing table: a changed DDL needs a DROP TABLE first.
 
 CREATE TABLE IF NOT EXISTS `payments_decisions` (
-  `window_end` TIMESTAMP(3) NOT NULL COMMENT 'End of the service_health window the decision was made on',
+  `window_end` TIMESTAMP(3) NOT NULL COMMENT 'End of the 10-second window the decision was made on',
   `trigger` STRING NOT NULL COMMENT 'LATENCY_HIGH, TRAFFIC_HIGH or TRAFFIC_LOW',
   `action` STRING COMMENT 'ROLLBACK, INVESTIGATE_UPSTREAM or OBSERVE; anything else, null included, is an invalid answer',
   `target` STRING COMMENT 'Version for a ROLLBACK, otherwise null',
