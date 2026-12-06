@@ -22,7 +22,7 @@ agents' tables, one per use case (D-091), have rows (the platform team creates t
 they exist from the start and stay empty until the agent INSERTs run), it also reads them,
 together, and prints:
 
-- per agent: how many decisions, how many carry a valid action, routing errors;
+- per agent: how many decisions, how many carry a valid action;
 - per incident: the recommended action against the expected one, with the target;
 - coverage: agent calls against anomalous rows, each answered by its table's agent with the
   trigger its 4.3 INSERT works out (D-072).
@@ -166,6 +166,10 @@ METRIC_USE_CASES = {
     "web-gateway": (SERVICE_ERROR_RATE, "web_gateway_decisions"),
     "payments": (SERVICE_HEALTH, "payments_decisions"),
 }
+# Each decisions table's service, which the table doesn't write: it holds that service alone (D-098).
+DECISIONS_SERVICE = {table: service for service, (_, table) in METRIC_USE_CASES.items()}
+# service_error_rate holds web-gateway alone and doesn't write it either (D-099).
+ERROR_RATE_SERVICE = "web-gateway"
 CHECKOUT = "checkout"
 USE_CASES = (*METRIC_USE_CASES, CHECKOUT)
 ANSWER_KEY = "answer_key"  # D-076: the ground truth for both halves
@@ -348,17 +352,20 @@ def _load_rows(args, root: Path) -> list[dict]:
 
 def _load_error_rate_rows(args, root: Path) -> list[dict]:
     """The `service_error_rate` records (D-067); none when the table is missing (warned),
-    offline without --error-rate-rows, or with another --use-case than web-gateway."""
-    if not _wants(args, "web-gateway"):
+    offline without --error-rate-rows, or with another --use-case than web-gateway. The table has
+    no service_name, since every row is web-gateway's (D-099), so each record, read or dumped,
+    gets it here."""
+    if not _wants(args, ERROR_RATE_SERVICE):
         return []
     if args.error_rate_rows:
-        return _read_jsonl(args.error_rate_rows)
+        return [{**r, "service_name": ERROR_RATE_SERVICE} for r in _read_jsonl(args.error_rate_rows)]
     if _offline(args):
         return []
     records = _read_table(args.error_rate_topic, args.creds, root)
     if records is None:
         _missing(args.error_rate_topic, "sql/web-gateway/02_insert_service_error_rate.sql")
         return []
+    records = [{**r, "service_name": ERROR_RATE_SERVICE} for r in records]
     if args.dump_error_rate:
         _dump(records, args.dump_error_rate)
     return records
@@ -388,8 +395,9 @@ def _load_answer_key(args, root: Path) -> list[dict] | None:
 
 def _load_decisions(args, root: Path) -> list[dict] | None:
     """The metric decision rows (`web_gateway_decisions` and `payments_decisions` by default, lab
-    4.3, D-091), every table's in one list, or None when the decision half doesn't apply. Each row
-    names its service, so nothing needs telling apart.
+    4.3, D-091), every table's in one list, or None when the decision half doesn't apply. Neither
+    table has a service_name, since each holds one service (D-098), so each row read gets its
+    table's, and the rows need no telling apart, in the list or in a dump.
 
     The tables always exist (the platform team creates them, D-050), so an empty topic means
     "the agents haven't answered yet" and is treated like a missing one. Each is an upsert table
@@ -401,7 +409,11 @@ def _load_decisions(args, root: Path) -> list[dict] | None:
         return [r for path in args.decision_rows for r in _read_jsonl(path)] or None
     if _offline(args):
         return None
-    records = [r for topic in args.decisions_topic for r in _read_table(topic, args.creds, root, upsert=True) or []]
+    records = [
+        {**r, "service_name": DECISIONS_SERVICE[topic]}
+        for topic in args.decisions_topic
+        for r in _read_table(topic, args.creds, root, upsert=True) or []
+    ]
     if records and args.dump_decisions:
         _dump(records, args.dump_decisions)
     return records or None
@@ -696,25 +708,22 @@ def _render_decisions(rep: DecisionReport, source: str, details: bool) -> None:
         return
 
     t = Table(title="Agents", title_justify="left")
-    for col in ("agent", "decisions", "valid action", "routing errors", "actions"):
+    for col in ("agent", "decisions", "valid action", "actions"):
         t.add_column(col, justify="right" if col != "agent" else "left")
     for a in sorted(rep.agents.values(), key=lambda a: a.agent_name):
         t.add_row(
             a.agent_name or "[red](none)[/red]", str(a.decisions),
-            _target_low(a.valid_share or 0.0, VALID_ACTION_TARGET, "{:.0%}"), _flag(a.routing_errors),
+            _target_low(a.valid_share or 0.0, VALID_ACTION_TARGET, "{:.0%}"),
             ", ".join(f"{k} {v}" for k, v in a.actions.most_common()),
         )  # fmt: skip
     console.print(t)
     console.print(
         "[dim]valid action = the parsed action is one the agent is allowed to take "
-        "(INVALID is any action but ROLLBACK, INVESTIGATE_UPSTREAM and OBSERVE, such as the "
-        "INVALID_CHECK_<AGENT>_OUTPUT a lab INSERT writes for a failed call or an answer it can't use, "
-        "D-093). routing errors = "
-        "the trigger belongs to another agent: ERROR_RATE_HIGH to release_agent, LATENCY_HIGH, "
-        "TRAFFIC_HIGH and TRAFFIC_LOW to health_agent (D-072). Every answer from an agent that no "
-        "longer exists, such as one from a statement an older lab 4.3 left running, is one. The "
-        "table keeps one decision per window, the last written (D-076), so such an answer replaces "
-        "the right agent's.[/dim]\n"
+        "(INVALID is any action but ROLLBACK, INVESTIGATE_UPSTREAM and OBSERVE, such as the null "
+        "a lab INSERT writes for a failed call or an answer that did not parse, D-097). "
+        "Each table is one agent's: web_gateway_decisions the release agent's, "
+        "payments_decisions the health agent's (D-072, D-094). The table keeps one decision per "
+        "window, the last written (D-076).[/dim]\n"
     )
 
     t = Table(title="Incidents (decisions)", title_justify="left")
@@ -927,8 +936,8 @@ def _render_lane(lane: LaneReport, title: str, priorities: str, insert: str) -> 
     console.print(
         f"[dim]verdict = the ticket's {TICKET_VERDICTS} severity. never classified = no {TICKET_VERDICTS} record "
         f"by the end of the range plus {CLASSIFY_GRACE_SECONDS:.0f} s, usually because the INSERT in {insert} "
-        f"isn't running. INVALID = any severity but HIGH or LOW, such as the lane's INVALID_CHECK_<AGENT>_OUTPUT "
-        f"(D-093). INVALID and never classified count as wrong.[/dim]\n"
+        f"isn't running. INVALID = any severity but HIGH or LOW, such as the null of a failed call "
+        f"(D-097). INVALID and never classified count as wrong.[/dim]\n"
     )
 
 

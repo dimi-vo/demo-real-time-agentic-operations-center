@@ -202,11 +202,11 @@ def test_lightning_command_can_target_the_decisions_table():
 
 def test_the_code_security_decisions_example_lists_the_latest_patches_with_their_commits():
     """D-070: Terraform turns RTCE on for code_security_decisions, so it gets an example too: the
-    latest PATCHED decisions, each with its commit, in plain SELECT/WHERE/ORDER BY/LIMIT."""
+    latest patched decisions, those with a commit (D-094), in plain SELECT/WHERE/ORDER BY/LIMIT."""
     query = LIGHTNING_QUERIES["code_security_decisions"]
     lowered = query.lower()
     assert lowered.startswith("select ")
-    assert "where patch_status = 'patched'" in lowered
+    assert "where commit_sha is not null" in lowered
     assert "commit_sha" in query and "repository" in query and "cve_id" in query
     assert "order by event_time desc limit " in lowered
 

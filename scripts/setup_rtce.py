@@ -30,13 +30,12 @@ LIGHTNING_QUERIES = {
     ),
     # Section 4's example: payments' own decisions table (D-091), so every row is the health agent's.
     "payments_decisions": (
-        "SELECT window_end, service_name, agent_name, action, target, reason "
-        "FROM payments_decisions ORDER BY window_end DESC LIMIT 1"
+        "SELECT window_end, action, target, reason FROM payments_decisions ORDER BY window_end DESC LIMIT 1"
     ),
     # RTCE-enabled by the platform team's Terraform (D-070): the latest patches and their commits.
     "code_security_decisions": (
         "SELECT event_time, finding_id, repository, cve_id, commit_sha, reason "
-        "FROM code_security_decisions WHERE patch_status = 'PATCHED' "
+        "FROM code_security_decisions WHERE commit_sha IS NOT NULL "
         "ORDER BY event_time DESC LIMIT 5"
     ),
 }

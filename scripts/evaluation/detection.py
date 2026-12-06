@@ -98,7 +98,9 @@ class HealthRow:
     @classmethod
     def from_record(cls, rec: dict) -> HealthRow:
         """A `service_health` row, or a `service_error_rate` row: the shared columns have the
-        same names, and each table's own columns are None in the other's rows."""
+        same names, and each table's own columns are None in the other's rows. A
+        `service_error_rate` row has no service_name of its own: `evaluate` adds web-gateway's as
+        it reads one (D-099)."""
         def status(v):
             return v.strip() if isinstance(v, str) else v
 

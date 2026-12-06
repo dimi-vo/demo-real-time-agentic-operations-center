@@ -1,8 +1,9 @@
 -- 2.2 The service_error_rate INSERT: web-gateway's error rate against a fixed 25 % threshold,
 -- written continuously to the table. `service_error_rate` already exists: the platform team's
--- Terraform created it with its 12 columns (sql/web-gateway/01_create_table_service_error_rate.sql),
+-- Terraform created it with its 11 columns (sql/web-gateway/01_create_table_service_error_rate.sql),
 -- so this one statement is all you write. One row per web-gateway 10-second window, in the table's
--- column order (the INSERT is positional). The release agent reads the HIGH rows (lab 4.3).
+-- column order (the INSERT is positional). The service is only filtered on, not written: every row
+-- is web-gateway's (D-099). The release agent reads the HIGH rows (lab 4.3).
 -- Reads both sources from the earliest offset, so it replays the history ops-sim has built
 -- (up to 24 hours): there is nothing to train, so its verdicts are right from the first row.
 -- Running it twice writes every window twice. To change the query and start clean, run
@@ -12,7 +13,6 @@ INSERT INTO `service_error_rate`
 WITH enriched AS (
   SELECT
     m.event_time,
-    m.service_name,
     m.traffic_count,
     m.error_count,
     d.version,
@@ -29,7 +29,6 @@ windowed AS (
   SELECT
     window_start,
     window_end,
-    service_name,
     SUM(traffic_count) AS traffic_count,
     SUM(error_count) AS error_count,
     LAST_VALUE(version) AS version,
@@ -37,10 +36,9 @@ windowed AS (
     LAST_VALUE(last_change) AS last_change,
     TIMESTAMPDIFF(SECOND, LAST_VALUE(deployed_at), window_end) AS seconds_since_deploy
   FROM TABLE(TUMBLE(TABLE enriched, DESCRIPTOR(event_time), INTERVAL '10' SECOND))
-  GROUP BY window_start, window_end, service_name
+  GROUP BY window_start, window_end
 )
 SELECT
-  service_name,
   window_start,
   window_end,
   traffic_count,

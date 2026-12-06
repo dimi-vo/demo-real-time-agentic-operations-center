@@ -10,8 +10,8 @@
  *  the score table. svc.row says which kind of row (ROW_KINDS, under "Rows", holds what differs
  *  between them):
  *  - "releases" (web-gateway, the design's deploy row) draws the laptop, the line and the
- *    Releases list on the left and its Errors chart (D-067) on the right, with "Running v…"
- *    in the header (see "Releases row" below);
+ *    Releases list on the left and its Errors chart (D-067) on the right (see "Releases row"
+ *    below);
  *  - "windows" (payments, the design's aggregate row) draws the service, the Σ box of its
  *    10 s window and the Aggregated records on the left and its Latency and Traffic charts on
  *    the right, with "Window 10s" in the header (see "Windows row" below);
@@ -321,7 +321,6 @@ const CHART_INFO = {
       action: d.action ?? null,
       target: d.target ?? null,
       reason: d.reason ?? null,
-      agent: d.agent ?? null,
     },
     flags: ["action"],
   }),
@@ -1087,7 +1086,7 @@ function replay(el, base) {
 // ---------- Releases row ----------
 // A row whose snapshot says row: "releases" (web-gateway, the design's deploy row, D-068):
 // the laptop, a line with the ambient flow on to the Releases list, and the row's charts on
-// the right; "Running v…" in the header. The state picked the releases and counted them:
+// the right. The state picked the releases and counted them:
 // the newest deploys of the last 10 minutes, each with its date and, once the agent rolled it
 // back, how long it ran. A release key the page hasn't seen (not on the first snapshot, and
 // at most FRESH_SECONDS old) lights the laptop, sends a packet down the line and pushes its
@@ -1098,7 +1097,7 @@ const ARROW = '<svg width="7" height="9" viewBox="0 0 7 9" class="flow-arrow"><p
 const flowDots = (cls, delays) => delays.map(d => `<span class="${cls}" style="animation-delay: ${d}"></span>`).join("");
 
 function createReleaseBody(row) {
-  const { body, value, q } = flowBody(row, "rl-body", `
+  const { body, q } = flowBody(row, "rl-body", `
       <div class="src-box rl-laptop">
         <svg role="img" aria-label="Developer laptop" width="18" height="18" viewBox="0 0 24 24" fill="none"
           stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${LAPTOP}</svg>
@@ -1111,15 +1110,14 @@ function createReleaseBody(row) {
       <div class="list">
         <div class="list-head"><span class="list-title">Releases</span><span class="list-count"></span></div>
         <div class="list-view rl-view" aria-live="polite"><div class="rl-rows"></div></div>
-      </div>`, "Running");
-  row._rl = { body, running: value, laptop: q(".rl-laptop"), packet: q(".rl-packet"), rows: q(".rl-rows"),
+      </div>`);
+  row._rl = { body, laptop: q(".rl-laptop"), packet: q(".rl-packet"), rows: q(".rl-rows"),
               count: q(".list-count"), seen: null };  // the release keys on the previous snapshot; null before the first
 }
 
 function updateReleaseRow(row, svc) {
   if (!row._rl) createReleaseBody(row);
   const rl = row._rl, releases = svc.releases || {}, list = releases.newest || [];
-  setText(rl.running, svc.version ? `v ${svc.version}` : "—");
   setText(rl.count, `${releases.count || 0} in 10 min`);
 
   // The keys this snapshot brings that the page hasn't seen: they animate (not on the first).
@@ -2048,10 +2046,10 @@ function updatePill(g, q) {
 // - Beside the leaderboard, the Total's hero: its accuracy as a ring (all the use cases' correct
 //   answers over all their anomalies, not an average of their accuracies), with its correct,
 //   wrong-action and false-alarm counts in the same card, and its two medians as tiles under it.
-// - The leaderboard: a card per use case, best accuracy first. A card has its rank, its name, its
-//   anomalies and how many are still open (neither right nor wrong yet), its accuracy, a bar of
-//   BOARD_SEGMENTS segments split between its correct, wrong, false-alarm and open counts, and its
-//   counts and medians as chips.
+// - The leaderboard: a card per use case, best accuracy first. A card has its rank, its name, how
+//   many of its anomalies are caught (right or wrong), its accuracy, a bar of BOARD_SEGMENTS
+//   segments split between its correct, wrong, false-alarm and open (neither right nor wrong yet)
+//   counts, and its counts and medians as chips.
 // The hero and every card have their tooltip beside them (see "Row tooltips").
 const BOARD_SEGMENTS = 24;
 const scoreRows = document.getElementById("score-rows");
@@ -2100,7 +2098,7 @@ function createTeamCard() {
   const chip = (tone, attr, key, label) => `<span class="sb-chip ${tone}"><b ${attr}="${key}"></b><span>${label}</span></span>`;
   li.innerHTML =
     '<div class="sb-team-id"><span class="sb-rank"></span>' +
-      '<div class="sb-team-who"><span class="sb-team-name"></span><span class="sb-team-sub"></span></div></div>' +
+      '<div class="sb-team-who"><span class="sb-team-name"></span></div></div>' +
     '<div class="sb-team-prog"><div class="sb-prog-head"><span class="sb-prog-text"></span><b class="sb-prog-pct"></b></div>' +
       `<div class="sb-segs">${"<i></i>".repeat(BOARD_SEGMENTS)}</div></div>` +
     `<div class="sb-chips">${chip("correct", "data-k", "correct", "correct")}${chip("wrong", "data-k", "wrongAction", "wrong")}` +
@@ -2108,18 +2106,12 @@ function createTeamCard() {
       `${chip("fix", "data-m", "medianTimeToRemediateText", "fix")}</div>`;
   return li;
 }
-// What a card says over its bar: how far its catches (right or wrong) are.
-function progressText(r) {
-  const anomalies = r.anomalies ?? 0, caught = (r.correct ?? 0) + (r.wrongAction ?? 0);
-  if (!anomalies) return "No anomalies yet";
-  if (!caught) return "Waiting for first catch";
-  return caught >= anomalies ? "All caught" : `${caught} of ${anomalies} caught`;
-}
+// What a card says over its bar: how many of its anomalies are caught (right or wrong), whatever the count.
+const progressText = r => `${(r.correct ?? 0) + (r.wrongAction ?? 0)} of ${r.anomalies ?? 0} caught`;
 function updateTeamCard(li, r, rank) {
   const q = sel => li.querySelector(sel);
   setText(q(".sb-rank"), `#${rank}`);
   setText(q(".sb-team-name"), r.name);
-  setText(q(".sb-team-sub"), `${r.anomalies ?? 0} anomalies · ${openOf(r)} to go`);
   setText(q(".sb-prog-text"), progressText(r));
   setText(q(".sb-prog-pct"), pctText(r));
   const segs = segmentsOf(r);

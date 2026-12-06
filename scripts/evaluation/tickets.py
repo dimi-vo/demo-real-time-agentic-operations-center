@@ -21,8 +21,8 @@ Pure functions over plain data, so they're unit-tested offline. The definitions 
   answer key, which then held every ticket; now that it holds the HIGH ones only, a ticket with
   no record is scored as LOW, and that is how a classifier is judged on the LOW tickets.
 - **Verdict.** The `severity` of the ticket's first `ticket_verdicts` record: HIGH, LOW or
-  INVALID, which is how a record reads any other value, a blank or a lane's
-  `INVALID_CHECK_<AGENT>_OUTPUT` included (D-093). A ticket with no verdict written by the end
+  INVALID, which is how a record reads any other value, a blank or a null (a failed call or
+  an answer that did not parse, D-097) included. A ticket with no verdict written by the end
   of the range plus 30 s is **never classified**, which usually means its lane's INSERT (5.1.2
   or 5.1.3) isn't running; a record read without a Kafka timestamp always counts. A verdict is
   right when it equals the true severity, so INVALID and never classified count as wrong. A
@@ -38,8 +38,7 @@ Pure functions over plain data, so they're unit-tested offline. The definitions 
   away until the replay writes it again. The responder's timing comes from that row's Kafka
   timestamp. For really-HIGH tickets classified HIGH, at any priority: answered or not, and right
   when the action is the expected one (INVALID covers a failed call or an action outside the
-  three: any value but those, the responder's `INVALID_CHECK_TICKET_RESPONDER_OUTPUT` or a
-  blank included, D-093). Responder accuracy = right actions / answered.
+  three: any value but those, a null or a blank included, D-097). Responder accuracy = right actions / answered.
   - An answer to a really-LOW ticket called HIGH (a classifier false alarm) is **unexpected**,
     and not scored against the responder.
   - An answer to a ticket with no HIGH verdict is a **routing error**: the 5.3 INSERT reads
@@ -88,7 +87,7 @@ TICKET_VERDICTS = "ticket_verdicts"
 TICKET_TRIAGE = "ticket_triage"
 TICKET_BACKLOG = "ticket_backlog"
 CHECKOUT_DECISIONS = "checkout_decisions"  # D-073
-TICKET_RESPONDER = "ticket_responder"  # lab 5.3's agent (D-068); checkout_decisions has no agent_name
+TICKET_RESPONDER = "ticket_responder"  # lab 5.3's agent (D-068); no decisions table names its agent (D-094)
 # The responder's actions (D-068): the section 4 vocabulary's ROLLBACK and INVESTIGATE_UPSTREAM,
 # and SCALE_OUT, which no metric agent offers since the surges were retired. They sit here, with
 # the table they are written to, since D-073 took them out of the metric agents' table.
@@ -221,8 +220,7 @@ def _text(v: str | None) -> str:
 
 def _answer(value: str | None, allowed: tuple[str, ...]) -> str:
     """An agent's answer, trimmed and upper-cased, when it is one of its allowed answers, and
-    INVALID for anything else, a blank or a lab INSERT's INVALID_CHECK_<AGENT>_OUTPUT included
-    (D-093)."""
+    INVALID for anything else, a blank or a null included (D-093, D-097)."""
     answer = _text(value).upper()
     return answer if answer in allowed else INVALID
 

@@ -1,4 +1,4 @@
-"""evaluate's decision scoring: validity, routing, coverage, per-incident matching.
+"""evaluate's decision scoring: validity, coverage, per-incident matching.
 
 Section 4 has one agent per use case (D-072): the health agent answers every payments anomaly on
 `service_health`, the release agent web-gateway's error-rate breaches on `service_error_rate`.
@@ -50,12 +50,9 @@ def _series(service, n, overrides=None):
     return [_row(service, k, **overrides.get(k, {})) for k in range(n)]
 
 
-def _dec(service, k, agent=None, trigger="LATENCY_HIGH", action=ROLLBACK, **kw):
-    """A decision; by default from the agent its trigger belongs to."""
-    return DecisionRow(
-        window_end=T0 + 10 * k + 10, service_name=service, agent_name=agent or AGENT_FOR_TRIGGER[trigger],
-        trigger=trigger, action=action, **kw,
-    )  # fmt: skip
+def _dec(service, k, trigger="LATENCY_HIGH", action=ROLLBACK, **kw):
+    """A decision, from its service's agent: the table names none (D-094)."""
+    return DecisionRow(window_end=T0 + 10 * k + 10, service_name=service, trigger=trigger, action=action, **kw)
 
 
 def _inc(
@@ -73,7 +70,7 @@ def _score(decisions, rows, incidents, frm=T0, to=None):
     return score_decisions(decisions, rows, incidents, frm, to if to is not None else T0 + 10_000)
 
 
-# --- validity and routing ----------------------------------------------------------
+# --- validity ----------------------------------------------------------------------
 
 
 def test_each_trigger_belongs_to_the_agent_of_its_use_case():
@@ -86,6 +83,16 @@ def test_each_trigger_belongs_to_the_agent_of_its_use_case():
         TRAFFIC_LOW: HEALTH_AGENT,
     }
     assert ALLOWED_ACTIONS[RELEASE_AGENT] == (ROLLBACK, OBSERVE)
+
+
+def test_a_row_is_its_services_agents_and_a_web_gateway_row_has_its_one_trigger():
+    """D-094: neither table names its agent, and web_gateway_decisions writes no trigger."""
+    web = DecisionRow.from_record({"window_end": iso(T0 + 10), "service_name": "web-gateway", "action": "OBSERVE"})
+    pay = DecisionRow.from_record(
+        {"window_end": iso(T0 + 10), "service_name": "payments", "trigger": "TRAFFIC_LOW", "action": "OBSERVE"}
+    )
+    assert (web.agent_name, web.trigger) == (RELEASE_AGENT, ERROR_RATE_HIGH)
+    assert (pay.agent_name, pay.trigger) == (HEALTH_AGENT, TRAFFIC_LOW)
 
 
 def test_an_action_outside_the_agents_set_is_invalid():
@@ -101,21 +108,20 @@ def test_an_action_outside_the_agents_set_is_invalid():
 @pytest.mark.parametrize(
     ("service", "agent", "trigger", "action"),
     [
-        ("payments", HEALTH_AGENT, "LATENCY_HIGH", "INVALID_CHECK_HEALTH_AGENT_OUTPUT"),  # what lab 4.3 writes
-        ("web-gateway", RELEASE_AGENT, ERROR_RATE_HIGH, "INVALID_CHECK_RELEASE_AGENT_OUTPUT"),
+        ("web-gateway", RELEASE_AGENT, ERROR_RATE_HIGH, None),  # what lab 4.3 writes for a failed call (D-097)
         ("payments", HEALTH_AGENT, "LATENCY_HIGH", "MAYBE"),  # what a team's own INSERT might write
         ("payments", HEALTH_AGENT, "LATENCY_HIGH", ""),
         ("payments", HEALTH_AGENT, "LATENCY_HIGH", None),
     ],
 )
 def test_a_record_outside_the_vocabulary_reads_invalid_and_counts_as_invalid(service, agent, trigger, action):
-    """D-093: evaluate tests the agent's allowed actions, never one value, so each lab INSERT's own
-    INVALID_CHECK_<AGENT>_OUTPUT, any other word and a blank all read as INVALID, the word it
-    prints, and none counts as a valid action."""
+    """D-093: evaluate tests the agent's allowed actions, never one value, so a lab INSERT's null for
+    a failed call (D-097), any other word and a blank all read as INVALID, the word it prints, and
+    none counts as a valid action."""
     d = DecisionRow.from_record(
-        {"window_end": iso(T0 + 10), "service_name": service, "agent_name": agent, "trigger": trigger, "action": action}
+        {"window_end": iso(T0 + 10), "service_name": service, "trigger": trigger, "action": action}
     )
-    assert (d.action, d.valid, d.routed_correctly) == (INVALID, False, True)
+    assert (d.action, d.valid, d.agent_name) == (INVALID, False, agent)
     rep = _score([d], [], [])
     assert (rep.agents[agent].decisions, rep.agents[agent].valid, rep.agents[agent].actions) == (1, 0, {INVALID: 1})
 
@@ -132,22 +138,14 @@ def test_the_health_agent_may_roll_back_investigate_upstream_or_observe_and_noth
     ]
     rep = _score(decisions, rows, [])
     assert (rep.agents[HEALTH_AGENT].decisions, rep.agents[HEALTH_AGENT].valid) == (4, 3)
-    assert rep.agents[HEALTH_AGENT].routing_errors == 0
 
 
-def test_a_trigger_belonging_to_another_agent_is_a_routing_error():
-    # The latency INSERT an older lab 4.3 had, say, still running: the release agent on payments.
-    d = _dec("payments", 10, agent=RELEASE_AGENT, trigger="LATENCY_HIGH", action=OBSERVE)
-    rep = _score([d], _series("payments", 20, {10: {"lat": "HIGH"}}), [])
-    assert rep.agents[RELEASE_AGENT].routing_errors == 1
-
-
-def test_a_decision_from_an_agent_no_lab_creates_is_misrouted_invalid_and_unexpected():
-    old = _dec("payments", 10, agent="retired_agent", trigger="TRAFFIC_LOW", action=INVESTIGATE_UPSTREAM)
-    rep = _score([old], _series("payments", 20, {10: {"trf": "LOW"}}), [])
-    assert (rep.agents["retired_agent"].routing_errors, rep.agents["retired_agent"].valid) == (1, 0)
+def test_a_payments_trigger_the_health_agent_does_not_own_is_unexpected():
+    # A team's own INSERT writing web-gateway's trigger on payments: the row it answered is missing.
+    wrong = _dec("payments", 10, trigger=ERROR_RATE_HIGH, action=INVESTIGATE_UPSTREAM)
+    rep = _score([wrong], _series("payments", 20, {10: {"trf": "LOW"}}), [])
     assert rep.coverage.missing == [("payments", T0 + 110, HEALTH_AGENT, TRAFFIC_LOW)]
-    assert rep.coverage.unexpected == [old]
+    assert rep.coverage.unexpected == [wrong]
 
 
 # --- coverage ----------------------------------------------------------------------
@@ -316,7 +314,6 @@ def test_from_record_parses_a_metric_decisions_row():
         {
             "window_end": "2027-01-15T12:00:10Z",
             "service_name": "payments",
-            "agent_name": HEALTH_AGENT,
             "trigger": "LATENCY_HIGH",
             "action": " rollback ",
             "target": " 2.9.4 ",
@@ -324,7 +321,7 @@ def test_from_record_parses_a_metric_decisions_row():
             "raw_response": "Action: ROLLBACK\nTarget: 2.9.4\nReason: ...",
         }
     )
-    assert d.action == ROLLBACK and d.valid and d.routed_correctly
+    assert d.action == ROLLBACK and d.valid and d.agent_name == HEALTH_AGENT
     assert d.target == "2.9.4"
     assert d.key == ("payments", d.window_end)
 
@@ -396,7 +393,7 @@ def test_a_missing_decisions_topic_skips_the_decision_half_too(monkeypatch, caps
 def test_the_coverage_section_names_each_missing_call_by_agent_and_trigger(monkeypatch, capsys):
     """The fixture's five payments latency anomalies, 09:46:00 to 09:46:50: the health agent
     answered the first (D-072)."""
-    decision = {"window_end": "2026-11-12T09:46:00.000Z", "service_name": "payments", "agent_name": HEALTH_AGENT,
+    decision = {"window_end": "2026-11-12T09:46:00.000Z", "service_name": "payments",
                 "trigger": "LATENCY_HIGH", "action": "ROLLBACK", "target": "2.9.4"}  # fmt: skip
     out = _main_with_tables(monkeypatch, capsys, [decision], ["--to", "2026-11-12T09:50:00Z"])
     assert "1/5 anomalous rows have a decision with the right agent and trigger" in out
@@ -418,8 +415,7 @@ def _err(service, k, status="NORMAL", prev="3.4.3"):
 
 
 def test_an_error_rate_decision_belongs_to_the_release_agent():
-    assert _dec("web-gateway", 40, agent=RELEASE_AGENT, trigger="ERROR_RATE_HIGH").routed_correctly
-    assert not _dec("web-gateway", 40, agent=HEALTH_AGENT, trigger="ERROR_RATE_HIGH").routed_correctly
+    assert _dec("web-gateway", 40, trigger="ERROR_RATE_HIGH").agent_name == RELEASE_AGENT
 
 
 def test_a_high_error_rate_row_expects_one_release_agent_call():
@@ -449,13 +445,14 @@ def test_an_error_rate_rollback_is_scored_against_the_rows_previous_version():
 
 def _main_with_error_rate(monkeypatch, capsys, health, argv=()):
     """Run `evaluate` against fake Kafka reads: lab 2.2's rows for a web-gateway bad deploy
-    and its ground truth, with `health` as service_health (None: the table is missing)."""
+    and its ground truth, with `health` as service_health (None: the table is missing). The rows
+    have no service_name, as the table has none (D-099): evaluate adds web-gateway's."""
     from scripts import evaluate
     from scripts.common.topic_reader import iso
 
     def rec(k, status):
-        return {"service_name": "web-gateway", "window_start": iso(T0 + 10 * k), "window_end": iso(T0 + 10 * k + 10),
-                "traffic_count": 500, "error_count": 200 if status == "HIGH" else 2,
+        return {"window_start": iso(T0 + 10 * k), "window_end": iso(T0 + 10 * k + 10), "traffic_count": 500,
+                "error_count": 200 if status == "HIGH" else 2,
                 "error_rate": 0.4 if status == "HIGH" else 0.004, "error_status": status, "version": "3.4.4",
                 "previous_version": "3.4.3", "last_change": "DEPLOY", "seconds_since_deploy": 10}  # fmt: skip
 
@@ -484,9 +481,12 @@ def test_evaluate_scores_the_error_rate_table_without_service_health(monkeypatch
 
 
 def test_evaluate_dumps_and_rereads_the_error_rate_rows(monkeypatch, capsys, tmp_path):
+    import json
+
     dump = tmp_path / "error_rate.jsonl"
     _main_with_error_rate(monkeypatch, capsys, health=None, argv=["--dump-error-rate", str(dump)])
-    assert len(dump.read_text().splitlines()) == 80
+    rows = [json.loads(line) for line in dump.read_text().splitlines()]
+    assert len(rows) == 80 and {r["service_name"] for r in rows} == {"web-gateway"}  # added on read (D-099)
 
 
 def test_the_metric_half_scores_offline_against_an_answer_key_dump(monkeypatch, capsys, tmp_path):
@@ -537,7 +537,7 @@ def _kafka(monkeypatch, topics):
     return reads
 
 
-def _keyed(window_end, agent=HEALTH_AGENT, action="ROLLBACK", written="09:47:00"):
+def _keyed(window_end, action="ROLLBACK", written="09:47:00"):
     """A payments_decisions record on the fixture's payments, as read_topic(keys=True) hands it
     over: the value (every column, 'value.fields-include' = 'all'), its Avro key and its Kafka
     timestamp, times as the decoder gives them."""
@@ -546,7 +546,7 @@ def _keyed(window_end, agent=HEALTH_AGENT, action="ROLLBACK", written="09:47:00"
     from scripts.common.topic_reader import KAFKA_KEY, KAFKA_TIMESTAMP
 
     we = datetime.fromisoformat(f"2026-11-12T{window_end}")  # naive: a TIMESTAMP(3)
-    return {"window_end": we, "service_name": "payments", "agent_name": agent, "trigger": "LATENCY_HIGH",
+    return {"window_end": we, "service_name": "payments", "trigger": "LATENCY_HIGH",
             "action": action, "target": "2.9.4" if action == "ROLLBACK" else None, "reason": "r", "raw_response": "",
             KAFKA_KEY: {"window_end": we, "service_name": "payments"},
             KAFKA_TIMESTAMP: datetime.fromisoformat(f"2026-11-12T{written}+00:00")}  # fmt: skip
@@ -564,10 +564,10 @@ def _tombstone(window_end):
 def test_the_metric_decisions_are_read_as_upsert_tables_and_their_dump_holds_the_rows(
     monkeypatch, capsys, tmp_path
 ):  # fmt: skip
-    """The fixture's five anomalies. The health agent answers 09:46:00, but an older lab 4.3 left
-    running answers it later and replaces that answer; its 09:46:10 answer is tombstoned by a
-    reset; its 09:46:20 answer is written twice, OBSERVE then ROLLBACK, by an INSERT started again
-    without a reset. Two rows are left, and the stale one still fails its checks."""
+    """The fixture's five anomalies. The health agent answers 09:46:00, and an older lab 4.3 left
+    running answers it later, OBSERVE, and replaces that answer; its 09:46:10 answer is tombstoned
+    by a reset; its 09:46:20 answer is written twice, OBSERVE then ROLLBACK, by an INSERT started
+    again without a reset. Two rows are left, each the last one written for its key."""
     import json
     from pathlib import Path
 
@@ -579,7 +579,7 @@ def test_the_metric_decisions_are_read_as_upsert_tables_and_their_dump_holds_the
         _keyed("09:46:00"),
         _keyed("09:46:10"),
         _tombstone("09:46:10"),
-        _keyed("09:46:00", agent=RELEASE_AGENT, written="09:47:05"),
+        _keyed("09:46:00", action="OBSERVE", written="09:47:05"),
         _keyed("09:46:20", action="OBSERVE"),
         _keyed("09:46:20", written="09:48:00"),
     ]
@@ -592,15 +592,15 @@ def test_the_metric_decisions_are_read_as_upsert_tables_and_their_dump_holds_the
     online = " ".join(capsys.readouterr().out.split())
     assert {topic for topic, keys in reads if keys} == {web_gateway, payments}
     assert "2 decisions in the scored range (2 read in total)" in online
-    assert "1/5 anomalous rows have a decision with the right agent and trigger" in online
-    assert "Missing decisions: 4 payments 09:46:00 health_agent LATENCY_HIGH" in online
-    assert "the wrong agent or trigger for it): 1" in online
-    assert "│ release_agent │ 1 │ 100% │ 1 │ ROLLBACK 1 │" in online  # the stale answer is misrouted
+    assert "2/5 anomalous rows have a decision with the right agent and trigger" in online
+    assert "Missing decisions: 3 payments 09:46:10 health_agent LATENCY_HIGH" in online
+    assert "Decisions no anomalous row called for" not in online
+    assert "│ health_agent │ 2 │ 100% │ OBSERVE 1, ROLLBACK 1 │" in online  # the stale answer replaced the first
 
     rows = [json.loads(line) for line in dumps["decisions"].read_text().splitlines()]
-    assert [(r["window_end"], r["agent_name"], r["action"], r["kafka_timestamp"]) for r in rows] == [
-        ("2026-11-12T09:46:00.000Z", RELEASE_AGENT, "ROLLBACK", "2026-11-12T09:47:05.000Z"),
-        ("2026-11-12T09:46:20.000Z", HEALTH_AGENT, "ROLLBACK", "2026-11-12T09:48:00.000Z"),
+    assert [(r["window_end"], r["action"], r["kafka_timestamp"]) for r in rows] == [
+        ("2026-11-12T09:46:00.000Z", "OBSERVE", "2026-11-12T09:47:05.000Z"),
+        ("2026-11-12T09:46:20.000Z", "ROLLBACK", "2026-11-12T09:48:00.000Z"),
     ]  # the rows in the order they were last written, with nothing of the key but its columns
 
     evaluate.main(["--to", "2026-11-12T09:50:00Z", "--rows", str(dumps["health"]),
@@ -610,8 +610,9 @@ def test_the_metric_decisions_are_read_as_upsert_tables_and_their_dump_holds_the
 
 
 def test_the_decision_half_reads_every_metric_table_as_one_list(monkeypatch, capsys, tmp_path):
-    """D-091: one decisions table per use case, read as one list of rows, each naming its service.
-    By default both tables; --decisions-topic takes a comma-separated list, and --decision-rows
+    """D-091: one decisions table per use case, read as one list of rows. Neither table has a
+    service_name (D-098), so each row gets its table's as it is read, and the dump keeps it. By
+    default both tables; --decisions-topic takes a comma-separated list, and --decision-rows
     one, a dump per file, as --dump-decisions writes every table's rows to one."""
     import json
     from pathlib import Path
@@ -622,10 +623,9 @@ def test_the_decision_half_reads_every_metric_table_as_one_list(monkeypatch, cap
               .read_text().splitlines() if line.strip()]  # fmt: skip
     web_gateway, payments = evaluate.METRIC_DECISIONS
     rows = {
-        web_gateway: {"window_end": "2026-11-12T09:46:00.000Z", "service_name": "web-gateway",
-                      "agent_name": RELEASE_AGENT, "trigger": "ERROR_RATE_HIGH", "action": "OBSERVE", "target": None},
-        payments: {"window_end": "2026-11-12T09:46:00.000Z", "service_name": "payments", "agent_name": HEALTH_AGENT,
-                   "trigger": "LATENCY_HIGH", "action": "ROLLBACK", "target": "2.9.4"},
+        web_gateway: {"window_end": "2026-11-12T09:46:00.000Z", "action": "OBSERVE", "target": None},
+        payments: {"window_end": "2026-11-12T09:46:00.000Z", "trigger": "LATENCY_HIGH", "action": "ROLLBACK",
+                   "target": "2.9.4"},
     }  # fmt: skip
     tables = {evaluate.SERVICE_HEALTH: health, evaluate.ANSWER_KEY: [], **{t: [r] for t, r in rows.items()}}
     monkeypatch.setattr(evaluate, "_read_table", lambda topic, creds, root, upsert=False: tables.get(topic))
@@ -643,8 +643,8 @@ def test_the_decision_half_reads_every_metric_table_as_one_list(monkeypatch, cap
     assert f"{payments} + {web_gateway}: 2 decisions in the scored range (2 read in total)" in listed
 
     files = {topic: tmp_path / f"{topic}.jsonl" for topic in rows}
-    for topic, row in rows.items():
-        files[topic].write_text(json.dumps(row) + "\n")
+    for topic, row in rows.items():  # as --dump-decisions writes them: with the table's service
+        files[topic].write_text(json.dumps({**row, "service_name": evaluate.DECISIONS_SERVICE[topic]}) + "\n")
     offline = run("--decision-rows", ",".join(str(f) for f in files.values()))
     assert "2 decisions in the scored range (2 read in total)" in offline
     assert offline[offline.index("Agents") :] == both[both.index("Agents") :]

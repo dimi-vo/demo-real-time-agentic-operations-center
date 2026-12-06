@@ -11,14 +11,16 @@
 -- written once, and routed here afterwards. It is also the example in Confluent's statement-set
 -- documentation.
 --
--- An invalid verdict, a classifier's INVALID_CHECK_..._OUTPUT value (D-093), goes to triage to
--- fail safe: a call that failed, on what might be a real outage, lands in the queue that people
--- and the responder watch, not in the backlog. The responder still answers only the HIGH rows:
--- 5.3's INSERT filters on HIGH, so it spends no call on an invalid one.
+-- An invalid verdict, any severity but HIGH or LOW, goes to triage to fail safe: a call that
+-- failed, on what might be a real outage, lands in the queue that people and the responder watch,
+-- not in the backlog. A failed call's severity is null (D-097), and in SQL a null is neither
+-- = 'LOW' nor <> 'LOW', so the triage leg asks for a severity IS DISTINCT FROM 'LOW', which a
+-- null is. The responder still answers only the HIGH rows: 5.3's INSERT filters on HIGH, so it
+-- spends no call on an invalid one.
 --
 -- This is the repo's first statement set: EXECUTE STATEMENT SET runs its INSERTs as one
 -- statement and one Flink job. Both legs start, stop, fail and restart together, from the same
--- offsets, and the two conditions are complementary (severity is NOT NULL), so every verdict
+-- offsets, and the two conditions are complementary, a null severity included, so every verdict
 -- lands in exactly one queue for as long as the router runs. Two separate INSERTs could not
 -- promise that: one could be stopped, or never started, while the other runs. The two legs
 -- also share one scan of ticket_verdicts. Paste and run it as one statement, from EXECUTE to
@@ -39,7 +41,7 @@ BEGIN
   INSERT INTO `ticket_triage`
   SELECT `event_time`, `ticket_id`, `source`, `service_name`, `priority`, `subject`, `description`, `severity`, `reason`, `raw_response`
   FROM `ticket_verdicts` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
-  WHERE `severity` <> 'LOW';
+  WHERE `severity` IS DISTINCT FROM 'LOW';
 
   INSERT INTO `ticket_backlog`
   SELECT `event_time`, `ticket_id`, `source`, `service_name`, `priority`, `subject`, `description`, `severity`, `reason`, `raw_response`

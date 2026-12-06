@@ -7,11 +7,13 @@
 -- threshold (D-067). The release agent's INSERT (lab 4.3, web-gateway's use case, D-072),
 -- ops-wall and `uv run evaluate` read it.
 --
--- The 12 columns are the 12 columns of the 2.2 INSERT's query, in the same order: the INSERT is
--- positional. error_status is what the agent reads: HIGH when the window's errors are at
--- least 25 % of its requests, else NORMAL (a window with no requests is NORMAL, and its
--- error_rate is null). Every window is written, not only the HIGH ones, so the table shows
--- a normal window next to a breach. No tier or ready_replicas: this lab doesn't use them.
+-- The 11 columns are the 11 columns of the 2.2 INSERT's query, in the same order: the INSERT is
+-- positional. No service_name: every row is web-gateway's, so the table says it, as the
+-- decisions tables do (D-098, D-099). error_status is what the agent reads: HIGH when the
+-- window's errors are at least 25 % of its requests, else NORMAL (a window with no requests is
+-- NORMAL, and its error_rate is null). Every window is written, not only the HIGH ones, so the
+-- table shows a normal window next to a breach. No tier or ready_replicas: this lab doesn't use
+-- them.
 --
 -- detected_at, the last column, is when the rule produced the row's verdict:
 -- CURRENT_TIMESTAMP evaluated per row, a TIMESTAMP_LTZ instant for the reason given in
@@ -37,9 +39,8 @@
 -- the INSERT writes.
 
 CREATE TABLE IF NOT EXISTS `service_error_rate` (
-  `service_name` STRING COMMENT 'River Shop service this window describes (web-gateway)',
   `window_start` TIMESTAMP(3) NOT NULL COMMENT 'Start of the 10-second tumbling window',
-  `window_end` TIMESTAMP(3) NOT NULL COMMENT 'End of the window; with service_name, the row identity',
+  `window_end` TIMESTAMP(3) NOT NULL COMMENT 'End of the window, the row identity',
   `traffic_count` INT COMMENT 'Requests in the window (SUM of the per-second traffic_count)',
   `error_count` INT COMMENT 'Failed requests in the window (SUM of the per-second error_count)',
   `error_rate` DOUBLE COMMENT 'error_count / traffic_count, from 0 to 1; null when the window has no requests',
@@ -57,7 +58,6 @@ WITH (
   'kafka.consumer.isolation-level' = 'read-uncommitted',
   'kafka.retention.time' = '24 h',
   'scan.startup.mode' = 'earliest-offset',
-  'value.format' = 'avro-registry',
-  'value.fields-include' = 'all'
+  'value.format' = 'avro-registry'
 );
 

@@ -14,10 +14,10 @@
 --
 -- The seven ticket columns come first, copied from support_tickets, so the router and the responder
 -- read one table without a join; priority tells which classifier wrote the row. Then the verdict:
--- severity is HIGH or LOW when the call succeeded and the answer parsed to one of them, and
--- otherwise the lane's own invalid value, INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT or
--- INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT (D-093); never null, like
--- checkout_decisions.action, so the router puts every verdict in exactly one queue; reason is the
+-- severity is the classifier's answer as it parsed, HIGH or LOW, and null when the call failed or
+-- the answer did not parse. Anything but HIGH or LOW, a null included, is an invalid verdict
+-- (D-097): the router sends it to ticket_triage, so every verdict lands in exactly one queue, and
+-- no INSERT has to check it; reason is the
 -- classifier's explanation, which lab 5.3 passes on to the responder; raw_response keeps the full
 -- answer. Nothing here says what the ticket really is: a truly HIGH one is in answer_key (D-076),
 -- which no agent reads. A ticket here twice means a lane's filter leaks, so both classifiers judged
@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS `ticket_verdicts` (
   `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it: lab 5.1 writes the P1 rows from its P1 lane and the others from its non-P1 lane',
   `subject` STRING COMMENT 'The ticket subject line',
   `description` STRING COMMENT 'The ticket text: one to three sentences in English',
-  `severity` STRING NOT NULL COMMENT 'The classifier verdict: HIGH or LOW, or INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT or INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT, by lane, when the call failed or the answer did not parse',
+  `severity` STRING COMMENT 'The classifier verdict: HIGH or LOW; anything else, null included, is an invalid verdict, which lab 5.2 routes to ticket_triage',
   `reason` STRING COMMENT 'The classifier explanation, one or two sentences; lab 5.3 passes it to the responder',
   `raw_response` STRING COMMENT 'The full classifier answer, kept for debugging when parsing returns null',
   WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND

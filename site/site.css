@@ -1,0 +1,135 @@
+/* The hackathon team pages (D-098), in the ops wall's design: its palette, Geist fonts, dotted
+   page, hairline panels and "+" corner marks, copied from scripts/opswall/static/opswall.css.
+   Dark only, as the wall (D-035). */
+
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("fonts/geist.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Geist Mono";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("fonts/geist-mono.woff2") format("woff2");
+}
+
+:root {
+  color-scheme: dark;
+  --bg: #08090B;          /* the page */
+  --surface: #0D0F12;     /* the panels */
+  --raised: #15181D;      /* a card while hovered */
+  --hairline: #1E2228;    /* panel borders, the header rule */
+  --line: #2A2F37;
+  --text: #ECEDEE;
+  --text-2: #8B919B;      /* labels, the COMMENT strings */
+  --text-3: #7A808A;
+  --accent: #F5B544;      /* the output columns the progress statement reads */
+  --blue: #8FB8FF;        /* the columns that travel from the input to the output */
+  --green: #5AD08A;
+  --corner: #5C626C;      /* the "+" corner marks */
+  --dots: #171A1F;        /* the page's dot grid */
+  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  font-family: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  box-sizing: border-box;
+}
+*, *::before, *::after { box-sizing: inherit; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text);
+  min-height: 100vh;
+  padding: calc(28px + env(safe-area-inset-top, 0px)) clamp(16px, 3vw, 40px)
+    calc(56px + env(safe-area-inset-bottom, 0px));
+  background-color: var(--bg);
+  background-image: radial-gradient(var(--dots) 1px, transparent 1px);
+  background-size: 24px 24px;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; }
+
+.page, .stack { display: flex; flex-direction: column; gap: 28px; }
+
+/* The header, as the wall's */
+.top {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+  padding-bottom: 20px; border-bottom: 1px solid var(--hairline);
+}
+.top .logo { width: 28px; height: 28px; flex: none; }
+.top h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+.top h1 a { text-decoration: none; }
+
+.eyebrow {
+  font-family: var(--mono); font-size: 11px; font-weight: 500;
+  letter-spacing: 0.12em; text-transform: uppercase; color: var(--green);
+}
+
+/* Panels and their "+" marks at the top-left and bottom-right corners */
+.panel {
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+}
+.frame { position: relative; }
+.frame::before, .frame::after {
+  content: ""; position: absolute; width: 11px; height: 11px; pointer-events: none;
+  background: linear-gradient(var(--corner), var(--corner)) center / 1px 100% no-repeat,
+    linear-gradient(var(--corner), var(--corner)) center / 100% 1px no-repeat;
+}
+.frame::before { top: -6px; left: -6px; }
+.frame::after { bottom: -6px; right: -6px; }
+
+/* The home page: a card per use case, the whole card the link */
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 28px; }
+.card {
+  display: flex; flex-direction: column; gap: 14px; padding: 20px 24px 18px;
+  text-decoration: none;
+}
+.card:hover, .card:focus-visible { background: var(--raised); border-color: var(--line); outline: none; }
+.card h2 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+.flow { margin: 0; font-family: var(--mono); font-size: 12px; line-height: 1.6; color: var(--text-2); }
+.flow .to { color: var(--text-3); }
+
+/* A use-case page: the back link and title, the legend, then the CREATE statements */
+.back { font-size: 13px; font-weight: 500; color: var(--text-2); text-decoration: none; }
+.back:hover { color: var(--text); }
+.page-head { display: flex; flex-direction: column; gap: 10px; }
+.page-head h2 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.01em; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 16px; margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--text-2); }
+.legend li { display: inline-flex; align-items: center; gap: 6px; }
+.legend li::before { content: ""; width: 8px; height: 8px; border-radius: 2px; }
+.legend .travel::before { background: var(--blue); }
+.legend .prog::before { background: var(--accent); }
+
+/* The inputs one below the other on the left, the output on the right, the arrow between them.
+   A narrow screen stacks them all, the arrow pointing down. */
+.tables { display: flex; align-items: flex-start; gap: 16px; }
+.inputs { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 24px; }
+.tables > .ddl { flex: 1 1 0; }
+.ddl { min-width: 0; padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
+.ddl-head { display: flex; flex-direction: column; gap: 2px; }
+.ddl-head .eyebrow { font-size: 10px; }
+.ddl-head h3 { margin: 0; font-family: var(--mono); font-size: 12px; font-weight: 600; }
+.arrow { flex: none; margin-top: 30px; font-family: var(--mono); font-size: 16px; color: var(--corner); }
+@media (max-width: 1000px) {
+  .tables { flex-direction: column; align-items: stretch; }
+  .arrow { align-self: center; margin-top: 0; transform: rotate(90deg); }
+}
+
+/* A CREATE statement: one block per line, so a long line wraps under a hanging indent */
+.sql { font-family: var(--mono); font-size: 10.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.sql .l { display: block; white-space: pre-wrap; padding-left: 4ch; text-indent: -4ch; }
+.sql .cmt { color: var(--text-2); }
+.sql .travel { color: var(--blue); font-weight: 600; }
+/* A column the progress statement reads: an amber tint and bar on its whole line, so a name that
+   also travels keeps its blue */
+.sql .prog {
+  background: rgb(245 181 68 / 0.13); box-shadow: inset 2px 0 0 var(--accent);
+  border-radius: 2px; margin-left: -6px; padding-left: calc(4ch + 6px);
+}

@@ -38,4 +38,6 @@ uv run debug-agent --use-case web-gateway   # or payments, checkout, code-securi
 ```
 
 It lists the newest 10 problems of the last hour: wrong answers, false alarms and anomalies with
-no decision. `--all` adds the right ones; `--limit` and `--minutes` change how many and how far back.
+no decision. `--all` adds the right ones; `--correct`, `--wrong` and `--false-alarm` show only
+those, and combine (`--correct --false-alarm`); `--limit` and `--minutes` change how many and how
+far back.

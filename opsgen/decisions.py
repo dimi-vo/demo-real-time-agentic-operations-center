@@ -9,13 +9,14 @@ into an `opsgen.engine.Decision` and queued; the driver drains the queue before 
 hands the decisions to `Simulation.tick`, where a correct answer resolves its incident.
 
 The two tables hold the two lab 4.3 agents' decisions, one table per use case (D-091): the
-release agent's on web-gateway and the health agent's on payments (D-072). They have one shape,
-and each decision names its service, so the engine takes them alike, whichever topic they came
-from. The ticket responder (lab 5.3) writes to its own table, `checkout_decisions`, which ops-sim
-never reads: tickets are fire and forget for it, since checkout never has an incident to resolve
-(D-073).
+release agent's on web-gateway and the health agent's on payments (D-072). Neither names its
+agent or its service, and web_gateway_decisions has no trigger, its one trigger being
+ERROR_RATE_HIGH (D-094, D-098): the topic says all three, so a decision gets them from the topic
+it came from, and the engine takes the two alike. The ticket responder (lab 5.3) writes to its
+own table, `checkout_decisions`, which ops-sim never reads: tickets are fire and forget for it,
+since checkout never has an incident to resolve (D-073).
 
-Each is an upsert table keyed by `(window_end, service_name)` (D-076), and its value keeps
+Each is an upsert table keyed by `window_end` (D-076, D-098), and its value keeps
 every column (`'value.fields-include' = 'all'`), so a decision decodes from the value alone, as
 before. `uv run reset` deletes decisions with tombstones, records with no value;
 ops-sim skips them before decoding. A deleted decision changes nothing here: whatever it did
@@ -44,8 +45,14 @@ from scripts.common.topic_reader import epoch_seconds
 
 # The section 4 agents' decisions, one table per use case (D-091): web-gateway's, then payments'.
 DECISIONS_TOPICS = ("web_gateway_decisions", "payments_decisions")
-# What the engine needs; set on every decision.
-_FIELDS = ("service_name", "window_end", "agent_name", "trigger", "action")
+# Each topic's service and agent, which neither table names, and web-gateway's one trigger,
+# which its table doesn't write (D-094, D-098).
+SERVICES = {"web_gateway_decisions": "web-gateway", "payments_decisions": "payments"}
+AGENTS = {"web_gateway_decisions": "release_agent", "payments_decisions": "health_agent"}
+FIXED_TRIGGERS = {"web_gateway_decisions": "ERROR_RATE_HIGH"}
+# What the engine needs from the record; set on every decision. Not the action: it is null when
+# the agent's call failed or its answer did not parse (D-097), a decision that resolves nothing.
+_FIELDS = ("window_end",)
 POLL_TIMEOUT_SECONDS = 0.5
 RETRY_SECONDS = 3.0
 # What a consumer reports while a topic or partition isn't there yet, or at its end: not
@@ -98,18 +105,21 @@ def make_deserializer(sr: SchemaRegistryClient) -> AvroDeserializer:
 
 def decode_decision(value: bytes, deserializer: AvroDeserializer, topic: str) -> Decision:
     """One message value of `topic`, one of `DECISIONS_TOPICS`, as a `Decision`, decoded with that
-    topic's registered schema. `window_end` arrives as a naive datetime, UTC wall-clock (D-048).
-    Raises if the record can't be decoded or lacks one of the fields the engine needs."""
+    topic's registered schema, its service, its agent and, for web-gateway, its trigger from the
+    topic.
+    `window_end` arrives as a naive datetime, UTC wall-clock (D-048). Raises if the record can't
+    be decoded or lacks one of the fields the engine needs."""
     record = deserializer(value, SerializationContext(topic, MessageField.VALUE))
-    missing = [f for f in _FIELDS if (record or {}).get(f) is None]
+    fields = _FIELDS if topic in FIXED_TRIGGERS else (*_FIELDS, "trigger")
+    missing = [f for f in fields if (record or {}).get(f) is None]
     if missing:
         raise ValueError(f"record lacks {', '.join(missing)}")
     return Decision(
-        service_name=record["service_name"],
+        service_name=SERVICES[topic],
         window_end=epoch_seconds(record["window_end"]),
-        agent_name=record["agent_name"],
-        trigger=record["trigger"],
-        action=record["action"],
+        agent_name=AGENTS[topic],
+        trigger=FIXED_TRIGGERS.get(topic) or record["trigger"],
+        action=record.get("action"),
     )
 
 

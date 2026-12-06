@@ -86,9 +86,9 @@ body {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
   gap: 16px; padding-bottom: 20px; border-bottom: 1px solid var(--hairline);
 }
-.title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 14px; }
+.title { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.top .logo { width: calc(28px * var(--fs)); height: calc(28px * var(--fs)); flex: none; }
 .top h1 { margin: 0; font-size: calc(22px * var(--fs)); font-weight: 600; letter-spacing: -0.01em; }
-.subtitle { font-size: calc(13px * var(--fs)); color: var(--text-2); }
 
 .clock { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; }
 .updated { font-family: var(--mono); font-size: calc(13px * var(--fs)); color: var(--text-2); white-space: nowrap; }
@@ -117,6 +117,7 @@ body {
 
 /* Rows: a 2×2 grid in the snapshot's order (D-081), the two of a grid row as tall as each other.
    A row is its main panel alone. */
+.dashboard { display: flex; flex-direction: column; gap: 16px; }  /* its label over the rows, as the scoreboard's */
 .wall { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
 .svc-row { display: grid; min-width: 0; }
 
@@ -632,8 +633,6 @@ body {
   font-family: var(--mono); font-size: calc(11px * var(--fs)); font-weight: 500;
   letter-spacing: 0.12em; text-transform: uppercase; color: var(--green);
 }
-.sb-head h2 { margin: 0; font-size: calc(32px * var(--fs)); font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; }
-.sb-tagline { margin: 0; font-size: calc(13px * var(--fs)); color: var(--text-2); }
 .sb-live {
   padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface);
   font-family: var(--mono); font-size: calc(11.5px * var(--fs)); letter-spacing: 0.04em; text-transform: uppercase;
@@ -716,7 +715,6 @@ body:not([data-view="demo"]) .sb-tile.fix { grid-column: 1 / -1; }
 .sb-team:first-child .sb-rank { color: var(--accent); border-color: rgba(245, 181, 68, 0.4); }
 .sb-team-who { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .sb-team-name { font-size: calc(16px * var(--fs)); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sb-team-sub { font-family: var(--mono); font-size: calc(11.5px * var(--fs)); color: var(--text-2); }
 .sb-team-prog { grid-area: prog; display: flex; flex-direction: column; justify-content: center; gap: 8px; min-width: 0; }
 .sb-prog-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .sb-prog-text { font-family: var(--mono); font-size: calc(11.5px * var(--fs)); color: var(--text-2); }

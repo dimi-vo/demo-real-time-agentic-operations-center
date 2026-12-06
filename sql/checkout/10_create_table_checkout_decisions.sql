@@ -19,9 +19,9 @@
 -- what, without a join. Not service_name (always checkout), and not the priority, the description
 -- or the classifier's reason as columns, which ticket_triage holds for the same ticket_id: the ops
 -- wall and `uv run evaluate` know each ticket's priority from support_tickets (D-089). Then the
--- decision: action is ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM when the call succeeded and the
--- answer parsed to one of them, and INVALID_CHECK_TICKET_RESPONDER_OUTPUT otherwise (D-093; never
--- null, like ticket_triage.severity); reason is the responder's explanation; agent_input is the
+-- decision: action is the responder's answer as it parsed, ROLLBACK, SCALE_OUT or
+-- INVESTIGATE_UPSTREAM, and null when the call failed or the answer did not parse; readers take
+-- anything but the three as invalid (D-097); reason is the responder's explanation; agent_input is the
 -- JSON object the responder was given, exactly as lab 5.3 handed it to AI_RUN_AGENT, the priority,
 -- the description and the classifier's reason among its keys (D-093); raw_response keeps the full
 -- answer. agent_input may be null: an INSERT is positional, so a team's own INSERT must give the
@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS `checkout_decisions` (
   `ticket_id` STRING COMMENT 'The ticket id in its source: ZD-48215 for Zendesk, INC0041872 for ServiceNow',
   `source` STRING COMMENT 'Where the ticket was filed: ZENDESK or SERVICENOW',
   `subject` STRING COMMENT 'The ticket subject line',
-  `action` STRING NOT NULL COMMENT 'The responder decision: ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM, or INVALID_CHECK_TICKET_RESPONDER_OUTPUT when the call failed or the answer did not parse',
+  `action` STRING COMMENT 'The responder decision: ROLLBACK, SCALE_OUT or INVESTIGATE_UPSTREAM; anything else, null included, is an invalid answer',
   `reason` STRING COMMENT 'The responder explanation, one or two sentences',
   `agent_input` STRING COMMENT 'The JSON object the responder was given, as the INSERT passed it to AI_RUN_AGENT',
   `raw_response` STRING COMMENT 'The full responder answer, kept for debugging when parsing returns null',

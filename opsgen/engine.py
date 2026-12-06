@@ -299,7 +299,7 @@ class Decision:
     window_end: float
     agent_name: str
     trigger: str
-    action: str
+    action: str | None  # null for a failed call or an answer that did not parse (D-097)
 
 
 @dataclass

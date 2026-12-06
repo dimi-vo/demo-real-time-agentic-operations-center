@@ -11,8 +11,8 @@
   <div class="page">
     <header class="top">
       <div class="title">
-        <h1>Ops wall</h1>
-        <span class="subtitle">Releases, incidents and live signals</span>
+        <img class="logo" src="/static/confluent-mark.svg" alt="Confluent" />
+        <h1>Real Time Agentic Operations Center</h1>
       </div>
       <div class="clock">
         <span class="text-size" role="group" aria-label="Text size">
@@ -29,9 +29,7 @@
     <section class="score" aria-labelledby="score-title">
       <header class="sb-head">
         <div class="sb-title">
-          <span class="sb-eyebrow">Ops wall · Scoreboard</span>
-          <h2 id="score-title">Score</h2>
-          <p class="sb-tagline">Spot the anomaly, pick the right fix, dodge the false alarms.</p>
+          <span class="sb-eyebrow" id="score-title">Scoreboard</span>
         </div>
         <span class="conn sb-live connecting"><span class="lamp" aria-hidden="true"></span><span class="conn-label">Connecting…</span><span class="sb-live-scope">· running totals</span></span>
       </header>
@@ -93,7 +91,10 @@
       </div>
     </section>
 
-    <main class="wall" id="rows"></main>
+    <section class="dashboard" aria-labelledby="dashboard-title">
+      <span class="sb-eyebrow" id="dashboard-title">Real time dashboard</span>
+      <main class="wall" id="rows"></main>
+    </section>
   </div>
 
   <div class="tip" id="tip" role="tooltip"></div>

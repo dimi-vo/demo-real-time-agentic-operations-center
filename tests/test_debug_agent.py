@@ -14,6 +14,7 @@ from scripts import debug_agent
 from scripts.common.topic_reader import iso
 from scripts.debug_agent import (
     FALSE_ALARM,
+    ICON_ORDER,
     NO_DECISION,
     NOWHERE,
     RIGHT,
@@ -21,6 +22,7 @@ from scripts.debug_agent import (
     WRONG,
     Entry,
     Part,
+    chosen_icons,
     counts,
     expected_answer,
     expected_part,
@@ -56,9 +58,10 @@ def _incident(trace: str, start: float, action: str = "ROLLBACK", service: str =
 
 
 def _window(end: float, action: str, service: str = "payments", **extra) -> dict:
-    """A metric decisions row on the window ending `end`."""
+    """A metric decisions row on the window ending `end`: no service_name, the table says it (D-098),
+    but the agent was told it."""
     return {
-        "window_end": _t(end), "service_name": service, "agent_name": "health_agent", "trigger": "LATENCY_HIGH",
+        "window_end": _t(end), "trigger": "LATENCY_HIGH",
         "action": action, "target": None, "reason": "because",
         "agent_input": json.dumps({"service_name": service, "trigger": "LATENCY_HIGH"}),
         "raw_response": json.dumps({"action": action}), **extra,
@@ -82,11 +85,10 @@ def _ticket_decision(ticket: str, at: float, action: str, **extra) -> dict:
     }  # fmt: skip
 
 
-def _finding_decision(finding: str, at: float, action: str, patch_status: str = "N/A", **extra) -> dict:
+def _finding_decision(finding: str, at: float, action: str, commit_sha: str | None = None, **extra) -> dict:
     return {
         "event_time": _t(at), "finding_id": finding, "repository": "payments", "cve_id": "CVE-2026-41234",
-        "cvss_score": 9.8, "action": action, "reason": "because", "patch_status": patch_status,
-        "commit_sha": "3f9c2ab" if patch_status == "PATCHED" else None, "patch_started_at": None,
+        "cvss_score": 9.8, "action": action, "reason": "because", "commit_sha": commit_sha, "patch_started_at": None,
         "patch_finished_at": None, "agent_input": json.dumps({"finding_id": finding}),
         "raw_response": json.dumps({"action": action}), **extra,
     }  # fmt: skip
@@ -112,7 +114,7 @@ def test_an_incidents_decision_is_its_earliest_overlapping_window_and_a_later_on
     assert later.anomaly["trace_id"] == "INC0042"
 
 
-@pytest.mark.parametrize("action", ["INVESTIGATE_UPSTREAM", "OBSERVE", "INVALID_CHECK_HEALTH_AGENT_OUTPUT", "", "hmm"])
+@pytest.mark.parametrize("action", ["INVESTIGATE_UPSTREAM", "OBSERVE", None, "", "hmm"])
 def test_an_incident_answered_with_another_action_is_wrong(action):
     (entry,) = match("payments", [_window(110, action)], [_incident("INC0042", 100)], NOW)
     assert (entry.icon, entry.expected) == (WRONG, "ROLLBACK")
@@ -135,7 +137,7 @@ def test_a_window_overlaps_an_incident_as_progress_says(window_end, overlaps):
         ("ROLLBACK", FALSE_ALARM),
         ("INVESTIGATE_UPSTREAM", FALSE_ALARM),  # not the release agent's, but progress counts it a false alarm
         ("OBSERVE", RIGHT),
-        ("INVALID_CHECK_RELEASE_AGENT_OUTPUT", WRONG),
+        (None, WRONG),  # a failed call or an answer that did not parse (D-097)
         ("SCALE_OUT", WRONG),
         ("", WRONG),
     ],
@@ -177,7 +179,7 @@ def test_a_tickets_decision_is_the_row_with_its_ticket_id():
     rows = [
         _ticket_decision("ZD-1", 100, "SCALE_OUT"),
         _ticket_decision("ZD-2", 110, "SCALE_OUT"),
-        _ticket_decision("ZD-3", 120, "INVALID_CHECK_TICKET_RESPONDER_OUTPUT"),
+        _ticket_decision("ZD-3", 120, None),
     ]
     got = _by_decision(match("checkout", rows, answer_key, NOW), "ticket_id")
     assert {k: (e.icon, e.expected) for k, e in got.items()} == {
@@ -193,7 +195,7 @@ def test_a_decision_on_a_really_low_ticket_is_a_false_alarm_or_wrong():
     answer_key = [_incident("INC0041872", 100, service="payments")]
     rows = [
         _ticket_decision("INC0041872", 100, "ROLLBACK"),
-        _ticket_decision("ZD-9", 110, "INVALID_CHECK_TICKET_RESPONDER_OUTPUT"),
+        _ticket_decision("ZD-9", 110, None),
         _ticket_decision("ZD-10", 120, "OBSERVE"),
     ]
     got = _by_decision(match("checkout", rows, answer_key, NOW), "ticket_id")
@@ -222,11 +224,11 @@ def test_a_findings_decision_is_right_when_the_action_matches_and_its_patch_did_
         _item("SCAN-000005", 140, "DISMISS", "code-security"),
     ]
     rows = [
-        _finding_decision("SCAN-000001", 100, "PATCH", "PATCHED"),
+        _finding_decision("SCAN-000001", 100, "PATCH", "3f9c2ab"),
         _finding_decision("SCAN-000002", 110, "DISMISS"),
         _finding_decision("SCAN-000003", 120, "DISMISS"),
-        _finding_decision("SCAN-000004", 130, "PATCH", "FAILED"),
-        _finding_decision("SCAN-000005", 140, "INVALID_CHECK_SECURITY_AGENT_OUTPUT"),
+        _finding_decision("SCAN-000004", 130, "PATCH"),  # no commit: the patch failed
+        _finding_decision("SCAN-000005", 140, None),
     ]
     got = _by_decision(match("code-security", rows, answer_key, NOW), "finding_id")
     assert {k: e.icon for k, e in got.items()} == {
@@ -237,23 +239,24 @@ def test_a_findings_decision_is_right_when_the_action_matches_and_its_patch_did_
         "SCAN-000005": WRONG,
     }
     uc = USE_CASES["code-security"]
-    assert "decided PATCH · patch_status FAILED" in header(got["SCAN-000004"], uc)
+    assert "decided PATCH · no commit" in header(got["SCAN-000004"], uc)
+    assert "decided PATCH · commit 3f9c2ab" in header(got["SCAN-000001"], uc)
     assert expected_part(got["SCAN-000004"], uc) == Part(
         "Expected",
         {"action": "PATCH", "reason": "<one or two sentences>", "patch": {
             "summary": "<what was patched>", "commit": "<7 hex digits>", "started_at": "<UTC, ms, Z>",
             "finished_at": "<UTC, ms, Z>", "error": None}},
         True,
-        f"with the patch agent's reply as patch; this one's patch FAILED, with no commit back\n{FORMAT}",
+        f"with the patch agent's reply as patch; this one's patch failed, with no commit back\n{FORMAT}",
     )  # fmt: skip
 
 
 def test_a_finding_with_no_answer_key_record_expects_no_action():
     rows = [
-        _finding_decision("SCAN-000007", 100, "PATCH", "PATCHED"),
-        _finding_decision("SCAN-000008", 110, "PATCH", "FAILED"),
+        _finding_decision("SCAN-000007", 100, "PATCH", "3f9c2ab"),
+        _finding_decision("SCAN-000008", 110, "PATCH"),
         _finding_decision("SCAN-000009", 120, "DISMISS"),
-        _finding_decision("SCAN-000010", 130, "INVALID_CHECK_SECURITY_AGENT_OUTPUT"),
+        _finding_decision("SCAN-000010", 130, None),
     ]
     got = _by_decision(match("code-security", rows, [], NOW), "finding_id")
     assert {k: e.icon for k, e in got.items()} == {
@@ -292,11 +295,32 @@ def _mixed() -> list[Entry]:
 
 def test_the_default_shows_the_wrong_records_and_all_adds_the_rest():
     assert [e.icon for e in select(_mixed(), NOW)] == [WRONG, FALSE_ALARM, NO_DECISION]
-    assert [e.icon for e in select(_mixed(), NOW, show_all=True)] == [WRONG, FALSE_ALARM, NO_DECISION, RIGHT, NOWHERE]
+    assert [e.icon for e in select(_mixed(), NOW, icons=ICON_ORDER)] == list(ICON_ORDER)
+
+
+def test_select_shows_only_the_icons_it_is_given():
+    assert [e.icon for e in select(_mixed(), NOW, icons=(RIGHT,))] == [RIGHT]
+    assert [e.icon for e in select(_mixed(), NOW, icons=(WRONG, RIGHT))] == [WRONG, RIGHT]
+
+
+@pytest.mark.parametrize(
+    ("flags", "icons"),
+    [
+        ({}, (WRONG, FALSE_ALARM, NO_DECISION)),
+        ({"show_all": True}, ICON_ORDER),
+        ({"correct": True}, (RIGHT,)),
+        ({"wrong": True}, (WRONG,)),
+        ({"false_alarm": True}, (FALSE_ALARM,)),
+        ({"correct": True, "false_alarm": True}, (FALSE_ALARM, RIGHT)),
+        ({"correct": True, "wrong": True, "false_alarm": True}, (WRONG, FALSE_ALARM, RIGHT)),
+    ],
+)
+def test_the_flags_pick_the_icons_in_the_legends_order(flags, icons):
+    assert chosen_icons(**flags) == icons
 
 
 def test_minutes_bounds_the_records_and_the_counts():
-    assert [e.icon for e in select(_mixed(), NOW, minutes=17, show_all=True)] == [RIGHT, NOWHERE]
+    assert [e.icon for e in select(_mixed(), NOW, minutes=17, icons=ICON_ORDER)] == [RIGHT, NOWHERE]
     assert counts(_mixed(), NOW) == {WRONG: 1, FALSE_ALARM: 1, NO_DECISION: 1, RIGHT: 1, NOWHERE: 1}
     assert counts(_mixed(), NOW, minutes=90)[WRONG] == 2
 
@@ -327,13 +351,12 @@ def test_the_input_is_json_or_kept_as_it_is():
     "raw",
     [
         'Sure! Here it is:\n```json\n{"action":"ROLLBACK","target":"v2.3.1"}\n```',
-        '```json\n{"action":"ROLLBACK"}\n```',
         '"ROLLBACK"',
         "ROLLBACK",
     ],
 )
 def test_a_response_that_is_not_exactly_one_json_object_is_kept_as_it_came(raw):
-    entry = Entry(WRONG, T0 + 110, decision=_window(110, "INVALID_CHECK_HEALTH_AGENT_OUTPUT", raw_response=raw),
+    entry = Entry(WRONG, T0 + 110, decision=_window(110, None, raw_response=raw),
                   anomaly=_incident("INC0042", 100), expected="ROLLBACK")  # fmt: skip
     assert response_part(entry) == Part("Your agent's response", raw)
 
@@ -349,6 +372,20 @@ def test_a_response_that_is_one_json_object_is_pretty_printed_and_a_missing_one_
         entry.decision["raw_response"] = raw
         assert response_part(entry) == Part("Your agent's response", said)
     assert response_part(Entry(NO_DECISION, T0)) == Part("Your agent's response", "no decision written")
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '```json\n{"action":"ROLLBACK","target":"v2.3.1"}\n```',
+        '```json{"action":"ROLLBACK","target":"v2.3.1"}```',
+        '```\n{"action":"ROLLBACK","target":"v2.3.1"}\n```\n',
+    ],
+)
+def test_a_fenced_json_object_is_pretty_printed_as_the_insert_strips_its_fence(raw):
+    entry = Entry(WRONG, T0 + 110, decision=_window(110, "ROLLBACK", raw_response=raw),
+                  anomaly=_incident("INC0042", 100), expected="ROLLBACK")  # fmt: skip
+    assert response_part(entry) == Part("Your agent's response", {"action": "ROLLBACK", "target": "v2.3.1"}, True)
 
 
 def test_a_missing_decision_shows_the_ticket_the_incident_or_that_nothing_was_found():
@@ -399,7 +436,7 @@ def _render(entry: Entry, use_case: str, width: int) -> str:
 RAW = 'I think [bold]ROLLBACK[/bold] :thumbs_up: [link=x]\n\n{"action":"ROLLBACK","target":"v2.3.1"}'
 RENDERED = Entry(
     WRONG, T0 + 110,
-    decision=_window(110, "INVALID_CHECK_HEALTH_AGENT_OUTPUT", raw_response=RAW,
+    decision=_window(110, None, raw_response=RAW,
                      agent_input='{"service_name": "payments", "previous_version": "v2.3.1", "note": "[red]x[/red]"}'),
     anomaly=_incident("INC0042", 100), expected="ROLLBACK",
 )  # fmt: skip
@@ -407,7 +444,7 @@ RENDERED = Entry(
 
 def test_a_wide_console_puts_the_three_parts_side_by_side_in_a_panel_titled_with_the_header():
     lines = _render(RENDERED, "payments", 200).splitlines()
-    head = f"❌ INC0042 · payments · window ends {_t(110)[11:19]} · decided INVALID_CHECK_HEALTH_AGENT_OUTPUT"
+    head = f"❌ INC0042 · payments · window ends {_t(110)[11:19]} · decided null"
     assert lines[0].startswith(f"╭─ {head} ─") and lines[-1].startswith("╰")
     assert re.search(r"Input\s+│ Your agent's response\s+│ Expected", lines[1])
     # The agent's text is never read as markup or emoji codes; the input's JSON is indented.
@@ -500,6 +537,21 @@ def test_the_command_reads_the_input_topic_only_for_a_missing_decision(monkeypat
     assert "✅ ZD-1 · checkout" in out
 
 
+def test_topics_are_read_uncommitted_as_the_wall_reads_them(monkeypatch):
+    """Flink commits about once a minute: a committed read would lag the wall by that much (D-063)."""
+    calls: list[dict] = []
+
+    def fake_read_topic(card, topic, **kwargs):
+        calls.append(kwargs)
+        return []
+
+    monkeypatch.setattr("scripts.common.topic_reader.read_topic", fake_read_topic)
+    console = debug_agent.make_console()
+    debug_agent._read(console, {}, "web_gateway_decisions", upsert=True)
+    debug_agent._read(console, {}, "answer_key")
+    assert [c.get("isolation") for c in calls] == ["read_uncommitted", "read_uncommitted"]
+
+
 def test_the_command_reads_only_platform_topics():
     from scripts.common.topics import DECISION_TOPICS, INTERMEDIATE_TOPICS, SOURCE_TOPICS
 
@@ -528,6 +580,22 @@ def test_more_records_than_the_limit_are_counted(monkeypatch, capsys):
     assert f"🚨 4 false alarms · ❔ 0 no decision · ✅ 0 right · {NOWHERE} 0 counts nowhere" in out
 
 
+def test_the_filter_flags_combine_and_count_only_what_they_pick(monkeypatch, capsys):
+    rows = [_window(1000 + 10 * n, "ROLLBACK") for n in range(3)] + [_window(1100, "OBSERVE"), _window(1110, "SCALE")]
+    topics = {"payments_decisions": rows, "answer_key": []}
+    out, _ = _run(monkeypatch, capsys, "payments", topics, "--correct")
+    assert out.count("✅ payments") == 1 and "🚨 payments" not in out and "❌ payments" not in out
+    assert "right records, the newest 10" in out
+    out, _ = _run(monkeypatch, capsys, "payments", topics, "--correct", "--false", "--limit", "3")
+    assert out.count("🚨 payments") == 2 and out.count("✅ payments") == 1 and "❌ payments" not in out
+    assert "false alarm and right records" in out
+    assert "1 more not shown" in out  # the 4th of the picked four, not the wrong one
+    # The count line still counts every icon.
+    assert "❌ 1 wrong · 🚨 3 false alarms" in out
+    with pytest.raises(SystemExit):
+        _run(monkeypatch, capsys, "payments", topics, "--all", "--wrong")
+
+
 # --- in step with the SQL ---------------------------------------------------------------------
 
 
@@ -544,10 +612,11 @@ def test_the_matching_constants_follow_the_progress_statement():
 
 
 @pytest.mark.parametrize("use_case", list(USE_CASES))
-def test_the_allowed_answers_are_each_inserts_and_its_header_names_the_command(use_case):
+def test_the_allowed_answers_are_each_tables_and_its_insert_header_names_the_command(use_case):
     uc = USE_CASES[use_case]
     sql = (ROOT / uc.insert).read_text()
-    allowed = re.search(r"WHEN `is_valid` AND `action` IN \(([^)]*)\) THEN `action`", sql).group(1)
-    assert tuple(re.findall(r"'(\w+)'", allowed)) == uc.allowed
+    ddl = next((ROOT / "sql").rglob(f"*_create_table_{uc.table}.sql")).read_text()
+    comment = re.search(r"`action` STRING COMMENT '([^';]*);", ddl).group(1)
+    assert tuple(re.findall(r"\b[A-Z][A-Z_]{2,}\b", comment)) == uc.allowed, "the table names the agent's answers"
     assert f"-- If a decision looks wrong: `uv run debug-agent --use-case {use_case}`" in sql
     assert f"INSERT INTO `{uc.table}`" in sql

@@ -4,32 +4,29 @@ the generator's ground truth (the incidents in `answer_key`, D-076) and against 
 The two tables hold the two lab 4.3 agents' decisions, one table per use case (D-091), in one
 shape, and nothing else: since D-073 each use case has its own decisions table, so the ticket
 responder (lab 5.3) writes `checkout_decisions`, which `tickets.py` scores. `evaluate` hands
-over both tables' rows in one list, and each row names its service. Each is an upsert table
-keyed by `(window_end, service_name)` (D-076), and `evaluate` hands over its rows after upsert
-semantics: the latest value per key, the keys a reset tombstoned left out. So each window of a
-service has one decision at most.
+over both tables' rows in one list, each with its table's service: neither table writes it, since
+each holds one service (D-098). Each is an upsert table keyed by `window_end` (D-076), and
+`evaluate` hands over its rows after upsert semantics: the latest value per key, the keys a reset
+tombstoned left out. So each window of a service has one decision at most.
 
 Pure functions over plain data, so they're unit-tested offline. The definitions (D-032)
 are:
 
 - **Valid action.** The parsed `action` is one of the agent's allowed actions, and anything
-  else, a blank included, is invalid (D-093). Each lab INSERT maps a failed agent call, or an
-  answer outside the set, to its agent's own `INVALID_CHECK_<AGENT>_OUTPUT` (D-007), and a
-  team's own INSERT may write anything, so no one value is tested. A row reads any action
+  else, a blank or a null included, is invalid (D-093). Each lab INSERT writes the action as it
+  parsed, null for a failed agent call or an answer that did not parse (D-097), and a team's
+  own INSERT may write anything, so no one value is tested. A row reads any action
   outside the section 4 vocabulary as `INVALID`, the word `evaluate` prints for it. Brief
   section 11 wants at least 95% valid.
-- **Routing.** One agent per use case (D-072): `ERROR_RATE_HIGH` (D-067), web-gateway's
+- **Agent and trigger.** One agent per use case (D-072): `ERROR_RATE_HIGH` (D-067), web-gateway's
   error-rate breach, belongs to the release agent; `LATENCY_HIGH`, `TRAFFIC_HIGH` and
-  `TRAFFIC_LOW`, the anomalies the ARIMA detector flags on payments, to the health agent. A
-  decision whose agent doesn't match its trigger is a routing error, and so is every decision
-  from an agent that no longer exists, such as one written by a statement left running from an
-  older lab 4.3.
-  The key rules out what was checked here before D-076: a window two agents answered, and a
-  decision written twice for one window, can't be in the rows any more, since a second write
-  for a key replaces the first. So those two counts are gone. The checks on the one row left
-  still hold, and can still fail: an older statement's answer written after the right agent's
-  replaces it, and is a routing error when its agent doesn't own its trigger, and unexpected in
-  coverage (below), where the row it answered then counts as missing.
+  `TRAFFIC_LOW`, the anomalies the ARIMA detector flags on payments, to the health agent. Neither
+  table names its agent, and web_gateway_decisions has no trigger column (D-094): a row's agent
+  is its service's (`AGENT_FOR_SERVICE`), and a web-gateway row's trigger is `ERROR_RATE_HIGH`.
+  Since the table says the agent, no routing check is left: a payments trigger the health agent
+  doesn't own is unexpected in coverage (below), and its row counts as missing.
+  The key (D-076) rules out a window answered twice: a second write for a key replaces the
+  first.
 - **Coverage.** Every anomalous row should produce a decision, from its table's agent and with
   the trigger its 4.3 INSERT works out for it, and no other row should produce any: agent calls
   track anomalies, not windows. A `service_health` row flagged in latency or traffic
@@ -82,6 +79,10 @@ from scripts.evaluation.detection import (
 
 RELEASE_AGENT = "release_agent"  # web-gateway's error-rate breaches (D-067, D-072)
 HEALTH_AGENT = "health_agent"  # every payments anomaly (D-072)
+# Each service's table is one agent's (D-091), and names neither the agent nor, on web-gateway,
+# the one trigger (D-094).
+AGENT_FOR_SERVICE = {"web-gateway": RELEASE_AGENT, "payments": HEALTH_AGENT}
+FIXED_TRIGGERS = {"web-gateway": ERROR_RATE_HIGH}
 
 ROLLBACK = "ROLLBACK"
 INVESTIGATE_UPSTREAM = "INVESTIGATE_UPSTREAM"
@@ -122,12 +123,12 @@ def _num(v: float | int | None) -> str:
 
 @dataclass(frozen=True)
 class DecisionRow:
-    """One row of `web_gateway_decisions` or `payments_decisions`: what happened, who answered,
-    what to do."""
+    """One row of `web_gateway_decisions` or `payments_decisions`: what happened and what to do.
+    Its service is its table's, added as `evaluate` reads it (D-098), and who answered is the
+    service's agent."""
 
     window_end: float
     service_name: str
-    agent_name: str
     trigger: str
     action: str
     target: str | None = None
@@ -141,14 +142,17 @@ class DecisionRow:
         return cls(
             window_end=epoch_seconds(rec["window_end"]),
             service_name=rec["service_name"],
-            agent_name=rec.get("agent_name") or "",
-            trigger=rec.get("trigger") or "",
+            trigger=rec.get("trigger") or FIXED_TRIGGERS.get(rec["service_name"], ""),
             action=_action(rec.get("action")),
             target=target.strip() if isinstance(target, str) else target,
             reason=rec.get("reason"),
             raw_response=rec.get("raw_response"),
             written_at=epoch_seconds(rec.get(KAFKA_TIMESTAMP)),
         )
+
+    @property
+    def agent_name(self) -> str:
+        return AGENT_FOR_SERVICE.get(self.service_name, "")
 
     @property
     def key(self) -> Key:
@@ -160,15 +164,10 @@ class DecisionRow:
         outside them, and INVALID always is (D-093)."""
         return self.action in ALLOWED_ACTIONS.get(self.agent_name, ())
 
-    @property
-    def routed_correctly(self) -> bool:
-        return AGENT_FOR_TRIGGER.get(self.trigger) == self.agent_name
-
 
 def _action(value: str | None) -> str:
     """A decision's action, trimmed and upper-cased, when it is one of the section 4 vocabulary,
-    and INVALID for anything else, a blank or a lab INSERT's INVALID_CHECK_<AGENT>_OUTPUT included
-    (D-093)."""
+    and INVALID for anything else, a blank or a null included (D-093, D-097)."""
     action = value.strip().upper() if isinstance(value, str) else ""
     return action if action in ACTIONS else INVALID
 
@@ -253,7 +252,6 @@ class AgentSummary:
     agent_name: str
     decisions: int = 0
     valid: int = 0
-    routing_errors: int = 0
     actions: Counter = field(default_factory=Counter)
 
     @property
@@ -319,7 +317,6 @@ def score_decisions(
         a = agents.setdefault(d.agent_name, AgentSummary(d.agent_name))
         a.decisions += 1
         a.valid += int(d.valid)
-        a.routing_errors += int(not d.routed_correctly)
         a.actions[d.action] += 1
 
     per_incident = []

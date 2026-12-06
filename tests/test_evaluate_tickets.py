@@ -22,11 +22,9 @@ from scripts.evaluation.tickets import (
 
 T0 = 1_800_000_000.0
 HIGH, LOW = "HIGH", "LOW"
-# What each lab INSERT writes for a failed call or an answer it can't use (D-093). A record holding
-# it, or any other value outside the agent's answers, reads as INVALID.
-P1_INVALID = "INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT"
-NON_P1_INVALID = "INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT"
-RESPONDER_INVALID = "INVALID_CHECK_TICKET_RESPONDER_OUTPUT"
+# What each lab INSERT writes for a failed call or an answer that did not parse: a null (D-097). A
+# record holding it, or any other value outside the agent's answers, reads as INVALID.
+FAILED = None
 
 
 def _id(n: int) -> str:
@@ -265,9 +263,9 @@ def test_from_record_reads_a_checkout_decisions_row_and_its_kafka_timestamp():
     assert bare.action == INVALID and bare.written_at is None  # and read without a Kafka timestamp
 
 
-@pytest.mark.parametrize("action", [RESPONDER_INVALID, "MAYBE", "OBSERVE", "", "   "])
+@pytest.mark.parametrize("action", [FAILED, "MAYBE", "OBSERVE", "", "   "])
 def test_a_ticket_decision_outside_the_responders_three_reads_invalid_and_counts_as_invalid(action):
-    """D-093: the lab's own INVALID_CHECK_TICKET_RESPONDER_OUTPUT, a word a team's own INSERT might
+    """D-093: the lab's null for a failed call (D-097), a word a team's own INSERT might
     write, a metric agent's OBSERVE and a blank alike: evaluate tests the responder's answers, never
     one value, and counts them in its INVALID count."""
     d = TicketDecision.from_record({"event_time": iso(T0), "ticket_id": _id(0), "action": action})
@@ -279,8 +277,7 @@ def test_a_ticket_decision_outside_the_responders_three_reads_invalid_and_counts
 @pytest.mark.parametrize(
     ("priority", "severity"),
     [
-        ("P1", P1_INVALID),
-        ("P2", NON_P1_INVALID),
+        ("P1", FAILED),  # a failed call (D-097)
         ("P1", "MAYBE"),
         ("P3", "MEDIUM"),
         ("P1", ""),
@@ -637,7 +634,7 @@ def _metric_tables():
     """A payments latency anomaly at window 30 and the health agent's decision on it (D-072)."""
     health = _health(100)
     health[30]["latency_status"] = "HIGH"
-    decision = {"window_end": health[30]["window_end"], "service_name": "payments", "agent_name": "health_agent",
+    decision = {"window_end": health[30]["window_end"], "service_name": "payments",
                 "trigger": "LATENCY_HIGH", "action": "OBSERVE", "target": None, "reason": "r",
                 "raw_response": "Action: OBSERVE"}  # fmt: skip
     return {"service_health": health, "answer_key": [], "web_gateway_decisions": [], "payments_decisions": [decision]}
@@ -681,8 +678,8 @@ def test_the_ticket_tables_dump_and_score_the_same_offline(monkeypatch, capsys, 
 
 
 def test_details_lists_every_wrong_verdict_and_wrong_action_with_the_raw_response(monkeypatch, capsys):
-    # The ten really-LOW P1s, each with the P1 lane's own invalid value (D-093): 11 wrong verdicts with ticket 0
-    tables = _run_tables({n: P1_INVALID for n in range(10, 20)})
+    # The ten really-LOW P1s, each with a null verdict, a failed call (D-097): 11 wrong verdicts with ticket 0
+    tables = _run_tables({n: FAILED for n in range(10, 20)})
     for rec in tables["ticket_verdicts"][10:20]:
         rec["raw_response"] = "I cannot tell."
     [one] = [d for d in tables["checkout_decisions"] if d["ticket_id"] == _id(1)]

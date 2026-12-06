@@ -10,7 +10,8 @@ earliest overlapping window, on the labs' 10-second windows, and a ticket or
 a finding its own id's decision; each false-alarm list is what its decision table can hold that
 does something, and every expected action is one that table can hold. Each anomaly's CASE
 expressions run, with a small evaluator of the SQL they use, on every kind of decision: one
-correct or one wrong answer, nothing without a decision, and a FAILED patch is wrong.
+correct or one wrong answer, nothing without a decision, and a null action (D-097) and a PATCH
+with no commit are wrong.
 """
 
 import itertools
@@ -24,6 +25,7 @@ from opsgen import engine, findings, tickets
 from opsgen.finding_templates import DISMISS, PATCH
 from opsgen.services import metric_service_names
 from opsgen.ticket_templates import ACTIONS as TICKET_ACTIONS
+from scripts.evaluation.decisions import ALLOWED_ACTIONS, HEALTH_AGENT, RELEASE_AGENT
 
 ROOT = Path(__file__).resolve().parents[1]
 SQL = ROOT / "sql"
@@ -32,16 +34,17 @@ INSERT_FILE = "insert_progress.sql"
 TABLE_FILE = "sink_progress.sql"
 # Spec decision 10: the key, then the four counts. No missed column and no updated_at.
 PROGRESS_COLUMNS = ("service_name", "anomalies", "correct", "wrong_action", "false_alarms")
-# Each decision table, the lab INSERT that writes it, and the use case it answers, one table per
-# use case (D-091): the two metric services' incidents (D-072), checkout's tickets (D-073) and the
-# critical findings (D-070).
-WRITERS = {
-    "web_gateway_decisions": ("05_insert_web_gateway_decisions.sql",),
-    "payments_decisions": ("05_insert_payments_decisions.sql",),
-    "checkout_decisions": ("11_insert_checkout_decisions.sql",),
-    "code_security_decisions": ("09_insert_code_security_decisions.sql",),
+# Each decision table, one per use case (D-091), and its agent's answers, as the readers know them:
+# the two metric services' incidents (D-072), checkout's tickets (D-073) and the critical findings
+# (D-070). The lab INSERTs write the action as it parsed, and anything else, a null included, is
+# an invalid answer (D-097).
+ANSWERS = {
+    "web_gateway_decisions": ALLOWED_ACTIONS[RELEASE_AGENT],
+    "payments_decisions": ALLOWED_ACTIONS[HEALTH_AGENT],
+    "checkout_decisions": TICKET_ACTIONS,
+    "code_security_decisions": (PATCH, DISMISS),
 }
-DECISION_TABLES = tuple(WRITERS)
+DECISION_TABLES = tuple(ANSWERS)
 # The metric services' two tables, read as one through the metric_decisions CTE (spec decision 6).
 METRIC_CTE = "metric_decisions"
 METRIC_TABLES = ("web_gateway_decisions", "payments_decisions")
@@ -52,11 +55,11 @@ FALSE_ALARM_SOURCES = {
     "`code_security_decisions`": ("code_security_decisions",),
 }
 # The two answers that do nothing, so never a false alarm: OBSERVE is the right answer to the
-# detector's own false alarm (D-032). An agent's INVALID_CHECK_<AGENT>_OUTPUT is a failed call or an
-# answer its INSERT can't use (D-093), never listed either.
+# detector's own false alarm (D-032). A null action, a failed call or an answer that did not parse
+# (D-097), is never listed either.
 NO_ACTION = ("OBSERVE", DISMISS)
-# What a team's own INSERT might write, outside every agent's answers (D-093): wrong, like an
-# invalid value.
+# What an agent or a team's own INSERT might write, outside every agent's answers: wrong, like a
+# null action.
 ANY_OTHER_WORD = "MAYBE"
 
 
@@ -121,12 +124,12 @@ def _branches() -> list[str]:
 
 def _items(select: str) -> list[str]:
     """A SELECT's values, without their aliases."""
-    listed = _split(select[select.index("SELECT") + len("SELECT") :], r"\bFROM\b")[0]
+    listed = _split(select[select.index("SELECT") + len("SELECT") :], r"(?<!DISTINCT )\bFROM\b")[0]
     return [re.sub(r"\s+AS\s+`?\w+`?$", "", item) for item in _split(listed, ",")]
 
 
 def _aliases(select: str) -> list[str]:
-    listed = _split(select[select.index("SELECT") + len("SELECT") :], r"\bFROM\b")[0]
+    listed = _split(select[select.index("SELECT") + len("SELECT") :], r"(?<!DISTINCT )\bFROM\b")[0]
     return [re.search(r"(\w+)`?$", item).group(1) for item in _split(listed, ",")]
 
 
@@ -138,28 +141,9 @@ def _quoted(text: str) -> list[str]:
     return re.findall(r"'([^']*)'", text)
 
 
-def _actions_written(insert_file: str) -> set[str]:
-    """The actions a lab INSERT can write besides its agent's invalid value: the list its parsed
-    `action` is checked against (D-092)."""
-    sql = read(insert_file)
-    allowed = re.search(r"`action` IN \(([^)]*)\)", sql[sql.index("INSERT INTO") :])
-    return set(_quoted(allowed.group(1)))
-
-
-def _invalid_written(insert_file: str) -> str:
-    """What a lab INSERT writes for a failed call or an answer it can't use: its agent's
-    INVALID_CHECK_<AGENT>_OUTPUT (D-093)."""
-    sql = read(insert_file)
-    [value] = re.findall(r"ELSE '(INVALID\w*)'", sql[sql.index("INSERT INTO") :])
-    return value
-
-
 def _can_hold(*tables: str) -> set[str]:
-    return set().union(*(_actions_written(f) for table in tables for f in WRITERS[table]))
-
-
-def _invalid_values(*tables: str) -> set[str]:
-    return {_invalid_written(f) for table in tables for f in WRITERS[table]}
+    """The valid actions the tables can hold: their agents' answers."""
+    return set().union(*(ANSWERS[table] for table in tables))
 
 
 # --- the table and the columns ------------------------------------------------------------
@@ -263,10 +247,14 @@ def _overlap() -> str:
 def test_the_two_metric_tables_are_read_as_one_through_one_union_all():
     """Spec decision 6 (D-091): web_gateway_decisions and payments_decisions, one per use case, in
     one shape, read through one UNION ALL that both metric legs take, the incidents and the false
-    alarms, so the scoring stays in one place. Their keys, (window_end, service_name), can't
-    collide: each table holds one service. No leg reads either table on its own."""
+    alarms, so the scoring stays in one place. Neither table has a service_name, since each holds
+    one service (D-098), so each branch writes its table's service as a literal, named
+    service_name in the first. No leg reads either table on its own."""
     selects = [_norm(s) for s in _split(_cte(METRIC_CTE), r"\bUNION ALL\b")]
-    assert selects == [f"SELECT `window_end`, `service_name`, `action` FROM `{t}`" for t in METRIC_TABLES]
+    assert selects == [
+        "SELECT `window_end`, 'web-gateway' AS `service_name`, `action` FROM `web_gateway_decisions`",
+        "SELECT `window_end`, 'payments', `action` FROM `payments_decisions`",
+    ]
     sql = _statement()
     assert re.findall(rf"\b{METRIC_CTE}\b", sql) == [METRIC_CTE] * 3  # defined once, read by the two legs
     assert f"JOIN {METRIC_CTE} d ON" in _norm(_cte("incident_decisions"))
@@ -324,17 +312,16 @@ def test_each_false_alarm_list_is_what_its_tables_can_hold_that_does_something(s
     branch = _branches()[3 + list(FALSE_ALARM_SOURCES).index(source)]
     assert f"FROM {source}" in branch and "NOT EXISTS" in branch
     assert _items(branch)[1:] == ["0", "0", "0", "1"]
-    listed = _false_alarm_actions(branch)
-    assert listed == _can_hold(*tables) - set(NO_ACTION)
-    assert not listed & _invalid_values(*tables)
+    assert _false_alarm_actions(branch) == _can_hold(*tables) - set(NO_ACTION)
 
 
 @pytest.mark.parametrize("table", DECISION_TABLES)
-def test_each_tables_action_comment_names_what_its_writer_can_write(table):
-    """The table's DDL names the vocabulary its INSERT writes, its agent's invalid value included
-    (D-093), in its action column's comment."""
-    comment = re.search(r"`action` STRING NOT NULL COMMENT '([^']*)'", read(f"*_create_table_{table}.sql")).group(1)
-    assert set(re.findall(r"\b[A-Z][A-Z_]{2,}\b", comment)) == _can_hold(table) | _invalid_values(table)
+def test_each_tables_action_comment_names_its_agents_answers(table):
+    """The table's DDL names its agent's answers in its nullable action column's comment, and says
+    that anything else, a null included, is an invalid answer (D-097)."""
+    comment = re.search(r"`action` STRING COMMENT '([^']*)'", read(f"*_create_table_{table}.sql")).group(1)
+    assert set(re.findall(r"\b[A-Z][A-Z_]{2,}\b", comment)) == _can_hold(table)
+    assert comment.endswith("; anything else, null included, is an invalid answer")
 
 
 def test_every_expected_action_is_one_its_table_can_hold_and_all_but_dismiss_do_something():
@@ -364,8 +351,8 @@ _SQL_TOKEN = re.compile(
 
 class _Expression:
     """One SQL expression's value in SQL's three values (None is null), with the columns it reads
-    in `env` (a.`expected_action`, p.`patch_status`, ...). Just the SQL of the scored rows: CASE,
-    OR, AND, = and <>, and COALESCE."""
+    in `env` (a.`expected_action`, p.`commit_sha`, ...). Just the SQL of the scored rows: CASE,
+    OR, AND, = and <>, IS [NOT] NULL, IS [NOT] DISTINCT FROM, parentheses and COALESCE."""
 
     def __init__(self, text: str, env: dict[str, object]):
         self.tokens, self.pos, self.env, text = [], 0, env, text.strip()
@@ -410,6 +397,17 @@ class _Expression:
 
     def comparison(self) -> object:
         left = self.operand()
+        if self.at("IS"):
+            self.take()
+            negated = self.at("NOT")
+            if negated:
+                self.take()
+            if self.at("DISTINCT"):
+                self.take()
+                self.take("FROM")
+                return (left != self.operand()) != negated  # two nulls are not distinct
+            self.take("NULL")
+            return (left is None) != negated
         for symbol, compare in (("=", operator.eq), ("<>", operator.ne)):
             if self.at(symbol):
                 self.take()
@@ -427,6 +425,10 @@ class _Expression:
             return self.env[text]
         if text.upper() == "CASE":
             return self.case()
+        if text == "(":
+            value = self.disjunction()
+            self.take(")")
+            return value
         assert text.upper() == "COALESCE", text
         self.take("(")
         args = [self.disjunction()]
@@ -452,54 +454,60 @@ class _Expression:
         return chosen[0] if chosen else None
 
 
-# Each anomaly branch, by its position in scored, and the alias of the decision it joins.
-ANOMALY_BRANCHES = {"incident": (0, "i"), "ticket": (1, "t"), "finding": (2, "p")}
+# Each anomaly branch, by its position in scored, the alias of the decision it joins, and that
+# decision's key column, null when the anomaly has no decision.
+ANOMALY_BRANCHES = {
+    "incident": (0, "i", "trace_id"),
+    "ticket": (1, "t", "ticket_id"),
+    "finding": (2, "p", "finding_id"),
+}
 
 
 def _decisions():
-    """(kind, expected action, decision action, patch_status) for every kind of decision each
-    anomaly can get, a missing one (None) included."""
+    """(kind, expected action, whether it has a decision, the decision's action, commit_sha) for
+    every kind of decision each anomaly can get: none, each answer its table can hold, a null
+    action (a failed call or an answer that did not parse, D-097) and any other word."""
     for expected in sorted(set(engine.EXPECTED_ACTION.values())):
-        for action in (
-            None,
-            *sorted(_can_hold(*METRIC_TABLES)),
-            *sorted(_invalid_values(*METRIC_TABLES)),
-            ANY_OTHER_WORD,
-        ):
-            yield "incident", expected, action, None
+        yield "incident", expected, False, None, None
+        for action in (*sorted(_can_hold(*METRIC_TABLES)), None, ANY_OTHER_WORD):
+            yield "incident", expected, True, action, None
     for expected in TICKET_ACTIONS:
-        for action in (None, *TICKET_ACTIONS, *_invalid_values("checkout_decisions"), ANY_OTHER_WORD):
-            yield "ticket", expected, action, None
+        yield "ticket", expected, False, None, None
+        for action in (*TICKET_ACTIONS, None, ANY_OTHER_WORD):
+            yield "ticket", expected, True, action, None
     for expected in (PATCH, DISMISS):
-        invalid = _invalid_written(*WRITERS["code_security_decisions"])
-        for action, status in (
+        yield "finding", expected, False, None, None
+        for action, commit in (
+            (PATCH, "3f9c2ab"),
+            (PATCH, None),  # the patch failed
+            (DISMISS, None),
             (None, None),
-            (PATCH, "PATCHED"),
-            (PATCH, "FAILED"),
-            (DISMISS, "N/A"),
-            (invalid, "N/A"),
-            (ANY_OTHER_WORD, "N/A"),
+            (ANY_OTHER_WORD, None),
         ):
-            yield "finding", expected, action, status
+            yield "finding", expected, True, action, commit
 
 
-@pytest.mark.parametrize(("kind", "expected", "action", "patch_status"), list(_decisions()))
-def test_an_anomaly_counts_once_and_its_decision_once_correct_or_wrong(kind, expected, action, patch_status):
-    """Spec decision 11: correct is the expected action, and for a PATCH a patch that did not
-    fail; wrong is any other answer, an agent's invalid value (D-093) or any other word, OBSERVE
-    and a FAILED patch included; a missing decision counts in anomalies only, since a comparison
-    with null is null."""
-    position, alias = ANOMALY_BRANCHES[kind]
-    env = {"a.`expected_action`": expected, f"{alias}.`action`": action, f"{alias}.`patch_status`": patch_status}
+@pytest.mark.parametrize(("kind", "expected", "decided", "action", "commit_sha"), list(_decisions()))
+def test_an_anomaly_counts_once_and_its_decision_once_correct_or_wrong(kind, expected, decided, action, commit_sha):
+    """Spec decision 11: correct is the expected action, and for a PATCH one with a commit; wrong
+    is any other answer, a null action (D-097) or any other word, OBSERVE and a PATCH with no
+    commit, a failed patch (D-094), included; a missing decision counts in anomalies only."""
+    position, alias, key = ANOMALY_BRANCHES[kind]
+    env = {
+        "a.`expected_action`": expected,
+        f"{alias}.`{key}`": "X" if decided else None,
+        f"{alias}.`action`": action,
+        f"{alias}.`commit_sha`": commit_sha,
+    }
     scores = [_Expression(item, env).value() for item in _items(_branches()[position])[1:]]
-    correct = action == expected and patch_status != "FAILED"
-    assert scores == [1, int(correct), int(action is not None and not correct), 0]
+    correct = decided and action == expected and not (action == PATCH and commit_sha is None)
+    assert scores == [1, int(correct), int(decided and not correct), 0]
 
 
 @pytest.mark.parametrize("expected", [PATCH, DISMISS])
 def test_a_failed_patch_is_wrong_whatever_was_expected(expected):
-    """The patch agent was unreachable: nothing was patched, whatever was expected."""
-    env = {"a.`expected_action`": expected, "p.`action`": PATCH, "p.`patch_status`": "FAILED"}
+    """No commit came back: nothing was patched, whatever was expected (D-094)."""
+    env = {"a.`expected_action`": expected, "p.`finding_id`": "X", "p.`action`": PATCH, "p.`commit_sha`": None}
     _, correct, wrong, _ = (_Expression(item, env).value() for item in _items(_branches()[2])[1:])
     assert (correct, wrong) == (0, 1)
 

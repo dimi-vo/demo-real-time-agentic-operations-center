@@ -5,8 +5,8 @@
 --
 -- The filter on HIGH lives here, in a derived table below the LATERAL join, the way
 -- web-gateway/05_insert_web_gateway_decisions.sql reads error_status = 'HIGH'. Lab 5.2's router
--- writes the HIGH and the invalid verdicts to ticket_triage: an invalid one (a classifier's
--- INVALID_CHECK_..._OUTPUT value, D-093) goes there to fail safe, for people to look at, but a
+-- writes the HIGH and the invalid verdicts to ticket_triage: an invalid one (any severity but HIGH
+-- or LOW, a null one included, D-097) goes there to fail safe, for people to look at, but a
 -- failed classifier call gives the responder nothing to start from. So the responder is called
 -- once per HIGH ticket, from both lanes, at any priority: about 0.6 a minute for the P1s, and
 -- about 0.3 more for the P2 and P3 outages from the non-P1 lane. A customer
@@ -39,63 +39,50 @@
 -- The object is built once, in the derived table with the HIGH filter, as its column
 -- agent_input, next to the ticket's event_time, id, source and subject, the only other columns
 -- the levels above need (named, not added to a SELECT *). The LATERAL join hands that column to
--- AI_RUN_AGENT, and the levels above carry it unchanged into checkout_decisions' agent_input, so
+-- AI_RUN_AGENT, and the outer SELECT writes it unchanged into checkout_decisions' agent_input, so
 -- each decision records exactly what the responder was given (D-093).
 --
--- The agent answers one JSON object too (D-092), and the inner SELECT parses it once, as the 4.3
--- INSERTs do (see web-gateway/05_insert_web_gateway_decisions.sql): action and reason read with
--- JSON_VALUE, after the innermost SELECT has stripped a ```json code fence once, the action
--- upper-cased and trimmed, the reason trimmed, and is_valid, which says the call succeeded and the
--- answer is one JSON object and nothing else. The outer SELECT only decides: action is the parsed
--- action when is_valid and it is one of the three actions, and INVALID_CHECK_TICKET_RESPONDER_OUTPUT
--- otherwise (a failed call, or an answer with any other text around the object; D-093), so it is
--- never null. raw_response always keeps the full answer.
+-- The agent answers one JSON object too (D-092), parsed as the 4.3 INSERTs parse theirs (see
+-- web-gateway/05_insert_web_gateway_decisions.sql): the level that calls the agent strips a
+-- ```json code fence once, and the outer SELECT reads action and reason with JSON_VALUE and
+-- writes them as they parsed, the action upper-cased and trimmed, the reason trimmed. An answer
+-- JSON_VALUE cannot parse, a failed call among them, reads as null. Nothing here checks the action
+-- (D-097): the readers take any action but the three, a null one included, as an invalid answer,
+-- and a wrong one. raw_response always keeps the full answer.
 INSERT INTO `checkout_decisions`
 SELECT
   `event_time`,
   `ticket_id`,
   `source`,
   `subject`,
-  CASE
-    WHEN `is_valid` AND `action` IN ('ROLLBACK', 'SCALE_OUT', 'INVESTIGATE_UPSTREAM') THEN `action`
-    ELSE 'INVALID_CHECK_TICKET_RESPONDER_OUTPUT'
-  END,
-  `reason`,
+  UPPER(TRIM(JSON_VALUE(`answer`, '$.action'))),
+  TRIM(JSON_VALUE(`answer`, '$.reason')),
   `agent_input`,
   `raw_response`
 FROM (
   SELECT
-    r.`event_time`, r.`ticket_id`, r.`source`, r.`subject`,
-    UPPER(TRIM(JSON_VALUE(r.`answer`, '$.action'))) AS `action`,
-    TRIM(JSON_VALUE(r.`answer`, '$.reason')) AS `reason`,
-    (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
-    r.`agent_input`,
-    r.`agent_response` AS `raw_response`
+    tr.`event_time`, tr.`ticket_id`, tr.`source`, tr.`subject`, tr.`agent_input`,
+    a.`agent_response` AS `raw_response`,
+    REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
   FROM (
     SELECT
-      tr.`event_time`, tr.`ticket_id`, tr.`source`, tr.`subject`, tr.`agent_input`,
-      a.`agent_status`, a.`agent_response`,
-      REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
-    FROM (
-      SELECT
-        `event_time`,
-        `ticket_id`,
-        `source`,
-        `subject`,
-        JSON_OBJECT(
-          KEY 'ticket_id' VALUE `ticket_id`,
-          KEY 'source' VALUE `source`,
-          KEY 'priority' VALUE `priority`,
-          KEY 'subject' VALUE `subject`,
-          KEY 'description' VALUE `description`,
-          KEY 'classifier_said' VALUE `reason`
-        ) AS `agent_input`
-      FROM `ticket_triage` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
-      WHERE `severity` = 'HIGH'
-    ) tr,
-    LATERAL TABLE(AI_RUN_AGENT(
-      'ticket_responder',
-      tr.`agent_input`
-    )) AS a(`agent_status`, `agent_response`)
-  ) r
-) p;
+      `event_time`,
+      `ticket_id`,
+      `source`,
+      `subject`,
+      JSON_OBJECT(
+        KEY 'ticket_id' VALUE `ticket_id`,
+        KEY 'source' VALUE `source`,
+        KEY 'priority' VALUE `priority`,
+        KEY 'subject' VALUE `subject`,
+        KEY 'description' VALUE `description`,
+        KEY 'classifier_said' VALUE `reason`
+      ) AS `agent_input`
+    FROM `ticket_triage` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+    WHERE `severity` = 'HIGH'
+  ) tr,
+  LATERAL TABLE(AI_RUN_AGENT(
+    'ticket_responder',
+    tr.`agent_input`
+  )) AS a(`agent_status`, `agent_response`)
+) r;

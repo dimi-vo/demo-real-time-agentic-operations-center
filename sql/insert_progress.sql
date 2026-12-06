@@ -8,8 +8,11 @@
 -- an incident id and a ServiceNow ticket id, which share the INC prefix, never meet.
 -- - The two metric services have a decisions table each, web_gateway_decisions and
 --   payments_decisions (D-091). The CTE metric_decisions reads them as one, through a UNION
---   ALL, so their incidents and false alarms are matched and scored in one place. Their keys,
---   (window_end, service_name), never collide: each table holds one service.
+--   ALL, so their incidents and false alarms are matched and scored in one place. Neither table
+--   has a service_name, since each holds one service (D-098), so each branch writes its table's
+--   service as a literal, as the checkout and code-security branches below do. The two
+--   literals differ in length, and Flink types such a pair as a VARCHAR, not a blank-padded
+--   CHAR, as seen live for the CASE of D-025, so 'payments' matches answer_key's 'payments'.
 -- - An incident's decision is the metric_decisions row for its service on the earliest
 --   window, by window_end, that overlaps [started_at, deadline). A window that starts at or
 --   after the deadline holds only data from after the moment the incident would have ended by
@@ -21,6 +24,12 @@
 -- - A ticket's decision is the checkout_decisions row with its ticket_id, and a finding's is the
 --   code_security_decisions row with its finding_id, with no time condition. Each of those
 --   tables is keyed by the item's own event_time and id, so it holds one row per item.
+-- A finding's PATCH is right only with a commit_sha: one without it failed (D-094), and counts as
+-- a wrong action, whatever the answer key expected.
+-- A decision whose action is null, a failed call or an answer that did not parse (D-097), counts
+-- as a wrong action: an anomaly's action is wrong when it has a decision (the decision's key is
+-- not null) whose action IS DISTINCT FROM the expected one, which a null is. A plain <> would be
+-- null for a null action, and the anomaly would look unanswered.
 -- A decision is a false alarm when it does something (ROLLBACK, INVESTIGATE_UPSTREAM, SCALE_OUT
 -- or PATCH) and matches no anomaly at all: no incident whose span its window overlaps, no ticket
 -- or finding it names. A later decision on an anomaly already answered is not one.
@@ -51,10 +60,10 @@ WITH
     WHERE `ended_at` IS NULL
   ),
   metric_decisions AS (
-    -- The two section 4 tables as one: their keys never collide, since service_name differs.
-    SELECT `window_end`, `service_name`, `action` FROM `web_gateway_decisions`
+    -- The two section 4 tables as one, each row with its table's service (D-098).
+    SELECT `window_end`, 'web-gateway' AS `service_name`, `action` FROM `web_gateway_decisions`
     UNION ALL
-    SELECT `window_end`, `service_name`, `action` FROM `payments_decisions`
+    SELECT `window_end`, 'payments', `action` FROM `payments_decisions`
   ),
   incident_decisions AS (
     -- Each incident's earliest overlapping window.
@@ -71,11 +80,10 @@ WITH
     WHERE rn = 1
   ),
   scored AS (
-    -- One row per anomaly. A comparison with a missing decision is null, so it counts in
-    -- anomaly only.
+    -- One row per anomaly. An anomaly with no decision counts in anomaly only.
     SELECT a.`service_name`, 1 AS anomaly,
       CASE WHEN i.`action` = a.`expected_action` THEN 1 ELSE 0 END AS correct,
-      CASE WHEN i.`action` <> a.`expected_action` THEN 1 ELSE 0 END AS wrong,
+      CASE WHEN i.`trace_id` IS NOT NULL AND i.`action` IS DISTINCT FROM a.`expected_action` THEN 1 ELSE 0 END AS wrong,
       0 AS false_alarm
     FROM anomalies a
     LEFT JOIN incident_decisions i
@@ -84,15 +92,17 @@ WITH
     UNION ALL
     SELECT a.`service_name`, 1,
       CASE WHEN t.`action` = a.`expected_action` THEN 1 ELSE 0 END,
-      CASE WHEN t.`action` <> a.`expected_action` THEN 1 ELSE 0 END,
+      CASE WHEN t.`ticket_id` IS NOT NULL AND t.`action` IS DISTINCT FROM a.`expected_action` THEN 1 ELSE 0 END,
       0
     FROM anomalies a
     LEFT JOIN `checkout_decisions` t ON t.`ticket_id` = a.`trace_id`
     WHERE a.`service_name` = 'checkout'
     UNION ALL
     SELECT a.`service_name`, 1,
-      CASE WHEN p.`action` = a.`expected_action` AND COALESCE(p.`patch_status`, '') <> 'FAILED' THEN 1 ELSE 0 END,
-      CASE WHEN p.`action` <> a.`expected_action` OR p.`patch_status` = 'FAILED' THEN 1 ELSE 0 END,
+      CASE WHEN p.`action` = a.`expected_action` AND (p.`action` <> 'PATCH' OR p.`commit_sha` IS NOT NULL) THEN 1 ELSE 0 END,
+      CASE WHEN p.`finding_id` IS NOT NULL
+        AND (p.`action` IS DISTINCT FROM a.`expected_action` OR (p.`action` = 'PATCH' AND p.`commit_sha` IS NULL))
+        THEN 1 ELSE 0 END,
       0
     FROM anomalies a
     LEFT JOIN `code_security_decisions` p ON p.`finding_id` = a.`trace_id`

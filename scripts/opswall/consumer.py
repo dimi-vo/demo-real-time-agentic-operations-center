@@ -17,7 +17,10 @@ case's agent writes its own decisions table (D-073, D-091): ``web_gateway_decisi
 agent's, ``payments_decisions`` the health agent's, ``checkout_decisions`` the ticket responder's,
 ``code_security_decisions`` the security agent's. The two section 4 tables have one shape, so
 their two threads share an applier, which goes by each record's ``service_name`` as it did when
-the two agents shared one table; the other two each go to their own applier.
+the two agents shared one table. Neither table has that column, since each holds one service
+(D-098), and neither has ``service_error_rate`` (D-099), so each of those three threads adds its
+topic's service to each record and tombstone key. The other two decision tables each go to their
+own applier.
 ``progress`` is the running score the platform's INSERT keeps per use case (D-076), read whole:
 the latest record per key is the score, and the score table counts everything in the topics,
 not the last 10 minutes.
@@ -72,6 +75,14 @@ ERROR_RATE_TOPIC = "service_error_rate"
 # health agent's. One shape, so both threads use apply_decision and delete_decision.
 WEB_GATEWAY_DECISIONS_TOPIC = "web_gateway_decisions"
 PAYMENTS_DECISIONS_TOPIC = "payments_decisions"
+# The topics with no service_name, each holding one service: the two section 4 decisions tables
+# (D-098) and lab 2.2's service_error_rate (D-099). The thread adds its topic's service to every
+# record and tombstone key, so the appliers find the service as they always did.
+TOPIC_SERVICES = {
+    WEB_GATEWAY_DECISIONS_TOPIC: "web-gateway",
+    PAYMENTS_DECISIONS_TOPIC: "payments",
+    ERROR_RATE_TOPIC: "web-gateway",
+}
 ANSWER_KEY_TOPIC = "answer_key"  # the ground truth of every use case (D-076)
 METRICS_TOPIC = "service_metrics"
 TICKETS_TOPIC = "support_tickets"
@@ -255,6 +266,8 @@ def _tail(
                 continue
             if record is None:
                 continue
+            if topic in TOPIC_SERVICES:
+                record = {**record, "service_name": TOPIC_SERVICES[topic]}
             if value is None:
                 # An upsert table deleted this key (D-076). On a decision table it is `uv run
                 # reset`'s: forget the decision, so the replay's record for the same key counts

@@ -13,30 +13,33 @@
 -- agent (lab 6.4) code_security_decisions. Until D-091 the two section 4 agents shared one
 -- table, because both decide on a service window and answer in the same shape (D-073); with a
 -- table each, `uv run reset --use-case payments` tombstones every key of this one and leaves
--- web-gateway's decisions alone. The two keep that shape column for column, which lets the
--- progress statement read them as one, so agent_name, trigger and service_name stay, though the
--- agent and the service are the same on every row here.
+-- web-gateway's decisions alone. No agent_name and no service_name: the table says which agent
+-- wrote it and for which service (D-094, D-098). The readers take the service from the table:
+-- the progress statement writes it as a literal, as it does for checkout_decisions and
+-- code_security_decisions, and ops-sim, the ops wall, `uv run evaluate` and `uv run debug-agent`
+-- know it from the topic they read.
 --
--- Deliberately small (D-034): what happened, who answered, what to do. Only a ROLLBACK
+-- Deliberately small (D-034): what happened, and what to do. Only a ROLLBACK
 -- carries a target. The columns the agent read stay in `service_health` for the same
--- (service_name, window_end), where the dashboard and `uv run evaluate` join them, but the JSON
+-- window_end, where the dashboard and `uv run evaluate` join them, but the JSON
 -- object built from them is kept here too, as agent_input, just before raw_response: exactly
 -- what lab 4.3 handed AI_RUN_AGENT, so a decision can be read next to what its agent was given
 -- (D-093). It may be null: an INSERT is positional, so a team's own INSERT must give the column
 -- a value, but NULL will do.
 --
--- `trigger` and `action` are quoted because they are reserved words in Flink SQL.
+-- action is the agent's answer as lab 4.3 parsed it, null when the call failed or the answer did
+-- not parse. Readers take anything but the agent's answers as invalid (D-097), so no INSERT has
+-- to check it. `trigger` and `action` are quoted because they are reserved words in Flink SQL.
 --
--- An upsert table, keyed by its two leading columns, window_end and service_name (D-076). Each
--- service has one agent (D-072), so the key names one decision, and running the 4.3 INSERT a
--- second time overwrites its decisions instead of adding a second copy. Confluent Cloud
--- wants the key columns first, so the key is the leading columns and no column moved, and
--- the 4.3 INSERT did not change. `uv run reset` writes a tombstone for every key, and Flink
--- reads a tombstone as a DELETE of its key, so whatever is computed from this table
--- downstream (the progress statement's score) takes those decisions back out.
--- 'value.fields-include' = 'all' keeps the key columns in the value too, so ops-sim, ops-wall
--- and `uv run evaluate` find every column in the value as before; a tombstone has no value,
--- so only a reader that acts on one decodes the key.
+-- An upsert table, keyed by its leading column, window_end (D-076, D-098). The table holds one
+-- service, decided by one agent (D-072), so a window names one decision, and running the 4.3
+-- INSERT a second time overwrites its decisions instead of adding a second copy. Confluent
+-- Cloud wants the key columns first, so the key is the leading column. `uv run reset` writes
+-- a tombstone for every key, and Flink reads a tombstone as a DELETE of its key, so whatever is
+-- computed from this table downstream (the progress statement's score) takes those decisions
+-- back out. 'value.fields-include' = 'all' keeps the key column in the value too, so ops-sim,
+-- ops-wall and `uv run evaluate` find every column in the value as before; a tombstone has no
+-- value, so only a reader that acts on one decodes the key.
 --
 -- Delete cleanup (not compaction) with 24h stays, as on service_deployments: the upsert comes
 -- from the changelog mode and the key, not from compaction, and `uv run reset-all` still
@@ -48,17 +51,15 @@
 
 CREATE TABLE IF NOT EXISTS `payments_decisions` (
   `window_end` TIMESTAMP(3) NOT NULL COMMENT 'End of the service_health window the decision was made on',
-  `service_name` STRING NOT NULL,
-  `agent_name` STRING NOT NULL COMMENT 'health_agent',
   `trigger` STRING NOT NULL COMMENT 'LATENCY_HIGH, TRAFFIC_HIGH or TRAFFIC_LOW',
-  `action` STRING NOT NULL COMMENT 'ROLLBACK, INVESTIGATE_UPSTREAM, OBSERVE, or INVALID_CHECK_HEALTH_AGENT_OUTPUT',
+  `action` STRING COMMENT 'ROLLBACK, INVESTIGATE_UPSTREAM or OBSERVE; anything else, null included, is an invalid answer',
   `target` STRING COMMENT 'Version for a ROLLBACK, otherwise null',
   `reason` STRING COMMENT 'The agent explanation, one or two sentences',
   `agent_input` STRING COMMENT 'The JSON object the agent was given, as the INSERT passed it to AI_RUN_AGENT',
   `raw_response` STRING COMMENT 'The full agent answer, kept for debugging when parsing returns null',
-  PRIMARY KEY (`window_end`, `service_name`) NOT ENFORCED
+  PRIMARY KEY (`window_end`) NOT ENFORCED
 )
-DISTRIBUTED BY (`window_end`, `service_name`) INTO 1 BUCKETS
+DISTRIBUTED BY (`window_end`) INTO 1 BUCKETS
 WITH (
   'changelog.mode' = 'upsert',
   'kafka.cleanup-policy' = 'delete',

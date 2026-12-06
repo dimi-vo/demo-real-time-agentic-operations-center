@@ -38,23 +38,28 @@ DDL = {
 # The fixture's rows are payments' decisions.
 FIXTURE = ROOT / "tests" / "fixtures" / "opswall" / "payments_decisions.jsonl"
 
+
 # Both decision tables as Confluent Cloud registers them from their DDL: TIMESTAMP(3) as
 # local-timestamp-millis (D-027), NOT NULL columns bare, the rest nullable. The value keeps the
-# key columns too ('value.fields-include' = 'all', D-076).
-DECISIONS_SCHEMA = json.dumps({
-    "type": "record", "name": "record", "namespace": "org.apache.flink.avro.generated",
-    "fields": [
-        {"name": "window_end", "type": {"type": "long", "logicalType": "local-timestamp-millis"}},
-        {"name": "service_name", "type": "string"},
-        {"name": "agent_name", "type": "string"},
-        {"name": "trigger", "type": "string"},
-        {"name": "action", "type": "string"},
-        {"name": "target", "type": ["null", "string"], "default": None},
-        {"name": "reason", "type": ["null", "string"], "default": None},
-        {"name": "agent_input", "type": ["null", "string"], "default": None},
-        {"name": "raw_response", "type": ["null", "string"], "default": None},
-    ],
-})  # fmt: skip
+# key column too ('value.fields-include' = 'all', D-076). Neither names its agent (D-094) or its
+# service (D-098), only payments' has a trigger (D-094), and the action is null for a failed call
+# (D-097).
+def _schema(*, trigger: bool) -> str:
+    return json.dumps({
+        "type": "record", "name": "record", "namespace": "org.apache.flink.avro.generated",
+        "fields": [
+            {"name": "window_end", "type": {"type": "long", "logicalType": "local-timestamp-millis"}},
+            *([{"name": "trigger", "type": "string"}] if trigger else []),
+            {"name": "action", "type": ["null", "string"], "default": None},
+            {"name": "target", "type": ["null", "string"], "default": None},
+            {"name": "reason", "type": ["null", "string"], "default": None},
+            {"name": "agent_input", "type": ["null", "string"], "default": None},
+            {"name": "raw_response", "type": ["null", "string"], "default": None},
+        ],
+    })  # fmt: skip
+
+
+SCHEMAS = {WEB_GATEWAY: _schema(trigger=False), PAYMENTS: _schema(trigger=True)}
 
 
 def _naive(text: str) -> datetime:
@@ -76,7 +81,7 @@ def _live_rows() -> list[dict]:
 def registry() -> SchemaRegistryClient:
     sr = SchemaRegistryClient.new_client({"url": "mock://"})
     for topic in DECISIONS_TOPICS:
-        sr.register_schema(f"{topic}-value", Schema(DECISIONS_SCHEMA, "AVRO"))
+        sr.register_schema(f"{topic}-value", Schema(SCHEMAS[topic], "AVRO"))
     return sr
 
 
@@ -91,19 +96,30 @@ def test_the_schema_here_has_the_columns_of_the_table(topic):
     ddl = DDL[topic].read_text()
     assert f"CREATE TABLE IF NOT EXISTS `{topic}` (" in ddl
     columns = re.findall(r"^\s*`(\w+)`\s+[A-Z]", ddl, flags=re.MULTILINE)
-    assert [f["name"] for f in json.loads(DECISIONS_SCHEMA)["fields"]] == columns
+    assert [f["name"] for f in json.loads(SCHEMAS[topic])["fields"]] == columns
 
 
 def test_a_live_decision_decodes_with_window_end_in_epoch_seconds(registry):
     row = _live_rows()[0]
     decision = decode_decision(_value(registry, row), make_deserializer(registry), PAYMENTS)
     assert decision == Decision(
-        service_name="payments",
+        service_name="payments",  # from the topic: the table doesn't name it (D-098)
         window_end=_epoch("2026-11-12T09:46:00Z"),  # a naive window_end is UTC (D-048)
-        agent_name="release_agent",  # recorded before D-072 gave payments to the health agent
+        agent_name="health_agent",  # from the topic: the table doesn't name it (D-094)
         trigger="LATENCY_HIGH",
         action="ROLLBACK",
     )
+
+
+@pytest.mark.parametrize("topic", DECISIONS_TOPICS)
+def test_a_null_action_decodes_as_a_decision_that_resolves_nothing(registry, topic):
+    """A failed call or an answer that did not parse writes a null action (D-097): still a decision,
+    not a record that doesn't decode, so the feed queues it without a warning."""
+    row = {**_live_rows()[0], "action": None}
+    if topic == WEB_GATEWAY:
+        del row["trigger"]
+    decision = decode_decision(_value(registry, row, topic), make_deserializer(registry), topic)
+    assert decision.action is None
 
 
 # --- the feed ------------------------------------------------------------------------
@@ -176,7 +192,7 @@ def _expected(rows):
     raw = [json.loads(line) for line in FIXTURE.read_text().splitlines() if line.strip()]
     by_text = {_naive(r["window_end"]): _epoch(r["window_end"]) for r in raw}
     return [
-        Decision(r["service_name"], by_text[r["window_end"]], r["agent_name"], r["trigger"], r["action"]) for r in rows
+        Decision("payments", by_text[r["window_end"]], "health_agent", r["trigger"], r["action"]) for r in rows
     ]
 
 
@@ -215,10 +231,13 @@ def test_a_missing_topic_warns_once_and_the_feed_keeps_looking(registry):
 
 
 def test_both_topics_are_read_each_record_with_its_own_topics_schema(registry):
-    # D-091: one consumer, two tables of one shape. A web-gateway decision comes in on its own
-    # topic and decodes against that topic's subject, as a payments one does on its own.
+    # D-091: one consumer, two tables. A web-gateway decision comes in on its own topic and
+    # decodes against that topic's subject, as a payments one does on its own. It has no trigger
+    # column: its one trigger, ERROR_RATE_HIGH, its agent and, as for payments, its service come
+    # from the topic (D-094, D-098).
     payments = _live_rows()[0]
-    web_gateway = {**payments, "service_name": "web-gateway", "trigger": "ERROR_RATE_HIGH", "target": "4.1.2"}
+    web_gateway = {k: v for k, v in payments.items() if k != "trigger"}
+    web_gateway |= {"target": "4.1.2"}
     deserializer, contexts = make_deserializer(registry), []
 
     def recording(value, ctx):
@@ -230,8 +249,8 @@ def test_both_topics_are_read_each_record_with_its_own_topics_schema(registry):
     feed = decisions.DecisionFeed({}, consumer=consumer, deserializer=recording, log=io.StringIO(), retry_seconds=0.01)
     try:
         assert consumer.idle.wait(5)
-        assert [(d.service_name, d.trigger) for d in feed.drain()] == [
-            ("payments", "LATENCY_HIGH"), ("web-gateway", "ERROR_RATE_HIGH"),
+        assert [(d.service_name, d.agent_name, d.trigger) for d in feed.drain()] == [
+            ("payments", "health_agent", "LATENCY_HIGH"), ("web-gateway", "release_agent", "ERROR_RATE_HIGH"),
         ]  # fmt: skip
     finally:
         feed.stop()
@@ -253,7 +272,7 @@ def test_a_record_that_does_not_decode_is_skipped_with_one_warning(registry):
 
 
 def test_a_tombstone_is_skipped_before_decoding_and_without_a_warning(registry):
-    # D-076: payments_decisions is an upsert table keyed by (window_end, service_name), and
+    # D-076: payments_decisions is an upsert table keyed by window_end (D-098), and
     # `uv run reset` deletes its decisions with tombstones: a key and no value. ops-sim has
     # nothing to decide on one, so the feed skips it before the deserializer sees it, says
     # nothing, and reads on.

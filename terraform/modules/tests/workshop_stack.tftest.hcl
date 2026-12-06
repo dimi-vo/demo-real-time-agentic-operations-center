@@ -375,13 +375,13 @@ run "the_ticket_output_tables_are_created" {
       can(regex("^CREATE TABLE IF NOT EXISTS `ticket_triage`", confluent_flink_statement.create_ticket_triage_table[0].statement)) &&
       can(regex("^CREATE TABLE IF NOT EXISTS `ticket_backlog`", confluent_flink_statement.create_ticket_backlog_table[0].statement)) &&
       can(regex("^CREATE TABLE IF NOT EXISTS `checkout_decisions`", confluent_flink_statement.create_checkout_decisions_table.statement)) &&
-      can(regex("`action` STRING NOT NULL", confluent_flink_statement.create_checkout_decisions_table.statement))
+      can(regex("`action` STRING COMMENT", confluent_flink_statement.create_checkout_decisions_table.statement))
     )
-    error_message = "the four ticket output tables must be created, checkout_decisions with a STRING NOT NULL action"
+    error_message = "the four ticket output tables must be created, checkout_decisions with a nullable STRING action (D-097)"
   }
 
-  # The ticket, then the verdict, in all three: severity is never null, so the router puts every
-  # verdict in exactly one queue (D-089).
+  # The ticket, then the verdict, in all three. severity may be null, a failed call (D-097), but
+  # not in ticket_backlog, which holds only the LOW verdicts; the router puts a null in triage.
   assert {
     condition = alltrue(flatten([
       for s in [
@@ -389,11 +389,20 @@ run "the_ticket_output_tables_are_created" {
         confluent_flink_statement.create_ticket_triage_table[0],
         confluent_flink_statement.create_ticket_backlog_table[0],
         ] : [
-        for column in ["`event_time` TIMESTAMP\\(3\\)", "`ticket_id` STRING", "`source` STRING", "`service_name` STRING", "`priority` STRING", "`subject` STRING", "`description` STRING", "`severity` STRING NOT NULL", "`reason` STRING", "`raw_response` STRING"] :
+        for column in ["`event_time` TIMESTAMP\\(3\\)", "`ticket_id` STRING", "`source` STRING", "`service_name` STRING", "`priority` STRING", "`subject` STRING", "`description` STRING", "`severity` STRING", "`reason` STRING", "`raw_response` STRING"] :
         can(regex(column, s.statement))
       ]
     ]))
-    error_message = "ticket_verdicts, ticket_triage and ticket_backlog must each carry the seven ticket columns, then a STRING NOT NULL severity, the reason and the raw_response"
+    error_message = "ticket_verdicts, ticket_triage and ticket_backlog must each carry the seven ticket columns, then a STRING severity, the reason and the raw_response"
+  }
+
+  assert {
+    condition = (
+      can(regex("`severity` STRING COMMENT", confluent_flink_statement.create_ticket_verdicts_table[0].statement)) &&
+      can(regex("`severity` STRING COMMENT", confluent_flink_statement.create_ticket_triage_table[0].statement)) &&
+      can(regex("`severity` STRING NOT NULL", confluent_flink_statement.create_ticket_backlog_table[0].statement))
+    )
+    error_message = "severity must be nullable in ticket_verdicts and ticket_triage (a failed call, D-097) and NOT NULL in ticket_backlog (always LOW)"
   }
 
   # checkout_decisions holds the ticket, then the decision: no window, agent, trigger or target.
@@ -409,12 +418,14 @@ run "the_ticket_output_tables_are_created" {
   }
 
   # The ticket decisions left section 4's table (D-073), so neither section 4 table has a ticket_id.
+  # Each holds one agent's decisions on one service (D-091), so neither names the agent or the
+  # service (D-094, D-098), and web-gateway's one trigger is not written either (D-094).
   assert {
     condition = alltrue([
       for s in [confluent_flink_statement.create_web_gateway_decisions_table, confluent_flink_statement.create_payments_decisions_table] :
-      !strcontains(s.statement, "ticket_id")
-    ])
-    error_message = "web_gateway_decisions and payments_decisions must hold only their 4.3 agent's decisions, with no ticket_id"
+      !strcontains(s.statement, "ticket_id") && !strcontains(s.statement, "agent_name") && !strcontains(s.statement, "service_name")
+    ]) && !strcontains(confluent_flink_statement.create_web_gateway_decisions_table.statement, "`trigger`")
+    error_message = "web_gateway_decisions and payments_decisions must hold only their 4.3 agent's decisions, with no ticket_id, agent_name or service_name, and web_gateway_decisions no trigger"
   }
 }
 
@@ -460,10 +471,10 @@ run "the_cve_output_tables_are_created" {
       can(regex("^CREATE TABLE IF NOT EXISTS `critical_cves`", confluent_flink_statement.create_critical_cves_table[0].statement)) &&
       can(regex("`cvss_score` DOUBLE", confluent_flink_statement.create_critical_cves_table[0].statement)) &&
       can(regex("^CREATE TABLE IF NOT EXISTS `code_security_decisions`", confluent_flink_statement.create_code_security_decisions_table.statement)) &&
-      can(regex("`action` STRING NOT NULL", confluent_flink_statement.create_code_security_decisions_table.statement)) &&
-      can(regex("`patch_status` STRING NOT NULL", confluent_flink_statement.create_code_security_decisions_table.statement))
+      can(regex("`action` STRING COMMENT", confluent_flink_statement.create_code_security_decisions_table.statement)) &&
+      !strcontains(confluent_flink_statement.create_code_security_decisions_table.statement, "patch_status")
     )
-    error_message = "the three CVE output tables must be created, cve_findings and critical_cves with a DOUBLE cvss_score and code_security_decisions with STRING NOT NULL action and patch_status"
+    error_message = "the three CVE output tables must be created, cve_findings and critical_cves with a DOUBLE cvss_score and code_security_decisions with a nullable STRING action (D-097) and no patch_status (D-094)"
   }
 }
 
@@ -482,8 +493,8 @@ run "the_decision_tables_are_upsert_tables" {
   assert {
     condition = alltrue([
       for t in [
-        { statement = confluent_flink_statement.create_web_gateway_decisions_table.statement, key = "`window_end`, `service_name`" },
-        { statement = confluent_flink_statement.create_payments_decisions_table.statement, key = "`window_end`, `service_name`" },
+        { statement = confluent_flink_statement.create_web_gateway_decisions_table.statement, key = "`window_end`" },
+        { statement = confluent_flink_statement.create_payments_decisions_table.statement, key = "`window_end`" },
         { statement = confluent_flink_statement.create_checkout_decisions_table.statement, key = "`event_time`, `ticket_id`" },
         { statement = confluent_flink_statement.create_code_security_decisions_table.statement, key = "`event_time`, `finding_id`" },
         ] : (

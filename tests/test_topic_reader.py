@@ -31,7 +31,7 @@ KEY_SCHEMA = {"type": "record", "name": "payments_decisions_key", "namespace": N
               "fields": [{"name": "window_end", "type": _TS}, {"name": "service_name", "type": "string"}]}  # fmt: skip
 VALUE_SCHEMA = {"type": "record", "name": "payments_decisions_value", "namespace": NAMESPACE,
                 "fields": [{"name": "window_end", "type": _TS}, {"name": "service_name", "type": "string"},
-                           {"name": "agent_name", "type": "string"}, {"name": "action", "type": "string"}]}  # fmt: skip
+                           {"name": "trigger", "type": "string"}, {"name": "action", "type": "string"}]}  # fmt: skip
 CARD = {k: "x" for k in ("AIOPS_KAFKA_BOOTSTRAP", "AIOPS_KAFKA_API_KEY", "AIOPS_KAFKA_API_SECRET",
                          "AIOPS_SCHEMA_REGISTRY_URL", "AIOPS_SR_API_KEY", "AIOPS_SR_API_SECRET")}  # fmt: skip
 W1, W2 = datetime(2026, 11, 12, 9, 46, 0), datetime(2026, 11, 12, 9, 46, 10)  # naive: TIMESTAMP(3)s
@@ -50,9 +50,9 @@ def _bytes(sr, field: MessageField, record: dict) -> bytes:
     return ser(record, SerializationContext(TOPIC, field))
 
 
-def _decision(sr, window_end: datetime, agent: str, action: str, ts_ms: int):
+def _decision(sr, window_end: datetime, trigger: str, action: str, ts_ms: int):
     key = {"window_end": window_end, "service_name": "payments"}
-    value = {**key, "agent_name": agent, "action": action}
+    value = {**key, "trigger": trigger, "action": action}
     return _bytes(sr, MessageField.KEY, key), _bytes(sr, MessageField.VALUE, value), ts_ms
 
 
@@ -94,18 +94,18 @@ def _read(monkeypatch, sr, messages, **kwargs) -> list[dict]:
 
 
 def test_without_keys_a_tombstone_is_skipped_as_before(monkeypatch, registry):
-    records = _read(monkeypatch, registry, [_decision(registry, W1, "health_agent", "ROLLBACK", 1),
+    records = _read(monkeypatch, registry, [_decision(registry, W1, "LATENCY_HIGH", "ROLLBACK", 1),
                                             _tombstone(registry, W1, 2)])  # fmt: skip
-    assert records == [{"window_end": W1, "service_name": "payments", "agent_name": "health_agent",
+    assert records == [{"window_end": W1, "service_name": "payments", "trigger": "LATENCY_HIGH",
                         "action": "ROLLBACK"}]  # fmt: skip
 
 
 def test_with_keys_each_record_carries_its_decoded_key_and_a_tombstone_comes_back_as_its_key(monkeypatch, registry):
-    messages = [_decision(registry, W1, "health_agent", "ROLLBACK", 1_800_000_004_250),
+    messages = [_decision(registry, W1, "LATENCY_HIGH", "ROLLBACK", 1_800_000_004_250),
                 _tombstone(registry, W1, 1_800_000_009_000)]  # fmt: skip
     live, tombstone = _read(monkeypatch, registry, messages, keys=True, timestamps=True)
     key = {"window_end": W1, "service_name": "payments"}  # through the registered key schema
-    assert live == {**key, "agent_name": "health_agent", "action": "ROLLBACK", KAFKA_KEY: key,
+    assert live == {**key, "trigger": "LATENCY_HIGH", "action": "ROLLBACK", KAFKA_KEY: key,
                     KAFKA_TIMESTAMP: datetime(2027, 1, 15, 8, 0, 4, 250000, tzinfo=timezone.utc)}  # fmt: skip
     assert tombstone == {TOMBSTONE: True, KAFKA_KEY: key,
                          KAFKA_TIMESTAMP: datetime(2027, 1, 15, 8, 0, 9, tzinfo=timezone.utc)}  # fmt: skip
@@ -115,15 +115,15 @@ def test_read_with_keys_an_upsert_table_folds_into_its_rows(monkeypatch, registr
     """A reset tombstoned W1's first answer and the replay wrote it again; W2 was written twice
     and then tombstoned."""
     messages = [
-        _decision(registry, W1, "health_agent", "OBSERVE", 1),
-        _decision(registry, W2, "health_agent", "ROLLBACK", 2),
+        _decision(registry, W1, "LATENCY_HIGH", "OBSERVE", 1),
+        _decision(registry, W2, "LATENCY_HIGH", "ROLLBACK", 2),
         _tombstone(registry, W1, 3),
-        _decision(registry, W2, "health_agent", "OBSERVE", 4),
+        _decision(registry, W2, "LATENCY_HIGH", "OBSERVE", 4),
         _tombstone(registry, W2, 5),
-        _decision(registry, W1, "health_agent", "ROLLBACK", 6),
+        _decision(registry, W1, "LATENCY_HIGH", "ROLLBACK", 6),
     ]
     rows = latest_per_key(_read(monkeypatch, registry, messages, keys=True))
-    assert rows == [{"window_end": W1, "service_name": "payments", "agent_name": "health_agent", "action": "ROLLBACK"}]
+    assert rows == [{"window_end": W1, "service_name": "payments", "trigger": "LATENCY_HIGH", "action": "ROLLBACK"}]
 
 
 # --- latest_per_key ------------------------------------------------------------------------

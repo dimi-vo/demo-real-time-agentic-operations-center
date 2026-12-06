@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>code-security — Real Time Agentic Operations Center</title>
+  <link rel="icon" type="image/svg+xml" href="confluent-mark.svg" />
+  <link rel="stylesheet" href="site.css" />
+</head>
+<body>
+  <div class="page">
+    <header class="top">
+      <img class="logo" src="confluent-mark.svg" alt="Confluent" />
+      <h1><a href="index.html">Real Time Agentic Operations Center</a></h1>
+    </header>
+
+    <main class="stack">
+      <div class="page-head">
+        <a class="back" href="index.html">← All use cases</a>
+        <h2>code-security</h2>
+        <ul class="legend" aria-label="Legend">
+          <li class="travel">Travels from the input to the output (same column name)</li>
+          <li class="prog">Used to calculate progress</li>
+        </ul>
+      </div>
+
+      <div class="tables">
+        <div class="inputs">
+          <section class="ddl panel frame" aria-labelledby="t-cve_scans">
+            <header class="ddl-head"><span class="eyebrow">Input</span><h3 id="t-cve_scans">cve_scans</h3></header>
+            <div class="sql">
+              <span class="l">CREATE TABLE IF NOT EXISTS `cve_scans` (</span>
+              <span class="l">  <span class="travel">`event_time`</span> TIMESTAMP(3) <span class="cmt">COMMENT 'When the scanner reported the finding; also the Kafka record timestamp'</span>,</span>
+              <span class="l">  <span class="travel">`finding_id`</span> STRING <span class="cmt">COMMENT 'The report id: SCAN- and six digits, e.g. SCAN-000123, new for every report, so a re-report of a finding gets another'</span>,</span>
+              <span class="l">  <span class="travel">`repository`</span> STRING <span class="cmt">COMMENT 'The repository: web-gateway, checkout, payments, ci-tools or storefront-legacy (archived)'</span>,</span>
+              <span class="l">  <span class="travel">`cve_id`</span> STRING <span class="cmt">COMMENT 'The CVE, fictional: CVE-2026-4xxxx. The same CVE can be found in several repositories'</span>,</span>
+              <span class="l">  `package` STRING <span class="cmt">COMMENT 'The vulnerable package, e.g. urllib3'</span>,</span>
+              <span class="l">  `installed_version` STRING <span class="cmt">COMMENT 'The version the repository has'</span>,</span>
+              <span class="l">  `fixed_version` STRING <span class="cmt">COMMENT 'The first version without the vulnerability'</span>,</span>
+              <span class="l">  <span class="travel">`cvss_score`</span> DOUBLE <span class="cmt">COMMENT 'CVSS score, 0.0 to 10.0 with one decimal; critical at 9.0 or more (lab 6.1)'</span>,</span>
+              <span class="l">  `finding` STRING <span class="cmt">COMMENT 'What the scanner said: where the package sits and whether the vulnerable code is used'</span>,</span>
+              <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND</span>
+              <span class="l">)</span>
+              <span class="l">DISTRIBUTED INTO 1 BUCKETS</span>
+              <span class="l">WITH (</span>
+              <span class="l">  'changelog.mode' = 'append',</span>
+              <span class="l">  'kafka.cleanup-policy' = 'delete',</span>
+              <span class="l">  'kafka.consumer.isolation-level' = 'read-uncommitted',</span>
+              <span class="l">  'kafka.retention.time' = '24 h',</span>
+              <span class="l">  'scan.startup.mode' = 'earliest-offset',</span>
+              <span class="l">  'value.format' = 'avro-registry'</span>
+              <span class="l">);</span>
+            </div>
+          </section>
+        </div>
+        <div class="arrow" aria-hidden="true">→</div>
+        <section class="ddl panel frame" aria-labelledby="t-code_security_decisions">
+          <header class="ddl-head"><span class="eyebrow">Output</span><h3 id="t-code_security_decisions">code_security_decisions</h3></header>
+          <div class="sql">
+            <span class="l">CREATE TABLE IF NOT EXISTS `code_security_decisions` (</span>
+            <span class="l">  <span class="travel">`event_time`</span> TIMESTAMP(3) <span class="cmt">COMMENT 'When the scanner reported the finding, copied from critical_cves'</span>,</span>
+            <span class="l prog">  <span class="travel">`finding_id`</span> STRING <span class="cmt">COMMENT 'The id of the first report of the finding: SCAN- and six digits, e.g. SCAN-000123'</span>,</span>
+            <span class="l">  <span class="travel">`repository`</span> STRING <span class="cmt">COMMENT 'The repository: web-gateway, checkout, payments, ci-tools or storefront-legacy (archived)'</span>,</span>
+            <span class="l">  <span class="travel">`cve_id`</span> STRING <span class="cmt">COMMENT 'The CVE, fictional: CVE-2026-4xxxx'</span>,</span>
+            <span class="l">  <span class="travel">`cvss_score`</span> DOUBLE <span class="cmt">COMMENT 'CVSS score, 9.0 or more, as in critical_cves'</span>,</span>
+            <span class="l prog">  `action` STRING <span class="cmt">COMMENT 'The security agent decision: PATCH or DISMISS; anything else, null included, is an invalid answer'</span>,</span>
+            <span class="l">  `reason` STRING <span class="cmt">COMMENT 'The security agent explanation, one or two sentences'</span>,</span>
+            <span class="l prog">  `commit_sha` STRING <span class="cmt">COMMENT 'The commit the patch agent answered with, 7 hex digits; null unless parsed, so a PATCH without one failed'</span>,</span>
+            <span class="l">  `patch_started_at` TIMESTAMP(3) <span class="cmt">COMMENT 'When the patch agent started, from its reply; null unless parsed'</span>,</span>
+            <span class="l">  `patch_finished_at` TIMESTAMP(3) <span class="cmt">COMMENT 'When the patch agent finished, from its reply; null unless parsed'</span>,</span>
+            <span class="l">  `agent_input` STRING <span class="cmt">COMMENT 'The JSON object the security agent was given, as the INSERT passed it to AI_RUN_AGENT'</span>,</span>
+            <span class="l">  `raw_response` STRING <span class="cmt">COMMENT 'The full security agent answer, kept for debugging when parsing returns null'</span>,</span>
+            <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND,</span>
+            <span class="l">  PRIMARY KEY (`event_time`, `finding_id`) NOT ENFORCED</span>
+            <span class="l">)</span>
+            <span class="l">DISTRIBUTED BY (`event_time`, `finding_id`) INTO 1 BUCKETS</span>
+            <span class="l">WITH (</span>
+            <span class="l">  'changelog.mode' = 'upsert',</span>
+            <span class="l">  'kafka.cleanup-policy' = 'delete',</span>
+            <span class="l">  'kafka.consumer.isolation-level' = 'read-uncommitted',</span>
+            <span class="l">  'kafka.retention.time' = '24 h',</span>
+            <span class="l">  'scan.startup.mode' = 'earliest-offset',</span>
+            <span class="l">  'value.fields-include' = 'all',</span>
+            <span class="l">  'value.format' = 'avro-registry'</span>
+            <span class="l">);</span>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

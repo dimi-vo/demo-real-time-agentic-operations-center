@@ -49,9 +49,9 @@ def _inc(service="payments", trigger="LATENCY_HIGH", typ="BAD_DEPLOY", action=RO
     )  # fmt: skip
 
 
-def _dec(k, action=ROLLBACK, target="3.4.3", trigger="ERROR_RATE_HIGH", service="web-gateway", agent="release_agent"):
+def _dec(k, action=ROLLBACK, target="3.4.3", trigger="ERROR_RATE_HIGH", service="web-gateway"):
     return DecisionRow(
-        window_end=T0 + 10 * k + 10, service_name=service, agent_name=agent, trigger=trigger, action=action,
+        window_end=T0 + 10 * k + 10, service_name=service, trigger=trigger, action=action,
         target=target, reason="because", raw_response=f"Action: {action}",
     )  # fmt: skip
 
@@ -145,8 +145,7 @@ def test_an_answer_to_another_trigger_says_so():
     rows = [_health(k, lat="HIGH" if k == 0 else "NORMAL", avg=200.0) for k in range(10)]
     rows[1] = _health(1, trf="LOW", count=100)
     inc = _inc(trigger="TRAFFIC_LOW", typ="UPSTREAM_DROP", action="INVESTIGATE_UPSTREAM")
-    [miss] = _misses(rows, inc, [_dec(0, target="2.9.4", trigger="LATENCY_HIGH", service="payments",
-                                      agent="health_agent")])  # fmt: skip
+    [miss] = _misses(rows, inc, [_dec(0, target="2.9.4", trigger="LATENCY_HIGH", service="payments")])
     assert miss.received == "ROLLBACK to 2.9.4 on window 1"
     assert "answered trigger LATENCY_HIGH, not TRAFFIC_LOW" in miss.evidence
 
@@ -209,7 +208,7 @@ def _tables():
         "service_health": [{**window(k), "service_name": "payments", "latency_status": "NORMAL",
                             "traffic_status": "NORMAL", "avg_latency_ms": 230.0, "traffic_count": 300}
                            for k in range(100)],
-        "service_error_rate": [{**window(k), "service_name": "web-gateway", "traffic_count": 500, "error_count": 2,
+        "service_error_rate": [{**window(k), "traffic_count": 500, "error_count": 2,
                                 "error_rate": 0.004, "error_status": "NORMAL"} for k in range(100)],
         "answer_key": [
             incident("INC1", "payments", "BAD_DEPLOY", "LATENCY_HIGH", "ROLLBACK"),

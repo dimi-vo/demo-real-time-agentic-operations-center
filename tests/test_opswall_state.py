@@ -28,16 +28,10 @@ NOW = 1_800_000_000.0  # fixed epoch so snapshots are deterministic; a multiple 
 T0 = NOW - 100         # incidents start here, on a window boundary, on the 2-minute chart
 DETECT = 6.0           # a window's verdict lands this long after window_end
 ANSWER = 8.0           # an agent's decision is written this long after the detection
-# What each lab INSERT writes for a failed call or an answer it can't use, one value per agent
-# (D-093). The wall keeps any value outside the agent's answers as INVALID and reads it "Invalid",
-# whatever it is: ANY_WORD stands for what a team's own INSERT might write.
-RELEASE_INVALID = "INVALID_CHECK_RELEASE_AGENT_OUTPUT"
-HEALTH_INVALID = "INVALID_CHECK_HEALTH_AGENT_OUTPUT"
-CLASSIFIER_INVALID = {"P1": "INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT",
-                      "P2": "INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT",
-                      "P3": "INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT"}  # by the lane's priority
-RESPONDER_INVALID = "INVALID_CHECK_TICKET_RESPONDER_OUTPUT"
-SECURITY_INVALID = "INVALID_CHECK_SECURITY_AGENT_OUTPUT"
+# What every lab INSERT writes for a failed call or an answer that did not parse: a null (D-097).
+# The wall keeps any value outside the agent's answers as INVALID and reads it "Invalid",
+# whatever it is: ANY_WORD stands for what an agent or a team's own INSERT might write.
+FAILED = None
 ANY_WORD = "MAYBE"
 
 
@@ -67,14 +61,14 @@ def _health(st, service, window_end, lat="NORMAL", trf="NORMAL", detected_at="de
     st.apply_health(record)
 
 
-def _decide(st, service, window_end, at, action="ROLLBACK", trigger="LATENCY_HIGH", target="2.9.4",
-            agent=None):
-    # By default the agent its trigger belongs to, one per use case (D-072): web-gateway's error
-    # rate to the release agent, the payments anomalies to the health agent.
-    agent = agent or ("release_agent" if trigger == "ERROR_RATE_HIGH" else "health_agent")
-    st.apply_decision({"service_name": service, "window_end": _dt(window_end), "agent_name": agent,
-                       "trigger": trigger, "action": action, "target": target, "reason": "because"},
-                      kafka_ts=at)
+def _decide(st, service, window_end, at, action="ROLLBACK", trigger="LATENCY_HIGH", target="2.9.4"):
+    # Neither table names its agent, and web_gateway_decisions has no trigger column (D-094).
+    # Nor its service: the consumer adds the topic's to the record (D-098), as here.
+    record = {"service_name": service, "window_end": _dt(window_end), "action": action, "target": target,
+              "reason": "because"}
+    if service != "web-gateway":
+        record["trigger"] = trigger
+    st.apply_decision(record, kafka_ts=at)
 
 
 def _answer_key(trace_id, service, anomaly_type, t, **columns):
@@ -332,7 +326,7 @@ def test_with_no_answer_the_block_goes_30_s_after_the_last_detection_and_the_inc
 
 @pytest.mark.parametrize(("action", "kept"), [
     ("OBSERVE", "OBSERVE"),
-    (HEALTH_INVALID, "INVALID"),  # D-093: kept as INVALID, whatever the value
+    (FAILED, "INVALID"),  # D-093: kept as INVALID, whatever the value
     (ANY_WORD, "INVALID"),
     ("SCALE_OUT", "INVALID"),     # an action, but not the health agent's
     ("", "INVALID"),
@@ -430,12 +424,12 @@ def test_a_decision_written_twice_counts_once_and_keeps_its_first_write_time():
 
 def test_a_block_with_no_incident_is_a_false_alarm():
     st = OpsWallState()
-    _health(st, "web-gateway", T0 + 10, lat="HIGH")
-    _decide(st, "web-gateway", T0 + 10, at=T0 + 24, action="OBSERVE", target=None)
-    s = _svc(st, "web-gateway")
+    _health(st, "payments", T0 + 10, lat="HIGH")
+    _decide(st, "payments", T0 + 10, at=T0 + 24, action="OBSERVE", target=None)
+    s = _svc(st, "payments")
     [block] = s["blocks"]
     assert block["incidentId"] is None
-    assert _medians(st, "web-gateway") == NO_MEDIANS  # in no median
+    assert _medians(st, "payments") == NO_MEDIANS  # in no median
 
 
 @pytest.mark.parametrize(("first_window_end", "owned"), [
@@ -499,9 +493,9 @@ def test_the_tile_shows_the_fix_for_two_minutes(action, trigger, target, text):
 
 def test_an_observe_answer_leaves_the_tile_healthy():
     st = OpsWallState()
-    _health(st, "web-gateway", T0 + 10, lat="HIGH")
-    _decide(st, "web-gateway", T0 + 10, at=T0 + 24, action="OBSERVE", target=None)
-    assert _svc(st, "web-gateway", T0 + 30)["status"] == "healthy"
+    _health(st, "payments", T0 + 10, lat="HIGH")
+    _decide(st, "payments", T0 + 10, at=T0 + 24, action="OBSERVE", target=None)
+    assert _svc(st, "payments", T0 + 30)["status"] == "healthy"
 
 
 # --- the medians on the score (D-081) ---------------------------------------------
@@ -747,7 +741,7 @@ def test_an_error_rate_breach_is_a_block_on_the_errors_chart_owned_by_its_bad_de
 
 @pytest.mark.parametrize(("action", "kept"), [
     ("OBSERVE", "OBSERVE"),
-    (RELEASE_INVALID, "INVALID"),
+    (FAILED, "INVALID"),
     (ANY_WORD, "INVALID"),
     ("INVESTIGATE_UPSTREAM", "INVALID"),  # the health agent's, never the release agent's
 ])
@@ -769,12 +763,13 @@ def test_the_tile_waits_for_the_agent_on_an_error_rate_breach():
     assert s["statusText"] == "Anomaly detected: error rate high, waiting for the agent"
 
 
-def test_a_latency_decision_does_not_close_an_error_rate_block():
+def test_a_web_gateway_decision_closes_its_error_rate_block_without_a_trigger_column():
+    # D-094: web_gateway_decisions writes no trigger; its one trigger is ERROR_RATE_HIGH.
     st = OpsWallState()
     _error_rate(st, NOW - 10, "HIGH", detected_at=NOW - 4)
-    _decide(st, "web-gateway", NOW - 10, at=NOW - 1, trigger="LATENCY_HIGH")
+    _decide(st, "web-gateway", NOW - 10, at=NOW - 1)
     [block] = _svc(st, "web-gateway")["blocks"]
-    assert block["open"]
+    assert (block["trigger"], block["open"]) == ("ERROR_RATE_HIGH", False)
 
 
 def test_error_rate_rows_and_health_rows_do_not_overwrite_each_other():
@@ -1146,7 +1141,7 @@ def test_a_ticket_with_no_priority_gets_no_classifier_run():
 def test_a_low_or_invalid_verdict_stops_after_the_classifier(severity, label, priority, lane):
     st = OpsWallState()
     _arrive(st, "ZD-48215", at=TK + 1, priority=priority)
-    severity = CLASSIFIER_INVALID[priority] if severity == "lane's invalid" else severity
+    severity = FAILED if severity == "lane's invalid" else severity
     _verdict(st, "ZD-48215", at=TK + 4, severity=severity, priority=priority)
     [run] = _row(st)["runs"]
     assert (run["lane"], run["label"]) == (lane, label)
@@ -1165,7 +1160,7 @@ def test_the_snapshot_carries_the_action_words_for_every_tooltip_on_the_page():
     ("ROLLBACK", "Roll back in 5s"),
     ("SCALE_OUT", "Scale out in 5s"),
     ("INVESTIGATE_UPSTREAM", "Investigate upstream in 5s"),
-    (RESPONDER_INVALID, "Invalid in 5s"),
+    (FAILED, "Invalid in 5s"),
 ])
 def test_a_responder_bar_reads_its_action_in_words(action, label):
     st = OpsWallState()
@@ -1298,7 +1293,7 @@ def _story(st, tid, t, truth="HIGH", priority="P1", verdict=None, verdict_after=
     that many seconds after its creation."""
     _arrive(st, tid, at=t + 1, t=t, priority=priority)
     _truth(st, tid, severity=truth, t=t)
-    if verdict is not None:
+    if verdict_after is not None:  # a verdict may be null, a failed call (D-097)
         _verdict(st, tid, at=t + verdict_after, severity=verdict, t=t, priority=priority)
     if answer_after is not None:
         _respond(st, tid, at=t + answer_after, t=t)
@@ -1311,7 +1306,7 @@ def test_checkouts_medians_take_every_truly_high_ticket_of_the_last_10_minutes()
     _story(st, "J", NOW - 200, verdict="HIGH", verdict_after=8)                 # detected, not answered yet
     _story(st, "K", NOW - 50, verdict="HIGH", verdict_after=40)                 # detected late: still detected
     _story(st, "C", NOW - 150, verdict="LOW", verdict_after=3)                  # missed: in neither median
-    _story(st, "D", NOW - 140, verdict=CLASSIFIER_INVALID["P1"], verdict_after=3)  # missed: in neither median
+    _story(st, "D", NOW - 140, verdict=FAILED, verdict_after=3)  # missed: in neither median
     _story(st, "E", NOW - 31)                                                   # no verdict after 30 s
     _story(st, "F", NOW - 29)                                                   # no verdict yet
     _story(st, "G", NOW - 100, truth="LOW", verdict="HIGH", verdict_after=3, answer_after=9)  # left to evaluate
@@ -1421,7 +1416,7 @@ def test_trim_drops_the_tickets_older_than_the_axis_plus_the_margin():
 def test_time_to_remediate_counts_any_action():
     st = OpsWallState()
     _story(st, "A", NOW - 100, verdict="HIGH", verdict_after=4)
-    _respond(st, "A", at=NOW - 100 + 9, action=RESPONDER_INVALID, t=NOW - 100)
+    _respond(st, "A", at=NOW - 100 + 9, action=FAILED, t=NOW - 100)
     assert _medians(st, "checkout")["medianTimeToRemediate"] == pytest.approx(9.0)
 
 
@@ -1441,7 +1436,7 @@ def test_a_classifier_runs_tone_is_its_verdicts(severity, label, tone, priority,
     # Both classifier lanes alike (D-089).
     st = OpsWallState()
     _arrive(st, "ZD-48215", at=TK + 1, priority=priority)
-    severity = CLASSIFIER_INVALID[priority] if severity == "lane's invalid" else severity
+    severity = FAILED if severity == "lane's invalid" else severity
     _verdict(st, "ZD-48215", at=TK + 4, severity=severity, priority=priority)
     classifier = _row(st)["runs"][0]
     assert (classifier["lane"], classifier["label"], classifier["tone"]) == (lane, label, tone)
@@ -1452,7 +1447,7 @@ def test_a_classifier_runs_tone_is_its_verdicts(severity, label, tone, priority,
     ("SCALE_OUT", "Scale out in 5s", "good"),
     ("INVESTIGATE_UPSTREAM", "Investigate upstream in 5s", "good"),
     # D-093: anything outside the responder's three is invalid, a metric agent's OBSERVE too
-    (RESPONDER_INVALID, "Invalid in 5s", "bad"),
+    (FAILED, "Invalid in 5s", "bad"),
     (ANY_WORD, "Invalid in 5s", "bad"),
     ("OBSERVE", "Invalid in 5s", "bad"),
     ("", "Invalid in 5s", "bad"),
@@ -1646,8 +1641,10 @@ def _critical(st, fid, at, t=FT, score=9.8):
 
 def _decision_record(fid, action="PATCH", status="PATCHED", reason=PATCH_REASON, started=None, finished=None,
                      commit="default", raw=None, t=FT):
-    """Lab 6.4's code_security_decisions record. A PATCHED one's JSON answer carries the patch agent's
-    JSON reply as its patch, and the commit and times lab 6.4 read out of it (D-092)."""
+    """Lab 6.4's code_security_decisions record. `status` says what the patch came to: a PATCHED
+    one's JSON answer carries the patch agent's JSON reply as its patch, and the commit and times
+    lab 6.4 read out of it (D-092); FAILED and N/A bring no commit. The record holds no status
+    column (D-094)."""
     if commit == "default":
         commit = COMMIT if status == "PATCHED" else None
     if raw is None:
@@ -1657,7 +1654,7 @@ def _decision_record(fid, action="PATCH", status="PATCHED", reason=PATCH_REASON,
                                             datetime.fromtimestamp(finished, tz=timezone.utc)))
         raw = _answer(action, reason, patch)
     return {"event_time": _dt(t), "finding_id": fid, "repository": "checkout", "cve_id": "CVE-2026-41234",
-            "cvss_score": 9.8, "action": action, "reason": reason, "patch_status": status, "commit_sha": commit,
+            "cvss_score": 9.8, "action": action, "reason": reason, "commit_sha": commit,
             "patch_started_at": None if started is None else _dt(started),
             "patch_finished_at": None if finished is None else _dt(finished), "raw_response": raw}
 
@@ -1713,7 +1710,7 @@ def test_a_patch_is_our_closed_bar_hatched_while_it_waits_with_the_external_bar_
         "end": pytest.approx(_tpos(FT + 12.6)), "open": False, "label": "Patched in 12s",
         "action": "PATCH", "outcome": "Patch",
         "outcomeText": f"Action: Patch. Commit {COMMIT}.",  # the tooltip's sentence (the code review's M5)
-        "reason": PATCH_REASON, "commit": COMMIT, "patchStatus": "PATCHED", "unreachable": False,
+        "reason": PATCH_REASON, "commit": COMMIT, "unreachable": False,
         # the hatch: the external run's span, on our bar
         "waitFrom": pytest.approx(_tpos(FT + 3.1)), "waitTo": pytest.approx(_tpos(FT + 9.1)),
         "track": 0, "split": False,  # it overlaps no other run (issue 13)
@@ -1743,7 +1740,7 @@ def test_a_dismiss_is_one_bar_and_no_external_one():
         "DISMISS", "Dismiss", "Only a dev dependency of the test suite.")
     assert run["outcomeText"] == "Action: Dismiss."
     assert run["tone"] == "muted"
-    assert (run["commit"], run["patchStatus"], run["unreachable"]) == (None, "N/A", False)
+    assert (run["commit"], run["unreachable"]) == (None, False)
     assert (run["waitFrom"], run["waitTo"]) == (None, None)
 
 
@@ -1751,10 +1748,10 @@ def test_a_dismiss_is_one_bar_and_no_external_one():
     # lab 6.4: a PATCH whose patch holds no commit
     ("PATCH", "FAILED", _answer("PATCH", "r", _failed_call("the call timed out")), "Patch agent unreachable",
      "Patch", True, "Action: Patch. No commit came back."),
-    (SECURITY_INVALID, "N/A", "I am not sure.", "Invalid answer", "Invalid", False,
+    (FAILED, "N/A", "I am not sure.", "Invalid answer", "Invalid", False,
      "No PATCH or DISMISS came back."),
     # Flink's error for a patch agent it could not reach, but not the whole answer: the agent answered
-    (SECURITY_INVALID, "N/A", _answer("UNSURE", None, _failed_call(A2A_ERROR)), "Invalid answer", "Invalid", False,
+    (FAILED, "N/A", _answer("UNSURE", None, _failed_call(A2A_ERROR)), "Invalid answer", "Invalid", False,
      "No PATCH or DISMISS came back."),
     # D-093: any value outside PATCH and DISMISS, whatever wrote it
     (ANY_WORD, "N/A", _answer(ANY_WORD, "r", None), "Invalid answer", "Invalid", False,
@@ -1784,7 +1781,7 @@ def test_a_stopped_patch_agent_reads_patch_agent_unreachable_in_red(truth):
     _scan(st, "SCAN-000126")
     _cve_truth(st, "SCAN-000126", truth)
     _critical(st, "SCAN-000126", at=FT + 1)
-    _patch_decision(st, "SCAN-000126", at=FT + 2, action=SECURITY_INVALID, status="N/A", reason=None, raw=A2A_ERROR)
+    _patch_decision(st, "SCAN-000126", at=FT + 2, action=FAILED, status="N/A", reason=None, raw=A2A_ERROR)
     row = _sec(st)
     [run] = row["runs"]
     assert (run["label"], run["unreachable"], run["action"], run["outcome"]) == (
@@ -2065,7 +2062,7 @@ def _cve_story(st, fid, t, truth="PATCH", score=9.6, action=None, decided_after=
     _cve_truth(st, fid, truth, t=t)
     if routed and score >= 9.0:
         _critical(st, fid, at=t + 1, t=t, score=score)
-    if action is not None:
+    if decided_after is not None:  # an action may be null, a failed call (D-097)
         status = status or ("PATCHED" if action == "PATCH" else "N/A")
         started = t + finished_after - 5 if finished_after is not None else None
         finished = t + finished_after if finished_after is not None else None
@@ -2078,7 +2075,7 @@ def test_the_security_medians_take_the_critical_findings_of_the_last_10_minutes_
     _cve_story(st, "A", NOW - 300, action="PATCH", decided_after=12, finished_after=9)      # right
     _cve_story(st, "B", NOW - 280, truth="DISMISS", action="DISMISS", decided_after=6)      # right
     _cve_story(st, "C", NOW - 260, action="DISMISS", decided_after=8)                       # wrong: missed
-    _cve_story(st, "D", NOW - 240, truth="DISMISS", action=SECURITY_INVALID, decided_after=2)  # missed
+    _cve_story(st, "D", NOW - 240, truth="DISMISS", action=FAILED, decided_after=2)  # missed
     _cve_story(st, "E", NOW - 220, action="PATCH", status="FAILED", decided_after=40)       # not patched: missed
     _cve_story(st, "J", NOW - 200, action="PATCH", decided_after=20, finished_after=15)     # right
     # right, and it called the tool anyway: lab 6.4 keeps the times, but it is no patch (N/A)
@@ -2311,7 +2308,7 @@ def test_a_second_decision_on_a_window_replaces_the_first_whichever_agent_wrote_
     st = OpsWallState()
     _health(st, "payments", T0 + 10, lat="HIGH")
     _decide(st, "payments", T0 + 10, at=T0 + 24)
-    _decide(st, "payments", T0 + 10, at=T0 + 30, action="OBSERVE", target=None, agent="release_agent")
+    _decide(st, "payments", T0 + 10, at=T0 + 30, action="OBSERVE", target=None)
     [block] = _svc(st, "payments", T0 + 40)["blocks"]
     assert (block["decisionCount"], block["action"]) == (1, "OBSERVE")
     assert block["end"] == pytest.approx(_pos(T0 + 24, T0 + 40))
@@ -2372,7 +2369,7 @@ def test_a_deleted_patch_decision_reopens_our_run_drops_the_external_bar_and_the
     st.delete_patch_decision({"event_time": _dt(FT), "finding_id": "SCAN-000180"})  # a decoded key
     row = _sec(st, now=FT + 20)
     [ours] = row["runs"]  # the external bar is gone with the patch it came from
-    assert (ours["open"], ours["label"], ours["commit"], ours["patchStatus"]) == (True, "Working 19s", None, None)
+    assert (ours["open"], ours["label"], ours["commit"]) == (True, "Working 19s", None)
     assert (row["status"], row["openCriticals"]) == ("working", 1)
     assert _medians(st, SECURITY, FT + 20) == NO_MEDIANS  # waiting again, within its 60 s
     assert [f["id"] for f in row["findings"]["newest"]] == ["SCAN-000180"]
@@ -2558,20 +2555,20 @@ def test_a_hackathon_metric_row_draws_nothing_from_the_answer_key_or_a_flagged_w
         assert _status(row) == NEUTRAL, name  # never "Anomaly detected", never "Healthy"
 
 
-def test_a_hackathon_metric_row_marks_each_decision_at_its_window_end_with_its_agent():
+def test_a_hackathon_metric_row_marks_each_decision_at_its_window_end():
     st = _hackathon()
     _decide(st, "web-gateway", T0 + 20, at=T0 + 34, trigger="ERROR_RATE_HIGH", target="2.9.4")
     _decide(st, "payments", T0 + 30, at=T0 + 44, action="INVESTIGATE_UPSTREAM", trigger="TRAFFIC_LOW",
             target="bank-gateway")
-    _decide(st, "payments", T0 + 10, at=T0 + 24, action="OBSERVE", target=None, agent="team_7_agent")
+    _decide(st, "payments", T0 + 10, at=T0 + 24, action="OBSERVE", target=None)
     _decide(st, "payments", NOW - CHART_SECONDS - 10, at=NOW - CHART_SECONDS - 4)  # off the chart
     assert _svc(st, "web-gateway")["decisions"] == [{
         "key": f"DEC@{round((T0 + 20) * 1000)}", "t": _pos(T0 + 20), "action": "ROLLBACK", "target": "2.9.4",
-        "reason": "because", "agent": "release_agent"}]
+        "reason": "because"}]
     marks = _svc(st, "payments")["decisions"]  # by window
-    assert [(d["t"], d["action"], d["target"], d["agent"]) for d in marks] == [
-        (_pos(T0 + 10), "OBSERVE", None, "team_7_agent"),
-        (_pos(T0 + 30), "INVESTIGATE_UPSTREAM", "bank-gateway", "health_agent")]
+    assert [(d["t"], d["action"], d["target"]) for d in marks] == [
+        (_pos(T0 + 10), "OBSERVE", None),
+        (_pos(T0 + 30), "INVESTIGATE_UPSTREAM", "bank-gateway")]
     # one per window, the table's key: a second record for it replaces the mark
     _decide(st, "payments", T0 + 10, at=T0 + 50, action="ROLLBACK", target="1.2.3")
     assert [d["action"] for d in _svc(st, "payments")["decisions"]] == ["ROLLBACK", "INVESTIGATE_UPSTREAM"]
@@ -2675,7 +2672,7 @@ def test_without_its_ticket_a_decision_bar_starts_at_the_decisions_event_time():
     ("SCALE_OUT", "Scale out in 6s", "good"),             # the right action
     ("ROLLBACK", "Roll back in 6s", "good"),              # the wrong one: no colour for right or wrong
     ("INVESTIGATE_UPSTREAM", "Investigate upstream in 6s", "good"),
-    (RESPONDER_INVALID, "Invalid in 6s", "bad"),
+    (FAILED, "Invalid in 6s", "bad"),
     (ANY_WORD, "Invalid in 6s", "bad"),  # D-093: a team's own INSERT may write anything
 ])
 def test_a_decision_bar_reads_and_tones_as_the_responders_did(action, label, tone):
@@ -2738,8 +2735,8 @@ def test_a_hackathon_security_agent_bar_runs_from_the_finding_to_its_patch_decis
 @pytest.mark.parametrize(("decision", "label", "tone"), [
     ({"action": "DISMISS", "status": "N/A"}, "Dismissed in 8s", "muted"),
     ({"action": "PATCH", "status": "FAILED"}, "Patch agent unreachable", "bad"),
-    ({"action": SECURITY_INVALID, "status": "N/A", "raw": A2A_ERROR}, "Patch agent unreachable", "bad"),
-    ({"action": SECURITY_INVALID, "status": "N/A"}, "Invalid answer", "bad"),
+    ({"action": FAILED, "status": "N/A", "raw": A2A_ERROR}, "Patch agent unreachable", "bad"),
+    ({"action": FAILED, "status": "N/A"}, "Invalid answer", "bad"),
     ({"action": ANY_WORD, "status": "N/A"}, "Invalid answer", "bad"),  # D-093
 ])
 def test_a_hackathon_security_agent_bar_reads_as_the_demo_views(decision, label, tone):

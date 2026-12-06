@@ -6423,3 +6423,178 @@ live: whether Confluent Cloud accepts a derived table's column as `AI_RUN_AGENT`
 argument, and the tool's Kafka reads. The wall now shows "Invalid" for an action outside its
 agent's own set (SCALE_OUT on payments, for example), which only a team's own INSERT can write.
 Amends D-092 (the INSERTs' `INVALID` and their input) and D-091 (the four decisions tables).
+
+### D-094 · DECISION · The decisions tables keep no column their readers can work out
+**What.** Three columns of the decisions tables held nothing a reader couldn't work out from the
+row or the table. `code_security_decisions.patch_status` was `PATCHED`, `FAILED` or `N/A`, a pure
+function of `action` and `commit_sha`, and `NOT NULL`, so a hackathon team's own 6.4 INSERT had to
+copy lab 6.4's `CASE`. `agent_name` in `web_gateway_decisions` and `payments_decisions` was a
+literal per INSERT since D-091 gave each agent its own table. `web_gateway_decisions.trigger` was
+always `ERROR_RATE_HIGH`.
+**Options.** Decided with the user on 2026-12-05: anything that does not need to stay goes. Kept,
+after a sweep of every INSERT: `ticket_backlog.severity` (always LOW when the router is right, but
+`evaluate` checks it to catch a wrong router), `service_error_rate.error_status` (the detector's
+verdict, which 4.3 filters on), `payments_decisions.trigger` (three values), the copied identity
+columns (readers need them without parsing `agent_input`), and `service_name` in both section 4
+tables (constant per table, but half the key, and every reader matches on it).
+**Choice.**
+- **Tables.** `patch_status` leaves `code_security_decisions`, `agent_name` both section 4 tables,
+  `trigger` `web_gateway_decisions`. Their INSERTs stop writing them; the Terraform copies follow.
+- **A failed patch** is a PATCH with no `commit_sha`. The progress statement counts it wrong (the
+  same score as before), and so do `debug-agent` and the wall, which still reads "Patch agent
+  unreachable" and takes only patched findings into the time to remediate. The RTCE example asks
+  for `commit_sha IS NOT NULL`.
+- **Agent and trigger** come from the table: ops-sim takes them from the topic, `evaluate` and the
+  wall from the service (web-gateway: release agent, `ERROR_RATE_HIGH`). `evaluate` drops its
+  routing check: with the agent implied by the table there is nothing to compare, and a payments
+  trigger the health agent doesn't own is still unexpected in coverage. The wall's decision
+  tooltip loses its agent.
+Built 2026-12-05, uncommitted. `uv run pytest`: everything passes but the one `service_error_rate`
+failure that predates it. `terraform test`: `modules` 20. Not checked live: Lightning's
+`IS NOT NULL`. The tables changed shape, so they are dropped and created again on the next apply.
+Amends D-070 (`patch_status`), D-091 (the section 4 tables' shared shape) and D-032 (routing errors).
+
+### D-095 · DECISION · The agent INSERTs drop is_valid
+**What.** The six INSERTs that call `AI_RUN_AGENT` worked out `is_valid` (`agent_status =
+'SUCCESS' AND answer IS JSON OBJECT`) and kept the parsed value only when it held. `JSON_VALUE`
+already returns null for an answer it cannot parse, and a failed call's answer is Flink's error,
+no JSON, so its action reads null too, and a null fails the `IN` list like any other word.
+`IS JSON OBJECT` and `JSON_VALUE` parse with the same parser, so text around the object is
+treated alike either way.
+**Choice.** Decided with the user on 2026-12-05. `is_valid` and `a.agent_status` leave the six
+INSERTs and their Terraform copies; the outer `CASE` reads `WHEN <value> IN (...) THEN <value>
+ELSE 'INVALID_CHECK_<AGENT>_OUTPUT'`. It stays: it keeps the column non-null and names the agent
+(D-093), the router sends a non-LOW verdict to triage and progress counts an invalid answer as a
+wrong action, both of which a null would break. The one case `is_valid` caught alone, a call
+that failed but still answered a JSON object with an allowed value, is not known to happen.
+Built 2026-12-05, uncommitted, with D-094. `uv run pytest`: everything passes but the one
+`service_error_rate` failure that predates it. `terraform test`: `modules` 20.
+Amends D-092 (the parse) and D-093.
+
+### D-096 · DECISION · The agent INSERTs have three levels
+**What.** Each agent INSERT nested four or five SELECTs over one source table: the input, the
+call with the fence strip, a parse level that only named JSON_VALUE results, and the outer
+SELECT that decided the action. The parse level existed because the decision's
+`CASE WHEN action IN (...) THEN action` names the parsed action twice. The health INSERT had a
+fifth level, which only worked out the trigger and listed every column again.
+**Choice.** Decided with the user on 2026-12-05. A level stays only where it names a value used
+more than once: the derived table builds `agent_input` (called with, and written), and the level
+that calls the agent names `answer`, the response without its fence (read once per field), and
+`raw_response`. The parse moves into the outer SELECT. The decision is a simple `CASE`
+on the parsed value, with each allowed answer written as itself
+(`CASE UPPER(TRIM(JSON_VALUE(answer, '$.action'))) WHEN 'ROLLBACK' THEN 'ROLLBACK' ... ELSE
+'INVALID_CHECK_<AGENT>_OUTPUT' END`). A `CASE` of literals of different lengths comes out as
+VARCHAR, with no padding, as seen live for D-025. The health INSERT works out its trigger inside
+the JSON_OBJECT and writes the trigger column as `JSON_VALUE(agent_input, '$.trigger')`, so the
+column is the trigger the agent was told. Nothing written changes. The filters stay in the
+derived table below the LATERAL join, where they cannot cost an agent call.
+Built 2026-12-05, uncommitted. `uv run pytest`: everything passes but the one
+`service_error_rate` failure that predates it. `terraform test`: `modules` 20.
+Amends D-092 (the parse) and D-095.
+
+### D-097 · DECISION · The agent INSERTs write the answer as it parsed
+**What.** The six agent INSERTs mapped any answer outside the agent's set to
+`INVALID_CHECK_<AGENT>_OUTPUT` (D-093, D-095, D-096), which kept the action or severity column
+non-null. Every reader already knows the agent's answers, so the label told them nothing a null
+does not.
+**Choice.** Decided with the user on 2026-12-05. The INSERTs write
+`UPPER(TRIM(JSON_VALUE(answer, '$.<field>')))` as is: an allowed answer, another word, or null
+for a failed call or an answer that did not parse. The health trigger, built inside the
+JSON_OBJECT, is the one `CASE` left in an agent INSERT. `NOT NULL` leaves the action of the
+four decisions tables and the severity of `ticket_verdicts` and `ticket_triage`; their comments
+say anything outside the answers, null included, is invalid. `ticket_backlog.severity` stays
+`NOT NULL`, always LOW. The consumers that compared against the label now treat null as invalid:
+- the lab 5.2 router's triage leg reads `severity IS DISTINCT FROM 'LOW'`, so a null verdict
+  goes to triage, and the two legs stay complementary;
+- `insert_progress` counts an anomaly as a wrong action when it has a decision (its key is not
+  null) whose action `IS DISTINCT FROM` the expected one; a plain `<>` would be null for a null
+  action and the anomaly would look unanswered. The anti-join branches use `IN` lists, which a
+  null fails;
+- ops-sim decodes a null action as a decision that resolves nothing;
+- debug-agent prints `decided null`; the ops wall and `uv run evaluate` already mapped None to
+  invalid.
+`IS DISTINCT FROM` and the nullable columns are not yet seen live on Confluent Cloud.
+The tables changed shape, so they are dropped and created again on the next apply.
+Built 2026-12-05, uncommitted. `uv run pytest`: everything passes but the one
+`service_error_rate` failure that predates it. `terraform test`: `modules` 20.
+Amends D-093 (the `INVALID_CHECK_<AGENT>_OUTPUT` labels are gone), D-095 and D-096 (the
+decision `CASE`).
+
+### D-098 · DECISION · The hackathon team pages live in site/, on GitHub Pages
+**What.** Each team needs its use case's tables in front of it: the inputs it reads and the
+decisions table it writes. A small static site gives every team a page.
+**Choice.** Decided with the user on 2026-12-05. `site/` holds a home page with a card per use
+case (web-gateway, payments, checkout, code-security, the wall's order) and a page per use case
+that shows the input CREATE TABLE statements one below the other on the left and the output's
+on the right, in small type (a narrow screen stacks them). `.github/workflows/pages.yml`
+publishes only `site/`, on a push to `main` that touches `site/**` or by hand; `docs/` stays
+unpublished, since `docs/data-flow.html` draws the reference pipeline. The statements are copied
+word for word from the heredocs in `statements.tf` and kept in step by hand, with no generator
+and no sync test, because they rarely change now. A column whose name is in both an input and
+the output has its name in the wall's blue on every side; derived columns (`window_end`,
+`trigger`, `target`) stay plain. An output column the progress statement reads (the metric
+decisions' `window_end` and `action`; `checkout_decisions`' `ticket_id` and
+`action`; `code_security_decisions`' `finding_id`, `action` and `commit_sha`) has its whole
+line tinted in the wall's amber, so a name that also travels keeps its blue. COMMENT strings
+are in the wall's label grey. `site.css` copies
+the wall's tokens and its vendored Geist fonts rather than linking `opswall.css`. Dark only, as
+the wall (D-035). What each page says to its team comes later.
+Built 2026-12-05, uncommitted. The user sets Settings → Pages → Source to "GitHub Actions" once.
+
+### D-098 · DECISION · The section 4 decisions tables drop service_name
+**What.** `web_gateway_decisions` and `payments_decisions` wrote `service_name`, though every row
+of each holds the same one: labs 2.2 and 2.5 filter their source to web-gateway and to payments.
+D-094 kept the column because it was half the key and every reader matched on it. In the
+hackathon a team's INSERT has to carry it from `service_metrics` to the table, spelled exactly
+`web-gateway` or `payments`: any other spelling matches no incident, so ops-sim resolves
+nothing and progress counts the incidents unanswered and the ROLLBACKs as false alarms, in a
+progress row of their own. `checkout_decisions` and `code_security_decisions` never had it.
+**Choice.** Decided with the user on 2026-12-06: it is redundant, so it goes. Each reader takes
+the service from the table it reads, as they already took the agent and web-gateway's trigger
+(D-094):
+- **The tables.** No `service_name`; the key is `window_end` alone (`PRIMARY KEY`,
+  `DISTRIBUTED BY`), since a table holds one service, decided by one agent (D-072). The two 4.3
+  INSERTs stop writing it. Their agents are still told the service, in `agent_input`.
+- **progress.** `metric_decisions` writes each table's service as a literal
+  (`'web-gateway' AS service_name`, `'payments'`), as the checkout and code-security branches
+  already did. The two literals differ in length; Flink types such a pair as an unpadded
+  VARCHAR, as seen live for the CASE of D-025, so `'payments'` still matches answer_key's.
+- **ops-sim** takes the service from the topic (`opsgen/decisions.py` `SERVICES`).
+- **The ops wall's consumer** adds its topic's service to every section 4 record and tombstone
+  key (`DECISION_SERVICES`), so the state's appliers are unchanged.
+- **`uv run evaluate`** adds each table's service to the rows it reads (`DECISIONS_SERVICE`), so
+  the scoring and `--dump-decisions` are unchanged; a dump still carries it.
+- **`uv run debug-agent`** compares no service: its rows and anomalies are one use case's already.
+- **The RTCE example** selects no `service_name`.
+- `uv run reset` tombstones raw key bytes and needs nothing. The intermediate tables
+  (`service_error_rate`, `service_health`) keep the column: no hackathon team writes them
+  (D-090), and their readers were not part of this.
+The tables changed shape, so they are dropped and created again on the next apply. Not checked
+live: the progress literals' type, and that Confluent Cloud registers the one-column key as an
+Avro record, which the readers' key decoder expects (it decodes a primitive key only as a
+string). Built 2026-12-06, uncommitted. `uv run pytest`: everything passes but the one
+`service_error_rate` failure that predates it. `terraform test`: `modules` 20.
+Amends D-094 (service_name kept), D-076 (the two tables' key) and D-091.
+
+### D-099 · DECISION · service_error_rate drops service_name
+**What.** Lab 2.2's INSERT filters `service_metrics` to web-gateway, so every row of
+`service_error_rate` held `service_name = 'web-gateway'`, the same case D-098 removed from the
+decisions tables. Its readers were lab 4.3's web-gateway INSERT, which put it in the agent's
+input, the ops wall, which sends each row to a service by it, and `uv run evaluate`, which
+matches rows to incidents and decisions by service and window.
+**Choice.** Decided with the user on 2026-12-06: the column goes, the table now has 11 columns.
+- **Lab 2.2's INSERT** still filters on `m.service_name` and joins `service_deployments` on it,
+  but no longer carries it into the window or writes it.
+- **Lab 4.3's web-gateway INSERT** writes `KEY 'service_name' VALUE 'web-gateway'`, so the agent
+  is given the same input as before and its prompt is unchanged.
+- **The ops wall's consumer** adds web-gateway to every row of the topic, as it does for the
+  decisions tables (`TOPIC_SERVICES`, renamed from `DECISION_SERVICES`).
+- **`uv run evaluate`** adds web-gateway to every row it reads, from Kafka or `--error-rate-rows`,
+  so a `--dump-error-rate` dump still carries it and reads back through `--rows` as before.
+- The DDL also loses `'value.fields-include' = 'all'`, which does nothing on a table with no key
+  and was the only difference from its Terraform copy: the sync test that had failed since
+  2c42da2 passes now.
+`service_health` keeps its `service_name`: it holds payments alone too, but was not part of
+this. The table changed shape, so it is dropped and created again on the next apply. Built
+2026-12-06, uncommitted. `uv run pytest`: everything passes. `terraform test`: `modules` 20.
+Amends D-067 (the table's columns) and D-098.

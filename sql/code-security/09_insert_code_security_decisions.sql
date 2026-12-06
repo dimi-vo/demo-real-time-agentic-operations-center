@@ -27,28 +27,27 @@
 -- The object is built once, in the derived table that reads critical_cves, as its column
 -- agent_input, next to the finding's time, id, repository, CVE and score, the only other columns
 -- the levels above need (named, not added to a SELECT *). The LATERAL join hands that column to
--- AI_RUN_AGENT, and the levels above carry it unchanged into code_security_decisions'
+-- AI_RUN_AGENT, and the outer SELECT writes it unchanged into code_security_decisions'
 -- agent_input, so each decision records exactly what the security agent was given (D-093).
 --
--- The agent answers one JSON object too (D-092), and the inner SELECT parses it once: each field
--- read with JSON_VALUE straight on the answer, the action upper-cased and trimmed, the reason
--- trimmed, and the commit and the patch's start and finish from patch, where the agent puts the
--- patch agent's reply unchanged ({"summary":"...","commit":"3f9c2ab",
--- "started_at":"2026-12-08T11:42:03.120Z","finished_at":"2026-12-08T11:42:09.870Z","error":null}).
--- A path that is not there reads as null. The innermost SELECT first strips a ```json code fence,
--- which the model sometimes adds despite the prompt, with two REPLACEs (no regex), as the 4.3
--- INSERTs do. is_valid says the call succeeded and the stripped answer is one JSON object and
--- nothing else: an answer with any other text around the object is not, and goes the way of a
--- failed call. The outer SELECT only decides and converts: action is
--- the parsed action when is_valid and it is PATCH or DISMISS, and INVALID_CHECK_SECURITY_AGENT_OUTPUT
--- otherwise (D-093), so it is never null. raw_response always keeps the full answer.
+-- The agent answers one JSON object too (D-092). The level that calls the agent strips a ```json
+-- code fence, which the model sometimes adds despite the prompt, with two REPLACEs (no regex), as
+-- the 4.3 INSERTs do (see web-gateway/05_insert_web_gateway_decisions.sql). The outer SELECT reads
+-- each field once with JSON_VALUE and writes it: the reason trimmed, the commit and the patch's
+-- start and finish from patch, where the agent puts the patch agent's reply unchanged
+-- ({"summary":"...","commit":"3f9c2ab",
+-- "started_at":"2026-12-08T11:42:03.120Z","finished_at":"2026-12-08T11:42:09.870Z","error":null}),
+-- and the action upper-cased and trimmed. A path that is not there reads as null, and an answer
+-- JSON_VALUE cannot parse, a failed call among them, reads as null in every field (D-095). Nothing
+-- here checks the action (D-097): the readers take any action but PATCH or DISMISS, a null one
+-- included, as an invalid answer, and a wrong one. raw_response always keeps the full answer.
 --
--- patch_status is worked out here, not by the agent: PATCHED for a valid PATCH whose patch holds
--- a commit, FAILED for any other valid PATCH (the call failed and patch says why in its error, or
--- the reply was not copied whole), and N/A otherwise. So the agent is never asked whether the
--- patch worked, and never has to invent a commit. When patch-agent is stopped, the call fails at
--- its agent card and the answer is Flink's error, which is no JSON: INVALID_CHECK_SECURITY_AGENT_OUTPUT,
--- and N/A.
+-- Whether a patch worked is not written here: a PATCH with a commit_sha patched, a PATCH without
+-- one failed (the call failed and patch says why in its error, or the reply was not copied
+-- whole), and the readers work that out from the two columns (D-094). The agent is never asked
+-- whether the patch worked, and never has to invent a commit. When patch-agent is stopped, the
+-- call fails at its agent card and the answer is Flink's error, which is no JSON: a null action,
+-- and no commit.
 --
 -- Time zones: event_time is a TIMESTAMP(3), a date and time with no zone. ops-sim writes it as
 -- epoch milliseconds, so it holds the UTC time, and the ops wall reads it as UTC. The patch
@@ -67,59 +66,39 @@
 INSERT INTO `code_security_decisions`
 SELECT
   `event_time`, `finding_id`, `repository`, `cve_id`, `cvss_score`,
-  CASE
-    WHEN `is_valid` AND `action` IN ('PATCH', 'DISMISS') THEN `action`
-    ELSE 'INVALID_CHECK_SECURITY_AGENT_OUTPUT'
-  END,
-  `reason`,
-  CASE
-    WHEN `is_valid` AND `action` = 'PATCH' AND `commit_sha` IS NOT NULL THEN 'PATCHED'
-    WHEN `is_valid` AND `action` = 'PATCH' THEN 'FAILED'
-    ELSE 'N/A'
-  END,
-  `commit_sha`,
-  TO_TIMESTAMP(`patch_started_at`, 'yyyy-MM-dd''T''HH:mm:ss.SSS''Z'''),
-  TO_TIMESTAMP(`patch_finished_at`, 'yyyy-MM-dd''T''HH:mm:ss.SSS''Z'''),
+  UPPER(TRIM(JSON_VALUE(`answer`, '$.action'))),
+  TRIM(JSON_VALUE(`answer`, '$.reason')),
+  JSON_VALUE(`answer`, '$.patch.commit'),
+  TO_TIMESTAMP(JSON_VALUE(`answer`, '$.patch.started_at'), 'yyyy-MM-dd''T''HH:mm:ss.SSS''Z'''),
+  TO_TIMESTAMP(JSON_VALUE(`answer`, '$.patch.finished_at'), 'yyyy-MM-dd''T''HH:mm:ss.SSS''Z'''),
   `agent_input`,
   `raw_response`
 FROM (
   SELECT
-    r.`event_time`, r.`finding_id`, r.`repository`, r.`cve_id`, r.`cvss_score`,
-    UPPER(TRIM(JSON_VALUE(r.`answer`, '$.action'))) AS `action`,
-    TRIM(JSON_VALUE(r.`answer`, '$.reason')) AS `reason`,
-    JSON_VALUE(r.`answer`, '$.patch.commit') AS `commit_sha`,
-    JSON_VALUE(r.`answer`, '$.patch.started_at') AS `patch_started_at`,
-    JSON_VALUE(r.`answer`, '$.patch.finished_at') AS `patch_finished_at`,
-    (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
-    r.`agent_input`,
-    r.`agent_response` AS `raw_response`
+    f.`event_time`, f.`finding_id`, f.`repository`, f.`cve_id`, f.`cvss_score`, f.`agent_input`,
+    a.`agent_response` AS `raw_response`,
+    REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
   FROM (
     SELECT
-      f.`event_time`, f.`finding_id`, f.`repository`, f.`cve_id`, f.`cvss_score`, f.`agent_input`,
-      a.`agent_status`, a.`agent_response`,
-      REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
-    FROM (
-      SELECT
-        `event_time`,
-        `finding_id`,
-        `repository`,
-        `cve_id`,
-        `cvss_score`,
-        JSON_OBJECT(
-          KEY 'finding_id' VALUE `finding_id`,
-          KEY 'repository' VALUE `repository`,
-          KEY 'cve_id' VALUE `cve_id`,
-          KEY 'cvss_score' VALUE `cvss_score`,
-          KEY 'package' VALUE `package`,
-          KEY 'installed_version' VALUE `installed_version`,
-          KEY 'fixed_version' VALUE `fixed_version`,
-          KEY 'scanner_said' VALUE `finding`
-        ) AS `agent_input`
-      FROM `critical_cves` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
-    ) f,
-    LATERAL TABLE(AI_RUN_AGENT(
-      'security_agent',
-      f.`agent_input`
-    )) AS a(`agent_status`, `agent_response`)
-  ) r
-) p;
+      `event_time`,
+      `finding_id`,
+      `repository`,
+      `cve_id`,
+      `cvss_score`,
+      JSON_OBJECT(
+        KEY 'finding_id' VALUE `finding_id`,
+        KEY 'repository' VALUE `repository`,
+        KEY 'cve_id' VALUE `cve_id`,
+        KEY 'cvss_score' VALUE `cvss_score`,
+        KEY 'package' VALUE `package`,
+        KEY 'installed_version' VALUE `installed_version`,
+        KEY 'fixed_version' VALUE `fixed_version`,
+        KEY 'scanner_said' VALUE `finding`
+      ) AS `agent_input`
+    FROM `critical_cves` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+  ) f,
+  LATERAL TABLE(AI_RUN_AGENT(
+    'security_agent',
+    f.`agent_input`
+  )) AS a(`agent_status`, `agent_response`)
+) r;

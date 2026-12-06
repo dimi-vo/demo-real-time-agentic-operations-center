@@ -11,13 +11,13 @@
 -- The queue people and the responder watch. HIGH is a real outage by a classifier's reading; an
 -- invalid verdict, a call that failed or an answer that did not parse, comes here too, to fail
 -- safe: it might be a real outage, so it belongs where someone looks, not in ticket_backlog, where
--- the router sends the LOW verdicts. Its severity names the lane's classifier,
--- INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT or INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT
--- (D-093). The responder skips the invalid rows (5.3 filters on HIGH).
+-- the router sends the LOW verdicts. Its severity is anything but HIGH or LOW, null when the call
+-- failed or the answer did not parse (D-097). The responder skips the invalid rows (5.3 filters on
+-- HIGH).
 --
 -- The columns are ticket_verdicts', copied as they are: the seven ticket columns, so the responder
--- reads one table without a join, then the verdict: severity, HIGH or a lane's invalid value here,
--- never null (like checkout_decisions.action); reason, the classifier's explanation, which lab 5.3
+-- reads one table without a join, then the verdict: severity, HIGH or an invalid verdict here, a
+-- null included; reason, the classifier's explanation, which lab 5.3
 -- passes on to the responder; raw_response, the full answer. Nothing here says what the ticket
 -- really is: a truly HIGH one is in answer_key (D-076), which no agent reads.
 --
@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS `ticket_triage` (
   `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it, copied from ticket_verdicts',
   `subject` STRING COMMENT 'The ticket subject line',
   `description` STRING COMMENT 'The ticket text: one to three sentences in English',
-  `severity` STRING NOT NULL COMMENT 'The classifier verdict: HIGH, or INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT or INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT, by lane, when the call failed or the answer did not parse; lab 5.2 routes LOW to ticket_backlog',
+  `severity` STRING COMMENT 'The classifier verdict: HIGH, or an invalid verdict (anything but HIGH or LOW, null included); lab 5.2 routes LOW to ticket_backlog',
   `reason` STRING COMMENT 'The classifier explanation, one or two sentences; lab 5.3 passes it to the responder',
   `raw_response` STRING COMMENT 'The full classifier answer, kept for debugging when parsing returns null',
   WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND

@@ -49,6 +49,7 @@ from scripts.opswall.consumer import (
     CHECKOUT_DECISIONS_TOPIC,
     CODE_SECURITY_DECISIONS_TOPIC,
     DEPLOYMENTS_TOPIC,
+    ERROR_RATE_TOPIC,
     METRICS_TOPIC,
     PAYMENTS_DECISIONS_TOPIC,
     PROGRESS_TOPIC,
@@ -133,8 +134,8 @@ def _live_payments_wall() -> OpsWallState:
     st = OpsWallState()
     for row in HEALTH:
         st.apply_health(row)
-    for d in DECISIONS:
-        st.apply_decision(d, kafka_ts=_written_at(d))
+    for d in DECISIONS:  # with the service the consumer adds from the topic (D-098)
+        st.apply_decision({**d, "service_name": "payments"}, kafka_ts=_written_at(d))
     return st
 
 
@@ -298,7 +299,7 @@ def _flink_schema(fields: list[dict]) -> Schema:
 # Both classifier lanes' verdicts (D-089), in the columns ticket_triage and ticket_backlog share.
 VERDICTS_SCHEMA = _flink_schema([
     *_TICKET_FIELDS,
-    {"name": "severity", "type": "string"},
+    {"name": "severity", "type": ["null", "string"], "default": None},  # null for a failed call (D-097)
     {"name": "reason", "type": ["null", "string"], "default": None},
     {"name": "raw_response", "type": ["null", "string"], "default": None},
 ])
@@ -308,7 +309,7 @@ CHECKOUT_DECISIONS_SCHEMA = _flink_schema([
     {"name": "event_time", "type": _TS},
     {"name": "ticket_id", "type": "string"},
     *({"name": n, "type": ["null", "string"], "default": None} for n in ("source", "subject")),
-    {"name": "action", "type": "string"},
+    {"name": "action", "type": ["null", "string"], "default": None},  # null for a failed call (D-097)
     {"name": "reason", "type": ["null", "string"], "default": None},
     {"name": "agent_input", "type": ["null", "string"], "default": None},  # D-093
     {"name": "raw_response", "type": ["null", "string"], "default": None},
@@ -385,9 +386,8 @@ CODE_SECURITY_DECISIONS_SCHEMA = _flink_schema([
     {"name": "finding_id", "type": "string"},
     *({"name": n, "type": ["null", "string"], "default": None} for n in ("repository", "cve_id")),
     {"name": "cvss_score", "type": ["null", "double"], "default": None},
-    {"name": "action", "type": "string"},
+    {"name": "action", "type": ["null", "string"], "default": None},  # null for a failed call (D-097)
     {"name": "reason", "type": ["null", "string"], "default": None},
-    {"name": "patch_status", "type": "string"},
     {"name": "commit_sha", "type": ["null", "string"], "default": None},
     {"name": "patch_started_at", "type": ["null", _TS], "default": None},
     {"name": "patch_finished_at", "type": ["null", _TS], "default": None},
@@ -432,7 +432,7 @@ def test_a_record_from_each_finding_topic_reaches_the_security_row(registry):
     answer = {"action": "PATCH", "reason": "It ships and the code is called.", "patch": reply}
     st.apply_patch_decision(through("code_security_decisions", {
         **{k: scan[k] for k in ("event_time", "finding_id", "repository", "cve_id", "cvss_score")},
-        "action": "PATCH", "reason": "It ships and the code is called.", "patch_status": "PATCHED",
+        "action": "PATCH", "reason": "It ships and the code is called.",
         "commit_sha": commit_for(request), "patch_started_at": _naive(began), "patch_finished_at": _naive(ended),
         "raw_response": json.dumps(answer, ensure_ascii=False, separators=(",", ":"))}),
         kafka_ts=reported + 13)
@@ -626,18 +626,25 @@ def test_detected_at_is_read_as_an_instant_through_the_avro_path():
 
 # --- the decision tables are upsert tables: keys and tombstones (D-076) ----------------------
 
-# The section 4 tables' value, one shape for both (D-091), as Confluent Cloud registers it from
-# their DDL (every column, 'value.fields-include' = 'all'), and the four key schemas: the primary
-# key's columns, in order, NOT NULL.
-DECISIONS_SCHEMA = _flink_schema([
-    {"name": "window_end", "type": _TS},
-    *({"name": n, "type": "string"} for n in ("service_name", "agent_name", "trigger", "action")),
-    *({"name": n, "type": ["null", "string"], "default": None}
-      for n in ("target", "reason", "agent_input", "raw_response")),  # agent_input since D-093
-])
+
+# The section 4 tables' values, as Confluent Cloud registers them from their DDL (every column,
+# 'value.fields-include' = 'all'): one shape (D-091) but for payments' trigger, no agent_name
+# (D-094) or service_name (D-098), and an action that is null for a failed call (D-097). Then the
+# four key schemas: the primary key's columns, in order, NOT NULL.
+def _metric_decisions_schema(*not_null):
+    return _flink_schema([
+        {"name": "window_end", "type": _TS},
+        *({"name": n, "type": "string"} for n in not_null),
+        *({"name": n, "type": ["null", "string"], "default": None}
+          for n in ("action", "target", "reason", "agent_input", "raw_response")),  # agent_input since D-093
+    ])
+
+
+WEB_GATEWAY_DECISIONS_SCHEMA = _metric_decisions_schema()
+PAYMENTS_DECISIONS_SCHEMA = _metric_decisions_schema("trigger")
 DECISION_KEYS = {
-    WEB_GATEWAY_DECISIONS_TOPIC: ("window_end", "service_name"),
-    PAYMENTS_DECISIONS_TOPIC: ("window_end", "service_name"),
+    WEB_GATEWAY_DECISIONS_TOPIC: ("window_end",),  # one service per table (D-098)
+    PAYMENTS_DECISIONS_TOPIC: ("window_end",),
     CHECKOUT_DECISIONS_TOPIC: ("event_time", "ticket_id"),
     CODE_SECURITY_DECISIONS_TOPIC: ("event_time", "finding_id"),
 }
@@ -645,11 +652,12 @@ DECISION_KEYS = {
 
 @pytest.fixture
 def keyed_registry(registry) -> SchemaRegistryClient:
-    for topic, value in ((WEB_GATEWAY_DECISIONS_TOPIC, DECISIONS_SCHEMA), (PAYMENTS_DECISIONS_TOPIC, DECISIONS_SCHEMA),
+    for topic, value in ((WEB_GATEWAY_DECISIONS_TOPIC, WEB_GATEWAY_DECISIONS_SCHEMA),
+                         (PAYMENTS_DECISIONS_TOPIC, PAYMENTS_DECISIONS_SCHEMA),
                          (CHECKOUT_DECISIONS_TOPIC, CHECKOUT_DECISIONS_SCHEMA),
                          (CODE_SECURITY_DECISIONS_TOPIC, CODE_SECURITY_DECISIONS_SCHEMA)):  # fmt: skip
-        time_column, id_column = DECISION_KEYS[topic]
-        key = _flink_schema([{"name": time_column, "type": _TS}, {"name": id_column, "type": "string"}])
+        time_column, *id_columns = DECISION_KEYS[topic]
+        key = _flink_schema([{"name": time_column, "type": _TS}, *({"name": c, "type": "string"} for c in id_columns)])
         registry.register_schema(f"{topic}-key", key)
         registry.register_schema(f"{topic}-value", value)
     return registry
@@ -707,19 +715,17 @@ def _decision_messages(sr, topic: str, value: dict, replay: dict, at: float) -> 
 
 AT = 1_800_000_000.0  # when the decision is written
 DECISION_VALUES = {
-    WEB_GATEWAY_DECISIONS_TOPIC: {"window_end": _naive(AT - 6), "service_name": "web-gateway",
-                                  "agent_name": "release_agent", "trigger": "ERROR_RATE_HIGH", "action": "OBSERVE",
-                                  "target": None, "reason": "r", "agent_input": '{"service_name":"web-gateway"}',
-                                  "raw_response": "Action: OBSERVE"},
-    PAYMENTS_DECISIONS_TOPIC: {"window_end": _naive(AT - 8), "service_name": "payments", "agent_name": "health_agent",
-                               "trigger": "LATENCY_HIGH", "action": "ROLLBACK", "target": "2.9.4", "reason": "r",
+    WEB_GATEWAY_DECISIONS_TOPIC: {"window_end": _naive(AT - 6), "action": "OBSERVE", "target": None, "reason": "r",
+                                  "agent_input": '{"service_name":"web-gateway"}', "raw_response": "Action: OBSERVE"},
+    PAYMENTS_DECISIONS_TOPIC: {"window_end": _naive(AT - 8), "trigger": "LATENCY_HIGH", "action": "ROLLBACK",
+                               "target": "2.9.4", "reason": "r",
                                "agent_input": '{"service_name":"payments"}', "raw_response": "Action: ROLLBACK"},
     CHECKOUT_DECISIONS_TOPIC: {"event_time": _naive(AT - 10), "ticket_id": "ZD-48215", "source": "ZENDESK",
                                "subject": "s", "action": "SCALE_OUT", "reason": "r",
                                "agent_input": '{"ticket_id":"ZD-48215"}', "raw_response": ""},
     CODE_SECURITY_DECISIONS_TOPIC: {"event_time": _naive(AT - 12), "finding_id": "SCAN-000180",
                                     "repository": "checkout", "cve_id": "CVE-2026-41234", "cvss_score": 9.8,
-                                    "action": "DISMISS", "reason": "r", "patch_status": "N/A", "commit_sha": None,
+                                    "action": "DISMISS", "reason": "r", "commit_sha": None,
                                     "patch_started_at": None, "patch_finished_at": None,
                                     "agent_input": '{"finding_id":"SCAN-000180"}', "raw_response": ""},
 }  # fmt: skip
@@ -729,7 +735,8 @@ DECISION_VALUES = {
 def test_a_keyed_decision_decodes_and_its_tombstone_reaches_the_delete_applier(monkeypatch, keyed_registry, topic):
     """Each decision table's thread: the record comes through with its key merged in (the value's
     columns win, and are the same), the tombstone's key comes to the delete applier decoded, and
-    the replay is applied after it, each with its Kafka timestamp."""
+    the replay is applied after it, each with its Kafka timestamp. A section 4 thread adds its
+    topic's service to the record and the key, which the tables don't hold (D-098)."""
     value = DECISION_VALUES[topic]
     replay = {**value, "reason": "the replay"}
     deser = make_deserializer(keyed_registry)
@@ -738,8 +745,10 @@ def test_a_keyed_decision_decodes_and_its_tombstone_reaches_the_delete_applier(m
               deser, key_deserializer=deser, use_kafka_ts=True,
               apply=lambda record, kafka_ts: calls.append(("apply", record, kafka_ts)),
               delete=lambda key: calls.append(("delete", key)))  # fmt: skip
-    key = {column: value[column] for column in DECISION_KEYS[topic]}
-    assert calls == [("apply", value, pytest.approx(AT)), ("delete", key), ("apply", replay, pytest.approx(AT + 40))]
+    service = {"service_name": consumer.TOPIC_SERVICES[topic]} if topic in consumer.TOPIC_SERVICES else {}
+    key = {**{column: value[column] for column in DECISION_KEYS[topic]}, **service}
+    assert calls == [("apply", {**value, **service}, pytest.approx(AT)), ("delete", key),
+                     ("apply", {**replay, **service}, pytest.approx(AT + 40))]  # fmt: skip
     assert isinstance(calls[1][1][DECISION_KEYS[topic][0]], datetime), "the key's time decodes as the value's"
 
 
@@ -752,8 +761,8 @@ def test_a_reset_tombstone_reopens_the_block_and_the_replay_closes_it_afresh(mon
     detected = datetime.fromtimestamp(window_end + 1, tz=timezone.utc)
     st.apply_health({"service_name": "payments", "window_end": _naive(window_end), "latency_status": "HIGH",
                      "traffic_status": "NORMAL", "detected_at": detected})
-    value = {"window_end": _naive(window_end), "service_name": "payments", "agent_name": "health_agent",
-             "trigger": "LATENCY_HIGH", "action": "ROLLBACK", "target": "2.9.4", "reason": "r", "raw_response": ""}
+    value = {"window_end": _naive(window_end), "trigger": "LATENCY_HIGH", "action": "ROLLBACK", "target": "2.9.4",
+             "reason": "r", "raw_response": ""}
     messages = _decision_messages(keyed_registry, PAYMENTS_DECISIONS_TOPIC, value, value, window_end + 9)
     deser = make_deserializer(keyed_registry)
 
@@ -773,6 +782,16 @@ def test_a_reset_tombstone_reopens_the_block_and_the_replay_closes_it_afresh(mon
     tail(1)  # the replay
     assert block(window_end + 60) == (False, pytest.approx(49.0))
 
+
+
+def test_the_error_rate_thread_adds_web_gateway_to_each_row(monkeypatch):
+    """service_error_rate has no service_name, every row being web-gateway's (D-099), so its thread
+    adds the service and the row lands on web-gateway's row of the wall."""
+    calls = []
+    row = {"window_end": _naive(AT), "error_status": "HIGH"}
+    _run_tail(monkeypatch, ERROR_RATE_TOPIC, [_Msg(None, b"a row", int(AT * 1000))], OpsWallState(),
+              lambda value, ctx: dict(row), apply=calls.append)  # fmt: skip
+    assert calls == [{**row, "service_name": "web-gateway"}]
 
 def test_a_tombstone_on_a_topic_nothing_is_deleted_from_is_skipped(monkeypatch, registry):
     calls = []

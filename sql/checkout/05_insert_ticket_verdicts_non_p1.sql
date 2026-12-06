@@ -25,11 +25,9 @@
 -- The columns, the parsing and the input are the P1 lane's
 -- (04_insert_ticket_verdicts_p1.sql says why): the ticket goes in as one JSON object, built with
 -- JSON_OBJECT, a null column as JSON null; a ```json code fence is stripped and the answer parsed
--- once, with JSON_VALUE (D-092);
--- severity is the parsed severity when the call succeeded, the answer is one JSON object and
--- nothing else, and its severity is HIGH or LOW, and INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT
--- otherwise, this lane's own value (D-093), so it is never null; raw_response always keeps the
--- full answer.
+-- once, with JSON_VALUE (D-092); the severity is written as it parsed, a null one included, and
+-- any severity but HIGH or LOW is an invalid verdict (D-097); raw_response always keeps the full
+-- answer.
 --
 -- Running it twice classifies every P2 and P3 twice. To start clean, run `uv run reset`: it
 -- deletes every lab statement and drops the agents, so run 5.1.0 to 5.3.1 again in the order
@@ -37,38 +35,27 @@
 INSERT INTO `ticket_verdicts`
 SELECT
   `event_time`, `ticket_id`, `source`, `service_name`, `priority`, `subject`, `description`,
-  CASE
-    WHEN `is_valid` AND `severity` IN ('HIGH', 'LOW') THEN `severity`
-    ELSE 'INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT'
-  END,
-  `reason`,
+  UPPER(TRIM(JSON_VALUE(`answer`, '$.severity'))),
+  TRIM(JSON_VALUE(`answer`, '$.reason')),
   `raw_response`
 FROM (
   SELECT
-    r.`event_time`, r.`ticket_id`, r.`source`, r.`service_name`, r.`priority`, r.`subject`, r.`description`,
-    UPPER(TRIM(JSON_VALUE(r.`answer`, '$.severity'))) AS `severity`,
-    TRIM(JSON_VALUE(r.`answer`, '$.reason')) AS `reason`,
-    (r.`agent_status` = 'SUCCESS' AND r.`answer` IS JSON OBJECT) AS `is_valid`,
-    r.`agent_response` AS `raw_response`
+    t.`event_time`, t.`ticket_id`, t.`source`, t.`service_name`, t.`priority`, t.`subject`, t.`description`,
+    a.`agent_response` AS `raw_response`,
+    REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
   FROM (
-    SELECT
-      t.`event_time`, t.`ticket_id`, t.`source`, t.`service_name`, t.`priority`, t.`subject`, t.`description`,
-      a.`agent_status`, a.`agent_response`,
-      REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`
-    FROM (
-      SELECT *
-      FROM `support_tickets` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
-      WHERE `priority` <> 'P1'
-    ) t,
-    LATERAL TABLE(AI_RUN_AGENT(
-      'non_p1_ticket_classifier',
-      JSON_OBJECT(
-        KEY 'ticket_id' VALUE t.`ticket_id`,
-        KEY 'source' VALUE t.`source`,
-        KEY 'priority' VALUE t.`priority`,
-        KEY 'subject' VALUE t.`subject`,
-        KEY 'description' VALUE t.`description`
-      )
-    )) AS a(`agent_status`, `agent_response`)
-  ) r
-) p;
+    SELECT *
+    FROM `support_tickets` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */
+    WHERE `priority` <> 'P1'
+  ) t,
+  LATERAL TABLE(AI_RUN_AGENT(
+    'non_p1_ticket_classifier',
+    JSON_OBJECT(
+      KEY 'ticket_id' VALUE t.`ticket_id`,
+      KEY 'source' VALUE t.`source`,
+      KEY 'priority' VALUE t.`priority`,
+      KEY 'subject' VALUE t.`subject`,
+      KEY 'description' VALUE t.`description`
+    )
+  )) AS a(`agent_status`, `agent_response`)
+) r;

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Real Time Agentic Operations Center</title>
+  <link rel="icon" type="image/svg+xml" href="confluent-mark.svg" />
+  <link rel="stylesheet" href="site.css" />
+</head>
+<body>
+  <div class="page">
+    <header class="top">
+      <img class="logo" src="confluent-mark.svg" alt="Confluent" />
+      <h1><a href="index.html">Real Time Agentic Operations Center</a></h1>
+    </header>
+
+    <main class="cards">
+      <a class="card panel frame" href="web-gateway.html">
+        <h2>web-gateway</h2>
+        <p class="flow">service_metrics<br />service_deployments<br /><span class="to">→</span> web_gateway_decisions</p>
+      </a>
+      <a class="card panel frame" href="payments.html">
+        <h2>payments</h2>
+        <p class="flow">service_metrics<br />service_deployments<br /><span class="to">→</span> payments_decisions</p>
+      </a>
+      <a class="card panel frame" href="checkout.html">
+        <h2>checkout</h2>
+        <p class="flow">support_tickets<br /><span class="to">→</span> checkout_decisions</p>
+      </a>
+      <a class="card panel frame" href="code-security.html">
+        <h2>code-security</h2>
+        <p class="flow">cve_scans<br /><span class="to">→</span> code_security_decisions</p>
+      </a>
+    </main>
+  </div>
+</body>
+</html>

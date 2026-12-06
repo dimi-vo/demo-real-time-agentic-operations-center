@@ -5,8 +5,9 @@ It reads over Kafka with your credential card (`--creds`, default the active car
 platform's topics: the use case's decisions table (web_gateway_decisions, payments_decisions,
 checkout_decisions or code_security_decisions), answer_key and, for an anomaly with no decision,
 the input topic that carries it (support_tickets for checkout, cve_scans for code-security).
-Never a table a team creates, and no Flink statement. The decisions table is an upsert table,
-read as Flink reads it: the latest value per key, with the keys `uv run reset` tombstoned
+Never a table a team creates, and no Flink statement. It reads uncommitted records, as the wall
+does (D-063), so it shows a decision as soon as the wall does. The decisions table is an upsert
+table, read as Flink reads it: the latest value per key, with the keys `uv run reset` tombstoned
 dropped (D-076).
 
 It matches decisions to anomalies as the progress statement does (sql/insert_progress.sql, the
@@ -25,15 +26,17 @@ without an ended_at.
 It prints the newest `--limit` records (10) of the last `--minutes` (60), oldest first. By
 default only the wrong ones: ❌ wrong (an invalid value included), 🚨 false alarm, and ❔ no
 decision, an anomaly that started more than 2 minutes ago and has none. `--all` adds ✅ right and
-counts nowhere (a heavy minus sign). Each record shows the agent's input (agent_input), its
-response exactly as it came (raw_response) and the expected answer: the one JSON object the lab's
-agent should have written, by its contract (D-092), with the expected action, a placeholder
-reason, and for a ROLLBACK the input's previous_version as target. A count per icon ends the
-output.
+counts nowhere (a heavy minus sign). `--correct`, `--wrong` and `--false-alarm` print only ✅, ❌
+or 🚨 records instead, any of them together; with `--all` they are an error. Each record shows the
+agent's input (agent_input), its response exactly as it came (raw_response) and the expected
+answer: the one JSON object the lab's agent should have written, by its contract (D-092), with the
+expected action, a placeholder reason, and for a ROLLBACK the input's previous_version as target.
+A count per icon ends the output.
 
 Each record is a panel bordered in its icon's colour and titled with its header, its three parts
-side by side, JSON indented and highlighted; a response that isn't exactly one JSON object prints
-as it came, so a fence or a sentence around the object stays in sight. On a console narrower than
+side by side, JSON indented and highlighted. A response in a ```json fence prints as JSON too,
+the fence stripped as the INSERT strips it; one that still isn't exactly one JSON object prints as
+it came, so a sentence around the object stays in sight. On a console narrower than
 120 columns the parts stack, one under the other.
 """
 
@@ -175,16 +178,15 @@ def anomalies(answer_key: Iterable[dict], use_case: str) -> list[dict]:
 
 def _overlaps(decision: dict, anomaly: dict) -> bool:
     """Whether a metric row's window overlaps an incident: window_end > started_at and
-    window_end - 10 s < deadline, within one service. A missing time overlaps nothing, as a
-    comparison with NULL is never true in SQL."""
+    window_end - 10 s < deadline. The rows and the anomalies are one use case's already, so no
+    service is compared: the decisions tables have no service_name (D-098). A missing time
+    overlaps nothing, as a comparison with NULL is never true in SQL."""
     end = epoch_seconds(decision.get("window_end"))
     start = epoch_seconds(anomaly.get("started_at"))
     deadline = epoch_seconds(anomaly.get("deadline"))
     if end is None or start is None or deadline is None:
         return False
-    return (
-        decision.get("service_name") == anomaly.get("service_name") and end > start and end - WINDOW_SECONDS < deadline
-    )
+    return end > start and end - WINDOW_SECONDS < deadline
 
 
 def _unmatched(uc: UseCase, decision: dict, at: float | None) -> Entry:
@@ -255,7 +257,7 @@ def _match_items(uc: UseCase, rows: list[dict], todo: list[dict], now: float) ->
         if not found and (entry := _waiting(a, now)) is not None:
             entries.append(entry)
         for d in found:
-            right = d.get("action") == expected and (d.get("patch_status") or "") != "FAILED"
+            right = d.get("action") == expected and not _patch_failed(d)
             at = epoch_seconds(d.get("event_time"))
             entries.append(Entry(RIGHT if right else WRONG, at, decision=d, anomaly=a, expected=expected))
     ids = {a.get("trace_id") for a in todo}
@@ -274,11 +276,21 @@ def in_range(entries: Iterable[Entry], now: float, minutes: float) -> list[Entry
     return [e for e in entries if e.at is not None and e.at >= since]
 
 
+def chosen_icons(show_all: bool = False, correct: bool = False, wrong: bool = False,
+                 false_alarm: bool = False) -> tuple[str, ...]:  # fmt: skip
+    """The icons to print, in the legend's order: the ones `--correct`, `--wrong` and
+    `--false-alarm` pick, any of them together; without them, every icon with `--all`, else the
+    wrong ones."""
+    picked = {RIGHT: correct, WRONG: wrong, FALSE_ALARM: false_alarm}
+    if any(picked.values()):
+        return tuple(i for i in ICON_ORDER if picked.get(i))
+    return ICON_ORDER if show_all else DEFAULT_ICONS
+
+
 def select(entries: Iterable[Entry], now: float, minutes: float = 60.0, limit: int = 10,
-           show_all: bool = False) -> list[Entry]:  # fmt: skip
-    """The entries to print: of the last `minutes`, the wrong ones (every icon with `show_all`),
+           icons: tuple[str, ...] = DEFAULT_ICONS) -> list[Entry]:  # fmt: skip
+    """The entries to print: of the last `minutes`, those with one of `icons` (`chosen_icons`),
     the newest `limit`, oldest first."""
-    icons = ICON_ORDER if show_all else DEFAULT_ICONS
     shown = sorted((e for e in in_range(entries, now, minutes) if e.icon in icons), key=lambda e: e.at)
     return shown[-limit:] if limit > 0 else []
 
@@ -310,11 +322,11 @@ def _hms(epoch: float | None) -> str:
 
 
 def _json_or_text(title: str, text: str) -> Part:
-    """`text` as JSON when it is exactly one JSON object (whitespace around it allowed, as the
-    INSERT's IS JSON OBJECT allows), as it is otherwise: a fence or a sentence around the object
-    stays in sight."""
+    """`text` as JSON when it is exactly one JSON object once its ```json fence is stripped, as
+    the INSERT strips it (two REPLACEs, whitespace around the object allowed); as it is otherwise,
+    so a sentence around the object, which the INSERT can't parse either, stays in sight."""
     try:
-        value = json.loads(text)
+        value = json.loads(text.replace("```json", "").replace("```", ""))
     except (TypeError, ValueError):
         return Part(title, text)
     return Part(title, value, True) if isinstance(value, dict) else Part(title, text)
@@ -333,10 +345,10 @@ def header(entry: Entry, uc: UseCase) -> str:
     if entry.decision is None:
         decided = "no decision"
     else:
-        decided = f"decided {d.get('action') or '(blank)'}"
-        status = d.get("patch_status")
-        if status and status != "N/A":
-            decided += f" · patch_status {status}"
+        action = d.get("action")  # null for a failed call or an answer that did not parse (D-097)
+        decided = f"decided {'null' if action is None else action or '(blank)'}"
+        if d.get("action") == "PATCH":
+            decided += f" · commit {d['commit_sha']}" if d.get("commit_sha") else " · no commit"
     return f"{entry.icon} " + " · ".join(p for p in (ident, uc.name, when, decided) if p)
 
 
@@ -395,8 +407,8 @@ def input_part(entry: Entry, uc: UseCase, input_record: dict | None = None) -> P
 
 
 def response_part(entry: Entry) -> Part:
-    """What the agent answered: raw_response, pretty-printed when it is exactly one JSON object,
-    exactly as it came otherwise."""
+    """What the agent answered: raw_response, pretty-printed when it is exactly one JSON object
+    once its ```json fence is stripped, exactly as it came otherwise."""
     title = "Your agent's response"
     if entry.decision is None:
         return Part(title, "no decision written")
@@ -421,10 +433,15 @@ def expected_part(entry: Entry, uc: UseCase) -> Part:
         action, why = uc.no_anomaly_action, uc.no_anomaly_why
         if action is None:
             return Part(title, f"no decision: {why}")
-    if d.get("action") == action and d.get("patch_status") == "FAILED":
-        why = "with the patch agent's reply as patch; this one's patch FAILED, with no commit back"
+    if d.get("action") == action and _patch_failed(d):
+        why = "with the patch agent's reply as patch; this one's patch failed, with no commit back"
     note = "\n".join(n for n in (why, f"{OUTPUT_FORMAT}:") if n)
     return Part(title, expected_answer(uc, action, d.get("agent_input")), True, note)
+
+
+def _patch_failed(d: dict) -> bool:
+    """A PATCH that came back with no commit: the patch failed, which counts as wrong (D-094)."""
+    return d.get("action") == "PATCH" and not d.get("commit_sha")
 
 
 def record_parts(entry: Entry, uc: UseCase, input_record: dict | None = None) -> tuple[Part, Part, Part]:
@@ -438,16 +455,22 @@ def _counts_nowhere(uc: UseCase) -> bool:
     return uc.id_field is None
 
 
-def legend(uc: UseCase, show_all: bool) -> str:
-    """The icons, in one line."""
-    text = (
-        f"{WRONG} wrong   {FALSE_ALARM} false alarm (acted, nothing was wrong)   "
-        f"{NO_DECISION} no decision after {NO_DECISION_AFTER_SECONDS / 60:.0f} minutes"
-    )
-    more = f"{RIGHT} right"
-    if _counts_nowhere(uc):
-        more += f"   {NOWHERE} counts nowhere (incident already answered)"
-    return f"{text}   {more}" if show_all else f"{text}   --all adds {more}"
+LEGEND = {
+    WRONG: f"{WRONG} wrong",
+    FALSE_ALARM: f"{FALSE_ALARM} false alarm (acted, nothing was wrong)",
+    NO_DECISION: f"{NO_DECISION} no decision after {NO_DECISION_AFTER_SECONDS / 60:.0f} minutes",
+    RIGHT: f"{RIGHT} right",
+    NOWHERE: f"{NOWHERE} counts nowhere (incident already answered)",
+}
+
+
+def legend(uc: UseCase, icons: tuple[str, ...]) -> str:
+    """The icons printed, in one line; by default, with what `--all` adds."""
+    possible = [i for i in ICON_ORDER if i != NOWHERE or _counts_nowhere(uc)]
+    text = "   ".join(LEGEND[i] for i in possible if i in icons)
+    if icons != DEFAULT_ICONS:
+        return text
+    return f"{text}   --all adds " + "   ".join(LEGEND[i] for i in possible if i not in icons)
 
 
 def count_line(uc: UseCase, tally: Counter, minutes: float) -> str:
@@ -506,16 +529,17 @@ def render_record(entry: Entry, uc: UseCase, width: int, input_record: dict | No
 
 
 def report(console: Console, use_case: str, entries: list[Entry], now: float, minutes: float, limit: int,
-           show_all: bool, inputs: dict[str, dict] | None = None) -> None:  # fmt: skip
+           icons: tuple[str, ...], inputs: dict[str, dict] | None = None) -> None:  # fmt: skip
     """The output: the title and the legend, the selected records, and the count per icon.
     `inputs` holds the input topic's records by id, for the ❔ records."""
     uc = USE_CASES[use_case]
-    which = "all records" if show_all else "wrong records"
+    which = {ICON_ORDER: "all records", DEFAULT_ICONS: "wrong records"}.get(icons)
+    which = which or " and ".join(ICON_WORDS[i] for i in icons) + " records"
     console.print(
         f"[bold]{uc.table}[/bold] · last {minutes:g} minutes · {which}, the newest {limit}, oldest first · times UTC"
     )
-    console.print(f"[dim]{escape(legend(uc, show_all))}[/dim]")
-    shown = select(entries, now, minutes, limit, show_all)
+    console.print(f"[dim]{escape(legend(uc, icons))}[/dim]")
+    shown = select(entries, now, minutes, limit, icons)
     for entry in shown:
         record = None
         if entry.decision is None and uc.input_topic is not None:
@@ -525,19 +549,23 @@ def report(console: Console, use_case: str, entries: list[Entry], now: float, mi
         console.print(f"Nothing to show in the last {minutes:g} minutes.")
     tally = counts(entries, now, minutes)
     console.print(count_line(uc, tally, minutes))
-    hidden = sum(tally[i] for i in (ICON_ORDER if show_all else DEFAULT_ICONS)) - len(shown)
+    hidden = sum(tally[i] for i in icons) - len(shown)
     if hidden > 0:
         console.print(f"[dim]{hidden} more not shown: --limit raises the number shown.[/dim]")
 
 
 def _read(console: Console, card: dict, topic: str, upsert: bool = False) -> list[dict] | None:
     """A topic's records over Kafka, None when it doesn't exist. With `upsert`, a decisions table's
-    rows as Flink reads it (`latest_per_key`)."""
+    rows as Flink reads it (`latest_per_key`). Uncommitted records too, as the wall reads them
+    (D-063): Flink commits about once a minute, and a committed read would lag the wall by that
+    much. A record from a transaction Flink aborts after a failure is replayed with the same key,
+    and the latest wins; one from a statement deleted before it committed stays, as on the wall,
+    though the progress statement, which reads committed records, never counts it."""
     from scripts.common.topic_reader import TopicNotFound, latest_per_key, read_topic
 
     with console.status(f"Reading {topic} …"):
         try:
-            records = read_topic(card, topic, keys=upsert)
+            records = read_topic(card, topic, keys=upsert, isolation="read_uncommitted")
         except TopicNotFound:
             return None
     if upsert:
@@ -559,10 +587,17 @@ def _parse_args(argv):
     p = argparse.ArgumentParser(prog="debug-agent", description=__doc__.split("\n\n")[0])
     p.add_argument("--use-case", required=True, choices=tuple(USE_CASES), help="the decisions table to read")
     p.add_argument("--all", action="store_true", help="also show the right records and those that count nowhere")
+    combines = "combines with the other two of --correct, --wrong and --false-alarm"
+    p.add_argument("--correct", action="store_true", help=f"only the ✅ right records; {combines}")
+    p.add_argument("--wrong", action="store_true", help=f"only the ❌ wrong records; {combines}")
+    p.add_argument("--false-alarm", action="store_true", help=f"only the 🚨 false alarms; {combines}")
     p.add_argument("--limit", type=int, default=10, help="how many records to show, the newest (default: 10)")
     p.add_argument("--minutes", type=float, default=60.0, help="how far back to look (default: 60)")
     p.add_argument("--creds", help="credential card (default: the active card)")
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    if args.all and (args.correct or args.wrong or args.false_alarm):
+        p.error("--all shows every record; leave it out to pick with --correct, --wrong or --false-alarm")
+    return args
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -577,10 +612,11 @@ def main(argv: list[str] | None = None) -> None:
     now = time.time()
     entries = match(args.use_case, decisions, answer_key, now)
     inputs: dict[str, dict] = {}
-    shown = select(entries, now, args.minutes, args.limit, args.all)
+    icons = chosen_icons(args.all, args.correct, args.wrong, args.false_alarm)
+    shown = select(entries, now, args.minutes, args.limit, icons)
     if uc.input_topic is not None and any(e.decision is None for e in shown):
         inputs = {r.get(uc.id_field): r for r in _read(console, card, uc.input_topic) or []}
-    report(console, args.use_case, entries, now, args.minutes, args.limit, args.all, inputs)
+    report(console, args.use_case, entries, now, args.minutes, args.limit, icons, inputs)
 
 
 if __name__ == "__main__":

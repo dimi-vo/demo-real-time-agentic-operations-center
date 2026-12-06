@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>web-gateway — Real Time Agentic Operations Center</title>
+  <link rel="icon" type="image/svg+xml" href="confluent-mark.svg" />
+  <link rel="stylesheet" href="site.css" />
+</head>
+<body>
+  <div class="page">
+    <header class="top">
+      <img class="logo" src="confluent-mark.svg" alt="Confluent" />
+      <h1><a href="index.html">Real Time Agentic Operations Center</a></h1>
+    </header>
+
+    <main class="stack">
+      <div class="page-head">
+        <a class="back" href="index.html">← All use cases</a>
+        <h2>web-gateway</h2>
+        <ul class="legend" aria-label="Legend">
+          <li class="prog">Used to calculate progress</li>
+        </ul>
+      </div>
+
+      <div class="tables">
+        <div class="inputs">
+          <section class="ddl panel frame" aria-labelledby="t-service_metrics">
+            <header class="ddl-head"><span class="eyebrow">Input</span><h3 id="t-service_metrics">service_metrics</h3></header>
+            <div class="sql">
+              <span class="l">CREATE TABLE IF NOT EXISTS `service_metrics` (</span>
+              <span class="l">  `event_time` TIMESTAMP(3) <span class="cmt">COMMENT 'End of the second this sample covers (tick + 999 ms); also the Kafka record timestamp'</span>,</span>
+              <span class="l">  `service_name` STRING <span class="cmt">COMMENT 'Which River Shop service the sample describes (foreign key to service_deployments)'</span>,</span>
+              <span class="l">  `traffic_count` INT <span class="cmt">COMMENT 'Requests served in that second'</span>,</span>
+              <span class="l">  `latency_ms` DOUBLE <span class="cmt">COMMENT 'Mean latency of the requests in that second, in milliseconds; set even when traffic_count is 0'</span>,</span>
+              <span class="l">  `error_count` INT <span class="cmt">COMMENT 'Failed requests in that second; lab 2.2 reads it for web-gateway'</span>,</span>
+              <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '1' SECOND</span>
+              <span class="l">)</span>
+              <span class="l">DISTRIBUTED INTO 1 BUCKETS</span>
+              <span class="l">WITH (</span>
+              <span class="l">  'changelog.mode' = 'append',</span>
+              <span class="l">  'kafka.cleanup-policy' = 'delete',</span>
+              <span class="l">  'kafka.consumer.isolation-level' = 'read-uncommitted',</span>
+              <span class="l">  'kafka.retention.time' = '24 h',</span>
+              <span class="l">  'scan.startup.mode' = 'earliest-offset',</span>
+              <span class="l">  'value.format' = 'avro-registry'</span>
+              <span class="l">);</span>
+            </div>
+          </section>
+          <section class="ddl panel frame" aria-labelledby="t-service_deployments">
+            <header class="ddl-head"><span class="eyebrow">Input</span><h3 id="t-service_deployments">service_deployments</h3></header>
+            <div class="sql">
+              <span class="l">CREATE TABLE IF NOT EXISTS `service_deployments` (</span>
+              <span class="l">  `service_name` STRING <span class="cmt">COMMENT 'Service identifier (primary key)'</span>,</span>
+              <span class="l">  `version` STRING <span class="cmt">COMMENT 'Currently running version (semver)'</span>,</span>
+              <span class="l">  `previous_version` STRING <span class="cmt">COMMENT 'Version running before the current one; null until the first deploy'</span>,</span>
+              <span class="l">  `deployed_at` TIMESTAMP(3) <span class="cmt">COMMENT 'When the current version went live'</span>,</span>
+              <span class="l">  `last_change` STRING <span class="cmt">COMMENT 'INITIAL, DEPLOY or ROLLBACK (SCALE is reserved for a later project)'</span>,</span>
+              <span class="l">  `desired_replicas` INT <span class="cmt">COMMENT 'Desired replica count (equal to ready_replicas in this phase)'</span>,</span>
+              <span class="l">  `ready_replicas` INT <span class="cmt">COMMENT 'Ready replica count (fixed per service in this phase)'</span>,</span>
+              <span class="l">  `tier` STRING <span class="cmt">COMMENT 'CRITICAL or STANDARD'</span>,</span>
+              <span class="l">  `owner_team` STRING <span class="cmt">COMMENT 'Team that owns the service'</span>,</span>
+              <span class="l">  `event_time` TIMESTAMP(3) <span class="cmt">COMMENT 'Emit time of this state record (changes on every re-emit)'</span>,</span>
+              <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND,</span>
+              <span class="l">  PRIMARY KEY (`service_name`) NOT ENFORCED</span>
+              <span class="l">) DISTRIBUTED BY (`service_name`) INTO 1 BUCKETS</span>
+              <span class="l">WITH (</span>
+              <span class="l">  'changelog.mode' = 'upsert',</span>
+              <span class="l">  'kafka.cleanup-policy' = 'delete',</span>
+              <span class="l">  'kafka.consumer.isolation-level' = 'read-uncommitted',</span>
+              <span class="l">  'kafka.retention.time' = '24 h',</span>
+              <span class="l">  'scan.startup.mode' = 'earliest-offset',</span>
+              <span class="l">  'value.format' = 'avro-registry'</span>
+              <span class="l">);</span>
+            </div>
+          </section>
+        </div>
+        <div class="arrow" aria-hidden="true">→</div>
+        <section class="ddl panel frame" aria-labelledby="t-web_gateway_decisions">
+          <header class="ddl-head"><span class="eyebrow">Output</span><h3 id="t-web_gateway_decisions">web_gateway_decisions</h3></header>
+          <div class="sql">
+            <span class="l">CREATE TABLE IF NOT EXISTS `web_gateway_decisions` (</span>
+            <span class="l prog">  `window_end` TIMESTAMP(3) NOT NULL <span class="cmt">COMMENT 'End of the service_error_rate window the decision was made on'</span>,</span>
+            <span class="l prog">  `action` STRING <span class="cmt">COMMENT 'ROLLBACK or OBSERVE; anything else, null included, is an invalid answer'</span>,</span>
+            <span class="l">  `target` STRING <span class="cmt">COMMENT 'Version for a ROLLBACK, otherwise null'</span>,</span>
+            <span class="l">  `reason` STRING <span class="cmt">COMMENT 'The agent explanation, one or two sentences'</span>,</span>
+            <span class="l">  `agent_input` STRING <span class="cmt">COMMENT 'The JSON object the agent was given, as the INSERT passed it to AI_RUN_AGENT'</span>,</span>
+            <span class="l">  `raw_response` STRING <span class="cmt">COMMENT 'The full agent answer, kept for debugging when parsing returns null'</span>,</span>
+            <span class="l">  PRIMARY KEY (`window_end`) NOT ENFORCED</span>
+            <span class="l">)</span>
+            <span class="l">DISTRIBUTED BY (`window_end`) INTO 1 BUCKETS</span>
+            <span class="l">WITH (</span>
+            <span class="l">  'changelog.mode' = 'upsert',</span>
+            <span class="l">  'kafka.cleanup-policy' = 'delete',</span>
+            <span class="l">  'kafka.consumer.isolation-level' = 'read-uncommitted',</span>
+            <span class="l">  'kafka.retention.time' = '24 h',</span>
+            <span class="l">  'scan.startup.mode' = 'earliest-offset',</span>
+            <span class="l">  'value.fields-include' = 'all',</span>
+            <span class="l">  'value.format' = 'avro-registry'</span>
+            <span class="l">);</span>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

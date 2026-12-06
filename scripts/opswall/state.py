@@ -17,15 +17,15 @@ transaction wrote comes again when the statement replays, D-063).
 The four decision tables are upsert tables (D-076), and ``uv run reset`` deletes every
 decision with a tombstone. The consumer hands each tombstone's key to ``delete_decision``,
 ``delete_ticket_decision`` or ``delete_patch_decision``, which forget that decision: a metric
-decision by ``(window_end, service_name)``, a ticket's answer by ``ticket_id``, a finding's
+decision by its service and ``window_end``, a ticket's answer by ``ticket_id``, a finding's
 decision by ``finding_id``. What the decision closed opens again, since the snapshot derives it,
 and the replay's record for the same key counts like a first one. Between two live records for
 one key, the first write time is kept and the newer content wins, as before (D-063).
 
 An agent's answer (a verdict or an action) is kept as it came when it is one of that agent's
-allowed answers, and as ``INVALID`` otherwise, a blank included (D-093): a lab INSERT writes its
-agent's own ``INVALID_CHECK_<AGENT>_OUTPUT`` for a failed call or an answer it can't use, and a
-team's own INSERT may write anything. The page reads every ``INVALID`` as "Invalid".
+allowed answers, and as ``INVALID`` otherwise, a blank or a null included (D-093): a lab INSERT
+writes null for a failed call or an answer that did not parse (D-097), and a team's own INSERT
+may write anything. The page reads every ``INVALID`` as "Invalid".
 
 - The **answer key** is one topic for every use case, ``answer_key`` (D-076), with one record
   per anomaly and nothing for a negative. ``apply_answer_key`` sends each record on by its
@@ -125,7 +125,7 @@ team's own INSERT may write anything. The page reads every ``INVALID`` as "Inval
   agents' two tables, ``web_gateway_decisions`` and ``payments_decisions``, do (D-070, D-073, D-091).
 - Its **runs**: the security agent's, from the ``critical_cves`` record (the finding's
   ``event_time`` if only the decision has come) to the decision: "Patched in 12s", "Dismissed
-  in 8s", "Patch agent unreachable" (``FAILED``, and an ``INVALID`` whose answer is Flink's
+  in 8s", "Patch agent unreachable" (a PATCH with no commit, and an ``INVALID`` whose answer is Flink's
   error for a patch agent it could not reach: a stopped one fails the whole call at its agent
   card, before the model answers, issue 02) or "Invalid answer" (any other ``INVALID``). Open
   ("Working 3s") until 60 s after it started, then "No answer". The external lane's, from the
@@ -134,7 +134,7 @@ team's own INSERT may write anything. The page reads every ``INVALID`` as "Inval
   part of its bar that span covers, the hatch. The row is "Agent on critical CVE" while a run
   of ours is open, and ``openCriticals`` counts their findings. Its
   **medians** are over the critical findings reported in the last 10 minutes that have an
-  answer key: finding -> decision, and finding -> the patch's finish for the ``PATCHED`` ones.
+  answer key: finding -> decision, and finding -> the patch's finish for the patched ones.
   Its list is
   the newest 5 findings and the count of the last 10 minutes; its marks are the findings of the
   last 2 minutes, critical or not.
@@ -218,7 +218,7 @@ RETAIN_MARGIN_SECONDS = 60.0
 
 @dataclass(frozen=True)
 class Trigger:
-    name: str        # as the agents write it in their decisions table's trigger column
+    name: str        # as payments_decisions' trigger column says it (FIXED_TRIGGERS for web-gateway)
     metric: str      # the chart it is drawn on
     direction: str
     source: str      # the ServiceState rows it reads: "health" or "error_rates"
@@ -233,6 +233,8 @@ TRIGGERS = (
     Trigger("TRAFFIC_LOW", "traffic", "down", "health", "traffic_status", "LOW", "traffic low"),
     Trigger("ERROR_RATE_HIGH", "errors", "up", "error_rates", "error_status", "HIGH", "error rate high"),
 )
+# web_gateway_decisions has no trigger column: web-gateway has one trigger (D-094).
+FIXED_TRIGGERS = {"web-gateway": "ERROR_RATE_HIGH"}
 INCIDENT_METRIC = {  # no TRAFFIC_SURGE: surges are retired (D-068)
     "BAD_DEPLOY": "latency",
     "UPSTREAM_DROP": "traffic",
@@ -323,7 +325,6 @@ class DecisionMark:
     trigger: str
     target: str | None
     reason: str | None
-    agent: str           # release_agent (web-gateway) or health_agent (payments), D-072
 
 
 @dataclass
@@ -365,8 +366,7 @@ class Finding:
     expected_action: str | None = None     # answer_key's: PATCH or DISMISS; None when not critical (D-076)
     action: str | None = None              # the security agent's (lab 6.4): PATCH, DISMISS or INVALID
     reason: str | None = None
-    patch_status: str | None = None        # PATCHED, FAILED or N/A, worked out by lab 6.4
-    commit_sha: str | None = None
+    commit_sha: str | None = None          # a PATCH without one failed (D-094)
     patch_started_at: float | None = None  # the patch's start and finish, from the patch agent's reply
     patch_finished_at: float | None = None
     reply: str | None = None               # the patch agent's reply's summary, or FAILED: and why (D-092)
@@ -376,6 +376,15 @@ class Finding:
     @property
     def critical(self) -> bool:
         return self.cvss_score is not None and self.cvss_score >= CRITICAL_CVSS
+
+    @property
+    def patched(self) -> bool:
+        return self.action == PATCH and self.commit_sha is not None
+
+    @property
+    def patch_failed(self) -> bool:
+        """A PATCH that brought no commit back: the patch agent failed or was not reached (D-094)."""
+        return self.action == PATCH and self.commit_sha is None
 
 
 @dataclass(frozen=True)
@@ -481,7 +490,8 @@ class OpsWallState:
             s.health.append(row)
 
     def apply_error_rate(self, record: dict) -> None:
-        """One ``service_error_rate`` row (lab 2.2, D-067): kept like a health row, one per
+        """One ``service_error_rate`` row (lab 2.2, D-067), its ``service_name`` added by the
+        consumer, since the table holds web-gateway alone (D-099): kept like a health row, one per
         window, the newer status winning and the first detection kept."""
         name = record.get("service_name")
         if not name or name not in self._services:
@@ -507,11 +517,12 @@ class OpsWallState:
         """One ``web_gateway_decisions`` or ``payments_decisions`` record: a section 4 agent's
         decision on one window of a metric service (the release agent's on web-gateway, the health
         agent's on payments, D-072), each in its use case's own table (D-091). The two tables have
-        one shape, so both consumer threads call this, and the record's ``service_name`` says
-        which row it is for. Every record here is about a window. The ticket responder writes
-        ``checkout_decisions`` (``apply_ticket_decision``) and the security agent
-        ``code_security_decisions`` (``apply_patch_decision``), one table per use case (D-070, D-073),
-        so nothing here needs telling apart. Until D-073 the responder's decisions came here too,
+        one shape, so both consumer threads call this, and the record's ``service_name``, which
+        the consumer adds from its topic (D-098), says which row it is for. Every record here is
+        about a window. The ticket responder writes ``checkout_decisions``
+        (``apply_ticket_decision``) and the security agent ``code_security_decisions``
+        (``apply_patch_decision``), one table per use case (D-070, D-073), so nothing here needs
+        telling apart. Until D-073 the responder's decisions came here too,
         and this method had to send them on to their tickets (D-068)."""
         name = record.get("service_name")
         if not name or name not in self._services:
@@ -520,11 +531,10 @@ class OpsWallState:
         at = kafka_ts if kafka_ts is not None else we
         if at is None:
             return
-        agent = record.get("agent_name", "")
-        mark = _decision(record, we, at, agent)
+        mark = _decision(record, we, at)
         with self._lock:
             s = self._services[name]
-            # One decision per window, the tables' key (window_end, service_name), D-076: a second
+            # One decision per window, the tables' key (window_end, D-076, D-098): a second
             # record for it replaces the first, whichever agent wrote it. The newer record wins,
             # but the answer keeps the moment it was first written.
             for i, d in enumerate(s.decisions):
@@ -535,11 +545,12 @@ class OpsWallState:
             s.decisions.append(mark)
 
     def delete_decision(self, key: dict) -> None:
-        """A ``web_gateway_decisions`` or ``payments_decisions`` tombstone's key, ``(window_end,
-        service_name)`` (D-076): ``uv run reset`` deleted that window's decision, so the wall
-        forgets it. The block it closed opens again, or goes once its wait is over, and the tile
-        and the medians follow, all derived at snapshot time (D-054). The replay's decision on the window then
-        counts like a first one, written when the replay wrote it."""
+        """A ``web_gateway_decisions`` or ``payments_decisions`` tombstone's key, ``window_end``
+        (D-076), with the ``service_name`` the consumer adds from its topic (D-098): ``uv run
+        reset`` deleted that window's decision, so the wall forgets it. The block it closed opens
+        again, or goes once its wait is over, and the tile and the medians follow, all derived at
+        snapshot time (D-054). The replay's decision on the window then counts like a first one,
+        written when the replay wrote it."""
         name, we = key.get("service_name"), _to_seconds(key.get("window_end"))
         if name not in self._services or we is None:
             return
@@ -718,7 +729,6 @@ class OpsWallState:
                 _fill(finding, record, FINDING_FIELDS)
                 finding.action = _answer(record.get("action"), SECURITY_ACTIONS)
                 finding.reason = record.get("reason")
-                finding.patch_status = record.get("patch_status")
                 finding.commit_sha = record.get("commit_sha")
                 finding.patch_started_at = _to_seconds(record.get("patch_started_at"))
                 finding.patch_finished_at = _to_seconds(record.get("patch_finished_at"))
@@ -729,14 +739,14 @@ class OpsWallState:
     def delete_patch_decision(self, key: dict) -> None:
         """A ``code_security_decisions`` tombstone's key, ``(event_time, finding_id)`` (D-076): ``uv run
         reset`` deleted the security agent's decision, so the finding forgets it and all it
-        brought: the action and reason, the patch's status, commit, times and reply, and when it
+        brought: the action and reason, the patch's commit, times and reply, and when it
         came. The finding keeps its fields, lab 6.1's routing and its answer key. Our run is open
         again and the external bar goes until the replay's decision comes, which counts like a
         first one."""
         with self._lock:
             finding = self._findings.get(key.get("finding_id"))
             if finding is not None:
-                finding.action = finding.reason = finding.patch_status = finding.commit_sha = None
+                finding.action = finding.reason = finding.commit_sha = None
                 finding.patch_started_at = finding.patch_finished_at = finding.reply = None
                 finding.card_failed = False
                 finding.decided_at = None
@@ -946,7 +956,7 @@ def _decision_json(d: DecisionMark, rel) -> dict:
     ``payments_decisions`` record, at its ``window_end``, keyed by it as the table is (one decision
     per window, D-076), with what its tooltip shows."""
     return {"key": f"DEC@{_ms(d.window_end)}", "t": rel(d.window_end), "action": d.action,
-            "target": d.target, "reason": d.reason, "agent": d.agent or None}
+            "target": d.target, "reason": d.reason}
 
 
 def _charts(name: str) -> list[str]:
@@ -1429,10 +1439,9 @@ FINDING_FIELDS = ("repository", "cve_id", "package", "installed_version", "fixed
 SECURITY_ACTION_WORDS = {PATCH: "Patch", DISMISS: "Dismiss", INVALID: "Invalid"}
 DECIDED_WORDS = {PATCH: "Patched", DISMISS: "Dismissed"}  # our closed bar: "Patched in 12s"
 DECIDED_TONES = {PATCH: "good", DISMISS: "muted"}         # and the colour the page draws those words in
-PATCHED, FAILED = "PATCHED", "FAILED"  # lab 6.4's patch_status, besides N/A
 # How Flink's answer starts when it can't fetch the patch agent's card: the whole agent call
-# fails before the model answers, so lab 6.4 writes INVALID_CHECK_SECURITY_AGENT_OUTPUT, an
-# INVALID here (issue 02's step 5, a stopped patch agent).
+# fails before the model answers, so lab 6.4 writes a null action, an INVALID here (issue 02's
+# step 5, a stopped patch agent).
 CARD_FAILED_ANSWER = "Exception while initializing A2A client"
 
 
@@ -1578,10 +1587,10 @@ def _security_tone(run: _Run) -> str | None:
 
 
 def _unreachable(finding: Finding) -> bool:
-    """A PATCH that brought no commit back (FAILED), or an INVALID that is Flink's error for a
+    """A PATCH that brought no commit back, or an INVALID that is Flink's error for a
     patch agent it could not reach, which is what a stopped one gives (the user's decision, the
     code review's S-c1). Our bar reads "Patch agent unreachable", in red, for both."""
-    return finding.patch_status == FAILED or (finding.action == INVALID and finding.card_failed)
+    return finding.patch_failed or (finding.action == INVALID and finding.card_failed)
 
 
 def _hatch(run: _Run) -> tuple[float, float] | None:
@@ -1614,7 +1623,6 @@ def _decision_tip(run: _Run, left: float) -> dict:
         "outcomeText": _outcome_text(run),  # the page writes it as it comes (the code review's M5)
         "reason": f.reason,
         "commit": f.commit_sha,
-        "patchStatus": f.patch_status,
         "unreachable": _unreachable(f),
         "tone": _security_tone(run),  # the colour of the label, so the page tests no action
         "waitFrom": _axis(hatch[0], left) if hatch else None,
@@ -1624,7 +1632,7 @@ def _decision_tip(run: _Run, left: float) -> dict:
 
 def _outcome_text(run: _Run) -> str:
     """What our agent's run came to, as its tooltip says it: the action and the commit, or what
-    a stopped patch agent, an answer with no action, a FAILED patch or no answer at all left."""
+    a stopped patch agent, an answer with no action, a failed patch or no answer at all left."""
     f = run.item
     lost = f.action == INVALID and _unreachable(f)  # a stopped patch agent: Flink's agent card error
     if lost:
@@ -1656,13 +1664,13 @@ def _patch_tip(run: _Run) -> dict:
 def _finding_times(findings: list[Finding], now: float) -> Times:
     """The security row's times for its medians (spec decision 26, D-081), over the critical findings reported
     in the last 10 minutes that have an answer key: finding -> decision, whatever the action and
-    however late, and finding -> the patch's finish, PATCHED only."""
+    however late, and finding -> the patch's finish, patched only."""
     scored = [f for f in findings if f.critical and f.expected_action is not None
               and f.event_time is not None and now - SCANNED_SECONDS <= f.event_time <= now]
     return (
         [f.decided_at - f.event_time for f in scored if f.decided_at is not None],
         [f.patch_finished_at - f.event_time for f in scored
-         if f.patch_status == PATCHED and f.patch_finished_at is not None],
+         if f.patched and f.patch_finished_at is not None],
     )
 
 
@@ -1779,15 +1787,15 @@ def _to_seconds(value) -> float | None:
     return value.timestamp()
 
 
-def _decision(record: dict, window_end: float | None, at: float, agent: str) -> DecisionMark:
+def _decision(record: dict, window_end: float | None, at: float) -> DecisionMark:
+    name = record.get("service_name")
     return DecisionMark(
         at=at,
         window_end=window_end or at,
-        action=_answer(record.get("action"), METRIC_ACTIONS.get(record.get("service_name"), ())),
-        trigger=record.get("trigger") or "",
+        action=_answer(record.get("action"), METRIC_ACTIONS.get(name, ())),
+        trigger=record.get("trigger") or FIXED_TRIGGERS.get(name, ""),
         target=record.get("target"),
         reason=record.get("reason"),
-        agent=agent,
     )
 
 

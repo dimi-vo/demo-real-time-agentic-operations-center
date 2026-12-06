@@ -9,7 +9,7 @@ Section 5 (D-068) runs two classifier lanes (D-089), both in lab 5.1: 5.1.2's IN
 P1 tickets and 5.1.3's the others, each reading support_tickets with its priority filter below the agent's
 LATERAL join, both into ticket_verdicts (their agents are in tests/test_agent_sql.py). Lab 5.2
 routes the verdicts: one EXECUTE STATEMENT SET with two INSERTs on complementary severity
-filters, HIGH and invalid (a classifier's INVALID_CHECK_<AGENT>_OUTPUT, D-093) into ticket_triage
+filters, HIGH and invalid (any other severity, a null one included, D-097) into ticket_triage
 and LOW into ticket_backlog, each naming the sink's columns in order and reading ticket_verdicts
 from the earliest offset. The responder (5.3) reads the HIGH rows of ticket_triage.
 
@@ -61,8 +61,9 @@ SERVICE_HEALTH_COLUMNS = (
 )  # fmt: skip
 
 # D-067, in the order of sql/web-gateway/01_create_table_service_error_rate.sql.
+# No service_name: every row is web-gateway's (D-099).
 SERVICE_ERROR_RATE_COLUMNS = (
-    "service_name", "window_start", "window_end",
+    "window_start", "window_end",
     "traffic_count", "error_count", "error_rate", "error_status",
     "version", "previous_version", "last_change", "seconds_since_deploy",
     "detected_at",
@@ -341,7 +342,7 @@ CLASSIFIER_FILES = {
 ROUTER_FILE = "08_insert_ticket_triage_and_backlog.sql"
 RESPONDER_FILE = "11_insert_checkout_decisions.sql"
 # Each router leg: its target and its filter, in the file's order (D-089 decision 6).
-ROUTER_LEGS = (("ticket_triage", "`severity` <> 'LOW'"), ("ticket_backlog", "`severity` = 'LOW'"))
+ROUTER_LEGS = (("ticket_triage", "`severity` IS DISTINCT FROM 'LOW'"), ("ticket_backlog", "`severity` = 'LOW'"))
 
 
 @pytest.mark.parametrize("name", CLASSIFIER_FILES)
@@ -380,14 +381,16 @@ def test_the_router_is_one_statement_set_of_two_inserts():
 
 
 def test_the_router_legs_read_ticket_verdicts_with_complementary_filters():
-    """HIGH and invalid to ticket_triage, LOW to ticket_backlog: severity is NOT NULL, so every
-    verdict lands in exactly one queue. Each leg reads ticket_verdicts from the earliest offset
-    (D-071), with no join and no other condition, and calls no agent."""
+    """HIGH and invalid to ticket_triage, LOW to ticket_backlog. severity is null for a failed call
+    (D-097), and IS DISTINCT FROM 'LOW' is true for a null, where <> 'LOW' would be null, so the two
+    conditions stay complementary and every verdict lands in exactly one queue. Each leg reads
+    ticket_verdicts from the earliest offset (D-071), with no join and no other condition, and
+    calls no agent."""
     for leg, (_, condition) in zip(_router_legs(), ROUTER_LEGS, strict=True):
         assert leg.endswith(f" FROM `ticket_verdicts` {EARLIEST} WHERE {condition};"), leg
         assert leg.count(" WHERE ") == 1 and "JOIN" not in leg and "AI_RUN_AGENT" not in leg
     line = re.search(r"^\s+`severity` (.+)$", _read("01_create_table_ticket_verdicts.sql"), re.MULTILINE).group(1)
-    assert line.startswith("STRING NOT NULL ")
+    assert line.startswith("STRING COMMENT ")
 
 
 def _declared(name: str) -> list[str]:
@@ -413,7 +416,8 @@ def test_the_router_header_says_why_it_exists_and_how_to_start_clean():
         "one model call per ticket",
         "exactly one target table",
         "never reuses a LATERAL TABLE sub-plan",
-        "An invalid verdict, a classifier's INVALID_CHECK_..._OUTPUT value (D-093), goes to triage to fail safe",
+        "An invalid verdict, any severity but HIGH or LOW, goes to triage to fail safe",
+        "IS DISTINCT FROM 'LOW', which a null is",
         "the repo's first statement set",
         "every verdict lands in exactly one queue",
         "from the earliest offset (D-071)",

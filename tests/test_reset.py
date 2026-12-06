@@ -222,7 +222,7 @@ def test_matches_every_statement_that_names_a_lab_object(sql):
         # The platform team's DDL names agents in COMMENT clauses (04_create_table_web_gateway_decisions.sql):
         # deleting its CREATE TABLE statement would take a Terraform resource away (D-050).
         "CREATE TABLE IF NOT EXISTS `web_gateway_decisions` (\n"
-        "  `agent_name` STRING NOT NULL COMMENT 'release_agent, never health_agent',\n"
+        "  `action` STRING NOT NULL COMMENT 'release_agent, never health_agent',\n"
         "  `reason` STRING COMMENT 'The agent''s explanation, never the ticket_responder''s'\n"
         ") COMMENT 'written by security_agent too';",
     ],

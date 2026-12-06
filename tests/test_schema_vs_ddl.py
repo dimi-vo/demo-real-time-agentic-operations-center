@@ -215,8 +215,9 @@ def test_every_cve_column_has_a_comment():
 # D-076, the scoring spec's decision 5: each decisions table is keyed by its leading columns.
 # Confluent Cloud wants the key columns first, so no column moved and no lab changed.
 DECISION_KEYS = {
-    "web_gateway_decisions": ["window_end", "service_name"],  # one agent per service (D-072)
-    "payments_decisions": ["window_end", "service_name"],
+    # One service per table, decided by one agent (D-072), so the window is the key (D-098).
+    "web_gateway_decisions": ["window_end"],
+    "payments_decisions": ["window_end"],
     "checkout_decisions": ["event_time", "ticket_id"],
     "code_security_decisions": ["event_time", "finding_id"],
 }
@@ -266,15 +267,17 @@ def test_a_section_4_decisions_table_takes_service_healths_options_with_its_key(
     assert options(sql) == options((ROOT / "sql/payments/01_create_table_service_health.sql").read_text())
 
 
-def test_the_two_section_4_decisions_tables_are_one_ddl_but_their_names_and_comments():
-    # D-091 split one table in two, schema, key and options unchanged, so the readers that take
-    # both, the progress INSERT among them, read one shape.
+def test_the_two_section_4_decisions_tables_are_one_ddl_but_their_names_comments_and_trigger():
+    # D-091 split one table in two, schema, key and options unchanged. D-094 took the trigger out
+    # of web-gateway's, whose one trigger is ERROR_RATE_HIGH, and agent_name out of both.
     def shape(table):
         sql = _sql(f"*_create_table_{table}.sql")
         sql = sql[re.search(r"^CREATE TABLE ", sql, re.MULTILINE).start() :]
         return re.sub(r" COMMENT '(?:[^']|'')*'", "", sql.replace(f"`{table}`", "`table`"))
 
-    assert shape("web_gateway_decisions") == shape("payments_decisions")
+    payments = shape("payments_decisions")
+    assert "`agent_name`" not in payments
+    assert shape("web_gateway_decisions") == payments.replace("  `trigger` STRING NOT NULL,\n", "")
 
 
 TICKET_COLUMNS = [
@@ -325,26 +328,19 @@ def test_the_ticket_output_tables_take_support_tickets_options(table):
     assert _without_the_key(tail(f"*_create_table_{table}.sql"), table) == tail("source_support_tickets.sql")
 
 
-# What either classifier lane writes for a failed call or an answer it can't use (D-093).
-CLASSIFIER_INVALID_VALUES = (
-    "INVALID_CHECK_P1_TICKET_CLASSIFIER_OUTPUT",
-    "INVALID_CHECK_NON_P1_TICKET_CLASSIFIER_OUTPUT",
-)
-
-
 @pytest.mark.parametrize(
-    ("table", "values"),
+    ("table", "nullable", "values"),
     [
-        # D-093: each lane's own invalid value
-        ("ticket_verdicts", ("HIGH", "LOW", *CLASSIFIER_INVALID_VALUES)),
-        ("ticket_triage", ("HIGH", *CLASSIFIER_INVALID_VALUES)),  # the router's other leg takes LOW (D-089)
-        ("ticket_backlog", ("LOW",)),
+        # D-097: a failed call writes a null verdict, an invalid one, which the router sends to triage
+        ("ticket_verdicts", True, ("HIGH", "LOW", "null")),
+        ("ticket_triage", True, ("HIGH", "null")),  # the router's other leg takes LOW (D-089)
+        ("ticket_backlog", False, ("LOW",)),
     ],
 )
-def test_the_verdict_is_never_null_and_names_the_values_its_table_holds(table, values):
+def test_the_verdict_names_the_values_its_table_holds_and_only_the_backlogs_is_never_null(table, nullable, values):
     sql = _sql(f"*_create_table_{table}.sql")
     line = re.search(r"^\s+`severity` (.+)$", sql, re.MULTILINE).group(1)
-    assert line.startswith("STRING NOT NULL COMMENT ")
+    assert line.startswith("STRING COMMENT " if nullable else "STRING NOT NULL COMMENT ")
     for value in values:
         assert value in line, value
 
@@ -370,9 +366,9 @@ def _not_null_columns(sql: str) -> list[str]:
 
 def test_checkout_decisions_carries_the_ticket_then_the_decision():
     # D-073: lab 5.3's own table. The ticket's time, id, source and subject, typed as
-    # ticket_triage has them, then the responder's decision, which is never null. A ticket has
-    # no window, agent, trigger or target, and service_name and priority never change. D-093:
-    # agent_input, what the responder was given, nullable, just before raw_response.
+    # ticket_triage has them, then the responder's decision, null for a failed call (D-097). A
+    # ticket has no window, agent, trigger or target, and service_name and priority never change.
+    # D-093: agent_input, what the responder was given, nullable, just before raw_response.
     sql = (ROOT / "sql/checkout/10_create_table_checkout_decisions.sql").read_text()
     columns = _ddl_columns(sql)
     assert list(columns.items()) == [
@@ -388,7 +384,7 @@ def test_checkout_decisions_carries_the_ticket_then_the_decision():
     triage = _ddl_columns((ROOT / "sql/checkout/06_create_table_ticket_triage.sql").read_text())
     for column in ("event_time", "ticket_id", "source", "subject"):
         assert columns[column] == triage[column], column
-    assert _not_null_columns(sql) == ["action"]
+    assert _not_null_columns(sql) == []
     body = sql[sql.index("CREATE TABLE") :]
     lines = [ln for ln in body.splitlines() if _COLUMN.match(ln)]
     assert lines and all(" COMMENT '" in ln and ln.count("'") == 2 for ln in lines)
@@ -422,32 +418,24 @@ def test_code_security_decisions_carries_the_finding_then_the_decision_then_the_
         ("cvss_score", "double"),
         ("action", "string"),
         ("reason", "string"),
-        ("patch_status", "string"),
-        ("commit_sha", "string"),
+        ("commit_sha", "string"),  # D-094: a PATCH without one failed, no patch_status column
         ("patch_started_at", "local-timestamp-millis"),
         ("patch_finished_at", "local-timestamp-millis"),
         ("agent_input", "string"),  # D-093: what the security agent was given
         ("raw_response", "string"),
     ]
-    # Lab 6.4 always writes an action and a patch status; everything it parses can be null, and so
+    # Everything lab 6.4 parses can be null, the action of a failed call included (D-097), and so
     # can agent_input, which a team's own INSERT may leave null (D-093).
-    assert _not_null_columns(sql) == ["action", "patch_status"]
+    assert _not_null_columns(sql) == []
     for column in ("patch_started_at", "patch_finished_at"):
         assert re.search(rf"^\s+`{column}` TIMESTAMP\(3\) COMMENT ", sql, re.MULTILINE), column
 
 
-@pytest.mark.parametrize(
-    ("column", "values"),
-    [
-        ("action", ("PATCH", "DISMISS", "INVALID_CHECK_SECURITY_AGENT_OUTPUT")),  # D-093
-        ("patch_status", ("PATCHED", "FAILED", "N/A")),
-    ],
-)
-def test_the_decision_and_the_patch_status_name_their_three_values(column, values):
+def test_the_decision_names_its_two_values_and_may_be_null():
     sql = (ROOT / "sql/code-security/08_create_table_code_security_decisions.sql").read_text()
-    line = re.search(rf"^\s+`{column}` (.+)$", sql, re.MULTILINE).group(1)
-    assert line.startswith("STRING NOT NULL COMMENT ")
-    for value in values:
+    line = re.search(r"^\s+`action` (.+)$", sql, re.MULTILINE).group(1)
+    assert line.startswith("STRING COMMENT ")  # null for a failed call (D-097)
+    for value in ("PATCH", "DISMISS", "null"):
         assert value in line, value
 
 
