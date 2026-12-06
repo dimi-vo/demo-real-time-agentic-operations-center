@@ -122,8 +122,17 @@ body {
 }
 .title { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .top .logo { width: calc(28px * var(--fs)); height: calc(28px * var(--fs)); flex: none; }
-.top h1 { margin: 0; font-size: calc(22px * var(--fs)); font-weight: 600; letter-spacing: -0.01em; }
-.top h1 .acro { color: var(--accent); }                 /* the capitals spell R-TACO */
+/* The heading, a lockup (D-105): the name, R-TACO, set big, its hyphen amber; a rule; and what it
+   stands for as a two-line caption in spaced capitals, the initials brighter. */
+.top h1 { margin: 0; display: flex; align-items: center; gap: calc(12px * var(--fs)); }
+.top h1 .name { font-size: calc(27px * var(--fs)); font-weight: 700; letter-spacing: 0.01em; line-height: 1; }
+.top h1 .dash { color: var(--accent); }
+.top h1 .rule { width: 1px; align-self: stretch; background: var(--line-strong); }
+.top h1 .expansion {
+  font-family: var(--mono); font-size: calc(10px * var(--fs)); font-weight: 500; line-height: 1.4;
+  letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-3);
+}
+.top h1 .acro { color: var(--text); font-weight: 700; }
 
 .clock { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; }
 .updated { font-family: var(--mono); font-size: calc(13px * var(--fs)); color: var(--text-2); white-space: nowrap; }

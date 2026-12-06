@@ -25,6 +25,7 @@
   --raised: #15181D;      /* a card while hovered */
   --hairline: #1E2228;    /* panel borders, the header rule */
   --line: #2A2F37;
+  --line-strong: #3A404A; /* the rule in the header's lockup, as the wall's */
   --text: #ECEDEE;
   --text-2: #8B919B;      /* labels, the COMMENT strings */
   --text-3: #7A808A;
@@ -51,6 +52,7 @@
   --raised: #EDEFF2;
   --hairline: #E2E5E9;
   --line: #D3D7DD;
+  --line-strong: #BCC2CA;
   --text: #15171B;
   --text-2: #5A616C;
   --text-3: #6B727C;
@@ -85,9 +87,18 @@ a { color: inherit; }
   padding-bottom: 20px; border-bottom: 1px solid var(--hairline);
 }
 .top .logo { width: 28px; height: 28px; flex: none; }
-.top h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
-.top h1 a { text-decoration: none; }
-.top h1 .acro { color: var(--accent); }  /* the capitals spell R-TACO */
+/* The heading, the wall's lockup (D-105): the name, R-TACO, set big, its hyphen amber; a rule; and
+   what it stands for as a two-line caption in spaced capitals, the initials brighter. */
+.top h1 { margin: 0; }
+.top h1 a { display: flex; align-items: center; gap: 12px; text-decoration: none; }
+.top h1 .name { font-size: 27px; font-weight: 700; letter-spacing: 0.01em; line-height: 1; }
+.top h1 .dash { color: var(--accent); }
+.top h1 .rule { width: 1px; align-self: stretch; background: var(--line-strong); }
+.top h1 .expansion {
+  font-family: var(--mono); font-size: 10px; font-weight: 500; line-height: 1.4;
+  letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-3);
+}
+.top h1 .acro { color: var(--text); font-weight: 700; }
 /* The header's link to the hints, at the right: an amber pill, as the wall's Exercises link. The pill
    keeps the bright amber in both themes, its text dark; a hover moves it toward the text colour. */
 .top .nav-link {

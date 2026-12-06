@@ -6959,3 +6959,20 @@ it on their own wall during the hackathon, and no one else to be able to.
 drawing: `docs/data-flow.html` is in the repo (and on its GitHub Pages), and anyone with the code
 can edit the check out.
 Amends D-090.
+
+### D-105 · DECISION · The heading is an R-TACO lockup; the wall's tab reads "R-Taco"
+**What.** D-103 titled the wall and the team pages "Real Time Agentic Center of Operations" with
+its capitals in `--accent`. The name itself, R-Taco, showed nowhere on the page, and amber capitals
+alone undersold the acronym.
+**Choice.** The user's, from four prototyped headings (a lockup, the name folding into R-TACO,
+split-flap tiles, a console prompt; the throwaway branch `prototype/r-taco-wordmark`): the
+**lockup**. **R-TACO** set big (27 px, bold), its hyphen in `--accent`; a 1 px rule in
+`--line-strong`; then what it stands for as a two-line caption, "Real Time Agentic / Center of
+Operations", in Geist Mono capitals spaced 0.16 em, `--text-3`, the initials in `--text`.
+- The same on the wall (`opswall.css`, scaled by `--fs`) and on every team page (`site.css`, which
+  takes the wall's `--line-strong`). The heading's accessible name stays "R-Taco: Real Time Agentic
+  Center of Operations".
+- The wall's tab reads "R-Taco" (was "Ops wall — R-Taco"). The site's tabs are unchanged.
+**Impact.** `scripts/opswall/static/index.html`, `opswall.css`; `site/*.html`, `site/site.css`.
+No Terraform.
+Amends D-103.
