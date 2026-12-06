@@ -58,4 +58,3 @@ WITH (
   'scan.startup.mode' = 'earliest-offset',
   'value.format' = 'avro-registry'
 );
-

@@ -26,6 +26,6 @@ SELECT
   window_end,
   LISTAGG(`message`, ' | ') AS log_lines
 FROM TABLE(
-  TUMBLE(TABLE `web_gateway_logs` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */, DESCRIPTOR(event_time), INTERVAL '10' SECOND)
+  TUMBLE(TABLE `web_gateway_logs`, DESCRIPTOR(event_time), INTERVAL '10' SECOND)
 )
 GROUP BY window_start, window_end;
