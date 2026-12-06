@@ -634,7 +634,8 @@ def test_the_totals_medians_pool_every_use_cases_times():
     _story(st, "B", NOW - 200, verdict="HIGH", verdict_after=6, answer_after=90)
     assert _medians(st, "checkout")["medianTimeToDetect"] == pytest.approx(5.0)
     assert {k: _score(st)["total"][k] for k in MEDIAN_KEYS} == {
-        "medianTimeToDetect": pytest.approx(6.0), "medianTimeToRemediate": pytest.approx(24.0),  # of 16, 4, 6 and 24, 10, 90
+        # of 16, 4, 6 and 24, 10, 90
+        "medianTimeToDetect": pytest.approx(6.0), "medianTimeToRemediate": pytest.approx(24.0),
         "medianTimeToDetectText": "6s", "medianTimeToRemediateText": "24s",
     }
 

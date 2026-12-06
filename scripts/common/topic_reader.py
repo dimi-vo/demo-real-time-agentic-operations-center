@@ -25,6 +25,8 @@ from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Any
 
+from scripts.common.tls import tls_conf
+
 # The field `read_topic(..., timestamps=True)` adds to each record: its Kafka timestamp. Not a
 # column; `evaluate` times the ticket agents' hops with it (D-068).
 KAFKA_TIMESTAMP = "kafka_timestamp"
@@ -54,6 +56,7 @@ def schema_registry(card: dict[str, str]):
         {
             "url": _need(card, "AIOPS_SCHEMA_REGISTRY_URL"),
             "basic.auth.user.info": f"{_need(card, 'AIOPS_SR_API_KEY')}:{_need(card, 'AIOPS_SR_API_SECRET')}",
+            **tls_conf(),
         }
     )
 
@@ -112,6 +115,7 @@ def read_topic(
             "sasl.mechanisms": "PLAIN",
             "sasl.username": _need(card, "AIOPS_KAFKA_API_KEY"),
             "sasl.password": _need(card, "AIOPS_KAFKA_API_SECRET"),
+            **tls_conf(),
             "group.id": f"aiops-reader-{uuid.uuid4().hex[:12]}",
             "enable.auto.commit": False,
             "enable.partition.eof": True,

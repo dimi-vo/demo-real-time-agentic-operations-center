@@ -61,6 +61,7 @@ from confluent_kafka.schema_registry import SchemaRegistryClient
 from confluent_kafka.schema_registry.avro import AvroDeserializer
 from confluent_kafka.serialization import MessageField, SerializationContext
 
+from scripts.common.tls import tls_conf
 from scripts.common.topic_reader import decode_key
 from scripts.common.topics import HACKATHON_READY_TOPIC, INTERMEDIATE_TOPICS
 from scripts.opswall.setup_check import SetupCheckState
@@ -125,6 +126,7 @@ def _schema_registry(card: dict[str, str]) -> SchemaRegistryClient:
         {
             "url": _need(card, "AIOPS_SCHEMA_REGISTRY_URL"),
             "basic.auth.user.info": (f"{_need(card, 'AIOPS_SR_API_KEY')}:{_need(card, 'AIOPS_SR_API_SECRET')}"),
+            **tls_conf(),
         }
     )
 
@@ -138,6 +140,7 @@ def _build_consumer(card: dict[str, str], topic: str) -> Consumer:
             "sasl.mechanisms": "PLAIN",
             "sasl.username": _need(card, "AIOPS_KAFKA_API_KEY"),
             "sasl.password": _need(card, "AIOPS_KAFKA_API_SECRET"),
+            **tls_conf(),
             "group.id": f"ops-wall-{topic}-{uuid.uuid4().hex[:8]}",
             "enable.auto.commit": False,
             "auto.offset.reset": "latest",  # overridden by explicit assignment below

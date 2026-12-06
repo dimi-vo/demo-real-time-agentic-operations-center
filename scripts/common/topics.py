@@ -18,6 +18,9 @@ import time
 import uuid
 from collections.abc import Collection
 
+from scripts.common.tls import tls_conf
+from scripts.common.topic_reader import decode_key, schema_registry
+
 # The five topics the generator writes to (checkout's tickets since D-068, the scanner's
 # findings since D-070, and answer_key, the one answer key for every use case since D-076, which
 # replaced service_incidents, ticket_answer_key and cve_answer_key), and the eleven the labs'
@@ -97,6 +100,7 @@ def _kafka_config(card: dict) -> dict:
         "sasl.mechanisms": "PLAIN",
         "sasl.username": card["AIOPS_KAFKA_API_KEY"],
         "sasl.password": card["AIOPS_KAFKA_API_SECRET"],
+        **tls_conf(),
     }
 
 

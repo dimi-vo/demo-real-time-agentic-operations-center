@@ -33,6 +33,7 @@ from confluent_kafka.serialization import MessageField, SerializationContext
 from opsgen.findings import NewFinding
 from opsgen.sinks import format_event
 from opsgen.tickets import NewTicket
+from scripts.common.tls import tls_conf
 
 METRICS_TOPIC = "service_metrics"
 DEPLOYMENTS_TOPIC = "service_deployments"
@@ -67,6 +68,7 @@ class KafkaSink:
             {
                 "url": need("AIOPS_SCHEMA_REGISTRY_URL"),
                 "basic.auth.user.info": f"{need('AIOPS_SR_API_KEY')}:{need('AIOPS_SR_API_SECRET')}",
+                **tls_conf(),
             }
         )
         self._serializer = AvroSerializer(
@@ -79,6 +81,7 @@ class KafkaSink:
                 "sasl.mechanisms": "PLAIN",
                 "sasl.username": need("AIOPS_KAFKA_API_KEY"),
                 "sasl.password": need("AIOPS_KAFKA_API_SECRET"),
+                **tls_conf(),
             }
         )
         self._value_ctx = {topic: SerializationContext(topic, MessageField.VALUE) for topic in VALUE_TOPICS}
