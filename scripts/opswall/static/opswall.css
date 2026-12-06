@@ -123,6 +123,7 @@ body {
 .title { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .top .logo { width: calc(28px * var(--fs)); height: calc(28px * var(--fs)); flex: none; }
 .top h1 { margin: 0; font-size: calc(22px * var(--fs)); font-weight: 600; letter-spacing: -0.01em; }
+.top h1 .acro { color: var(--accent); }                 /* the capitals spell R-TACO */
 
 .clock { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; }
 .updated { font-family: var(--mono); font-size: calc(13px * var(--fs)); color: var(--text-2); white-space: nowrap; }

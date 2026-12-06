@@ -70,7 +70,7 @@ run "the_workshop_is_built_in_the_developers_environment" {
       length(output.flink_statements) == 15 &&
       alltrue([
         for s in values(output.flink_statements) :
-        s.catalog == confluent_environment.main.display_name && s.database == "RIVER-OOPS-DEMO-CLUSTER"
+        s.catalog == confluent_environment.main.display_name && s.database == "R-TACO-DEMO-CLUSTER"
       ])
     )
     error_message = "the developer's stack must pass through the workshop's 15 statements (no intermediate tables by default, D-090), each in the developer's own environment and its cluster"

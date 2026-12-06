@@ -59,7 +59,7 @@ def test_data_flow_serves_the_diagram_with_no_cache(client):
     assert r.headers["content-type"].startswith("text/html")
     assert "no-store" in r.headers["cache-control"]
     assert r.text == DATA_FLOW.read_text(encoding="utf-8")
-    assert "River Shop · data flow" in r.text
+    assert "R-Taco · data flow" in r.text
 
 
 def test_static_assets_served_no_store(client):

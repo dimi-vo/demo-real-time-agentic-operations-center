@@ -184,7 +184,7 @@ TEMPLATES: tuple[Template, ...] = (
     _low(
         "P1",
         "Logo looks blurry on the checkout page",
-        "On {browser} the River Shop logo at the top of checkout looks blurry and slightly "
+        "On {browser} the R-Taco logo at the top of checkout looks blurry and slightly "
         "stretched. Not a big deal, but it looks unprofessional.",
     ),
     _low(
@@ -341,7 +341,7 @@ TEMPLATES: tuple[Template, ...] = (
     _low(
         "P3",
         "How do I use a gift card?",
-        "I got a River Shop gift card for my birthday. Where do I enter it at checkout?",
+        "I got an R-Taco gift card for my birthday. Where do I enter it at checkout?",
     ),
     _low(
         "P3",
@@ -371,7 +371,7 @@ POOLS: dict[str, tuple[str, ...]] = {
     "card_brand": ("Visa", "Mastercard", "American Express"),
     "error_code": ("E1042", "E2210", "E3307", "E4019", "E5003", "E6120"),
     "count": ("30", "45", "60", "80", "120"),
-    "discount_code": ("SPRING10", "WELCOME15", "RIVER20", "FREESHIP"),
+    "discount_code": ("SPRING10", "WELCOME15", "TACO20", "FREESHIP"),
     "product": ("rain jacket", "trail shoes", "dry bag", "kayak paddle", "camping stove", "head torch"),
     "country": ("Austria", "Belgium", "Denmark", "Ireland", "Portugal"),
     "browser": ("Safari on an iPhone", "Firefox", "Chrome on Android", "Edge"),

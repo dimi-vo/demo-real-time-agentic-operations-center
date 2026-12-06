@@ -37,7 +37,7 @@ offline-testable generator independent of the Confluent tooling.
 short and unambiguous.
 **Impact.** `ops-sim = opsgen.cli:main`; tests live in `opsgen/tests/`.
 
-### D-003 · DECISION · Resource naming prefix `RIVER-OOPS-DEMO` (confirmed at Break 0)
+### D-003 · DECISION · Resource naming prefix `RIVER-OOPS-DEMO` (confirmed at Break 0; superseded by D-103)
 **What.** The fixed names the platform team gives the cluster and Flink pool, which
 the deploy finds by name (reference: `RIVER-RACING-DEMO-CLUSTER` / `-pool`).
 **Options.** `RIVER-SHOP-DEMO`, `RIVERSHOP-DEMO`, `AIOPS-DEMO`, `RIVER-OOPS-DEMO`.
@@ -53,6 +53,7 @@ narrative while keeping the brief's "River Shop" store.
 and the card; "River Shop" appears in the generator data and all attendee-facing
 prose. If you actually want the store renamed to "River Oops" too, say so and I'll
 change the narrative.
+**Superseded by D-103:** the brand is R-Taco, and the prefix is `R-TACO-DEMO`.
 
 ### D-004 · DECISION · CSP Hosted model default `anthropic.claude-haiku-4-5` (confirmed at Break 0)
 **What.** Default model behind `llm_textgen_model`.
@@ -6914,3 +6915,24 @@ join runs and emits one row per breach with `log_lines` filled; `LISTAGG(message
 a tumbling window is accepted as written; the release agent's new prompt and examples behave.
 Amends D-067, D-072, D-082 and D-100 (the
 web-gateway page).
+
+### D-103 · DECISION · The brand is R-Taco: Real Time Agentic Center of Operations
+**What.** The repo used two names: "River Shop", the store in the narrative, the agents' prompts
+and the generator's data, and `RIVER-OOPS-DEMO`, the prefix of the cluster and pool names
+(D-003). The wall and the team pages were titled "Real Time Agentic Operations Center".
+**Choice.** The user's: both names go; the brand is **R-Taco**, Real Time Agentic Center of
+Operations.
+- "River Shop" becomes "R-Taco" in every prompt (`sql/`, `statements.tf`,
+  `all-sql-statements.txt`), column comment, the generator's tickets (an R-Taco gift card, the
+  discount code `TACO20` for `RIVER20`), docstrings, the site's copy and the data-flow and
+  insert-progress pages (and their generators in `.scratch/`).
+- The prefix becomes `R-TACO-DEMO`: `R-TACO-DEMO-CLUSTER`, `R-TACO-DEMO-pool`,
+  `R-TACO-DEMO-<team>-pool`, the key names in `provision.py`; the example environments are
+  `r-taco-demo` and `r-taco-workshop`.
+- The wall and every team page are titled "Real Time Agentic Center of Operations", its capitals
+  (R, T, A, C, O) in `--accent`, so the acronym reads; the heading's accessible name is "R-Taco:
+  Real Time Agentic Center of Operations". The tabs read "Ops wall — R-Taco",
+  "R-Taco — Real Time Agentic Center of Operations" and "<page> — R-Taco".
+**Impact.** Earlier entries and `checkpoints/` keep the old names as history. Re-apply Terraform:
+the cluster and the pools take the new names, and the agents' prompts change.
+Supersedes D-003.

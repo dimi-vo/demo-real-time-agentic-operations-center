@@ -45,7 +45,7 @@ mock_provider "time" {}
 variables {
   confluent_cloud_api_key    = "mock-key"
   confluent_cloud_api_secret = "mock-secret"
-  environment_name           = "river-oops-demo"
+  environment_name           = "r-taco-demo"
   presenter_email            = "presenter@example.com"
   patch_agent_url            = "https://patch-agent.example.com"
 }
@@ -53,14 +53,14 @@ variables {
 # Named as given, with no suffix, and the presenter's own user bound to it directly.
 run "the_environment_is_named_as_given_and_bound_to_the_presenter" {
   assert {
-    condition     = module.demo.environment_name == "river-oops-demo"
+    condition     = module.demo.environment_name == "r-taco-demo"
     error_message = "the environment should be named var.environment_name as-is"
   }
 
   assert {
     condition = (
       module.demo.environment_id == "env-demo01" &&
-      can(regex("uv run deploy --environment river-oops-demo\n", output.demo)) &&
+      can(regex("uv run deploy --environment r-taco-demo\n", output.demo)) &&
       can(regex("https://patch-agent.example.com", output.demo))
     )
     error_message = "the demo output must give the environment, the patch agent's endpoint and the presenter's deploy command"
@@ -87,7 +87,7 @@ run "the_labs_statements_always_run" {
   assert {
     condition = alltrue([
       for s in values(module.demo.flink_statements) :
-      s.principal == "u-abc123" && s.catalog == "river-oops-demo" && s.database == "RIVER-OOPS-DEMO-CLUSTER"
+      s.principal == "u-abc123" && s.catalog == "r-taco-demo" && s.database == "R-TACO-DEMO-CLUSTER"
     ])
     error_message = "every statement must run as the key's owner in the demo environment and its cluster"
   }
@@ -140,7 +140,7 @@ run "environment_name_must_be_a_display_name" {
   command = plan
 
   variables {
-    environment_name = "river oops demo"
+    environment_name = "r taco demo"
   }
 
   expect_failures = [var.environment_name]

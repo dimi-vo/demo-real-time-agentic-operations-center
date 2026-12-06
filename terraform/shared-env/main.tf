@@ -5,7 +5,7 @@
 # tables, progress and the setup check's), the model, the INSERT that keeps the running score
 # in progress (D-076), and the Real-Time Context Engine on code_security_decisions. Never the
 # labs' statements, which participants write, lab 6.2's connection to a patch agent included
-# (D-085). Beside the platform pool, each team gets its own pool, RIVER-OOPS-DEMO-<team>-pool,
+# (D-085). Beside the platform pool, each team gets its own pool, R-TACO-DEMO-<team>-pool,
 # for its own statements, and every participant gets EnvironmentAdmin on the environment.
 #
 # The per-developer root (../per-developer) gives each person their own environment, named after
@@ -87,7 +87,7 @@ module "workshop_stack" {
 resource "confluent_flink_compute_pool" "team" {
   for_each = toset(var.teams)
 
-  display_name = "RIVER-OOPS-DEMO-${each.key}-pool"
+  display_name = "R-TACO-DEMO-${each.key}-pool"
   cloud        = "AWS"
   region       = var.region
   max_cfu      = var.flink_max_cfu

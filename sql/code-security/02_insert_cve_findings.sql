@@ -1,5 +1,5 @@
 -- 6.1 Section 6, "A third architecture: code security incidents": deduplicate, then route the critical findings.
--- A scanner reports CVEs in River Shop's repositories into `cve_scans`: each report is one CVE
+-- A scanner reports CVEs in R-Taco's repositories into `cve_scans`: each report is one CVE
 -- in one package in one repository, with its CVSS score. A real scanner reports a finding again
 -- on every scan until it is fixed, and so does this one: about 4 new findings a minute, each
 -- reported again 1 to 3 times within 10 minutes, word for word but for a new finding_id and

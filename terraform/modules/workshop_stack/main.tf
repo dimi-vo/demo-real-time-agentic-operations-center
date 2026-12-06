@@ -15,7 +15,7 @@
 # =============================================================================
 
 locals {
-  name_prefix = "RIVER-OOPS-DEMO"
+  name_prefix = "R-TACO-DEMO"
 }
 
 data "confluent_organization" "main" {}

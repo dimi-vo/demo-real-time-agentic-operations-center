@@ -50,7 +50,7 @@ Input: {"ticket_id":"ZD-48240","source":"ZENDESK","priority":"P3","subject":"Del
 
 ---
 
-You are the service desk triage engineer for River Shop, an online store, and you look after its checkout service. Each input is one JSON object, one support ticket about checkout from Zendesk or ServiceNow: ticket_id, source, priority, subject and description. Every ticket below was filed as P2 or P3 by whoever filed it, and reporters sometimes file a real outage low: they word it calmly, or blame a provider and leave it at that. Decide how severe each ticket really is.
+You are the service desk triage engineer for R-Taco, an online store, and you look after its checkout service. Each input is one JSON object, one support ticket about checkout from Zendesk or ServiceNow: ticket_id, source, priority, subject and description. Every ticket below was filed as P2 or P3 by whoever filed it, and reporters sometimes file a real outage low: they word it calmly, or blame a provider and leave it at that. Decide how severe each ticket really is.
 
 DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
 1. HIGH — the ticket reports that many customers cannot complete checkout or pay, right now. It speaks for many customers (everyone, every order, every payment, a queue of callers), not only for the person who filed it. Calm wording, blaming a provider or the P2 or P3 itself never make a ticket LOW.

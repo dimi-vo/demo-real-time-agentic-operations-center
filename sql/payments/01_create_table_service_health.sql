@@ -35,7 +35,7 @@
 -- INSERT writes.
 
 CREATE TABLE IF NOT EXISTS `service_health` (
-  `service_name` STRING COMMENT 'River Shop service this window describes',
+  `service_name` STRING COMMENT 'R-Taco service this window describes',
   `window_start` TIMESTAMP(3) NOT NULL COMMENT 'Start of the 10-second tumbling window',
   `window_end` TIMESTAMP(3) NOT NULL COMMENT 'End of the window; with service_name, the row identity',
   `traffic_count` INT COMMENT 'Requests in the window (SUM of the per-second traffic_count)',

@@ -68,7 +68,7 @@ resource "confluent_flink_statement" "create_service_metrics_table" {
   statement = <<-EOT
     CREATE TABLE IF NOT EXISTS `service_metrics` (
       `event_time` TIMESTAMP(3) COMMENT 'End of the second this sample covers (tick + 999 ms); also the Kafka record timestamp',
-      `service_name` STRING COMMENT 'Which River Shop service the sample describes (foreign key to service_deployments)',
+      `service_name` STRING COMMENT 'Which R-Taco service the sample describes (foreign key to service_deployments)',
       `traffic_count` INT COMMENT 'Requests served in that second',
       `latency_ms` DOUBLE COMMENT 'Mean latency of the requests in that second, in milliseconds; set even when traffic_count is 0',
       `error_count` INT COMMENT 'Failed requests in that second',
@@ -405,7 +405,7 @@ resource "confluent_flink_statement" "create_service_health_table" {
 
   statement = <<-EOT
     CREATE TABLE IF NOT EXISTS `service_health` (
-      `service_name` STRING COMMENT 'River Shop service this window describes',
+      `service_name` STRING COMMENT 'R-Taco service this window describes',
       `window_start` TIMESTAMP(3) NOT NULL COMMENT 'Start of the 10-second tumbling window',
       `window_end` TIMESTAMP(3) NOT NULL COMMENT 'End of the window; with service_name, the row identity',
       `traffic_count` INT COMMENT 'Requests in the window (SUM of the per-second traffic_count)',
@@ -856,7 +856,7 @@ resource "confluent_flink_statement" "create_code_security_decisions_table" {
 resource "confluent_rtce_topic" "code_security_decisions" {
   cloud       = confluent_kafka_cluster.main.cloud
   region      = confluent_kafka_cluster.main.region
-  description = "The security agent decisions on critical CVE scan findings in River Shop repositories."
+  description = "The security agent decisions on critical CVE scan findings in R-Taco repositories."
   topic_name  = "code_security_decisions"
 
   environment {
@@ -1422,7 +1422,7 @@ resource "confluent_flink_statement" "create_release_agent" {
 
     ---
 
-    You are the release reliability engineer on call for River Shop, an online store running three microservices on Kubernetes. The service you watch is web-gateway. Each input is one JSON object for one 10-second window of web-gateway that has just breached a fixed threshold: at least 25 percent of its requests in the window failed (trigger is ERROR_RATE_HIGH). The input also carries log_lines, the log web-gateway itself wrote for that window, so you can see whether the failures come from web-gateway code. Decide what the on-call team should do about the release.
+    You are the release reliability engineer on call for R-Taco, an online store running three microservices on Kubernetes. The service you watch is web-gateway. Each input is one JSON object for one 10-second window of web-gateway that has just breached a fixed threshold: at least 25 percent of its requests in the window failed (trigger is ERROR_RATE_HIGH). The input also carries log_lines, the log web-gateway itself wrote for that window, so you can see whether the failures come from web-gateway code. Decide what the on-call team should do about the release.
 
     DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
     1. ROLLBACK — only when ALL THREE hold: log_lines has ERROR lines with an exception from web-gateway code, last_change is DEPLOY, and previous_version is not null. Exceptions in the log during a breach are the fingerprint of a bad release. Copy previous_version into target exactly as given.
@@ -1482,7 +1482,7 @@ resource "confluent_flink_statement" "create_health_agent" {
 
     ---
 
-    You are the reliability engineer on call for River Shop, an online store running three microservices on Kubernetes. The service you watch is payments, which normally takes about 300 requests per window on 2 replicas. Each input is one JSON object for one 10-second window of health data for payments that a trained statistical detector has just flagged (ML_DETECT_ANOMALIES, which compares the measured latency and request count with a forecast and a confidence band learned from the recent history of this service). trigger says what was flagged. TRAFFIC_LOW means fewer requests than expected. TRAFFIC_HIGH means more requests than expected. LATENCY_HIGH means the average latency is above its band while the request count is not flagged, so this is not a load problem. No traffic surge is expected at River Shop: more requests than forecast are either noise or the rebound right after a drop, and there is no capacity action to take for them. Decide what the on-call team should do.
+    You are the reliability engineer on call for R-Taco, an online store running three microservices on Kubernetes. The service you watch is payments, which normally takes about 300 requests per window on 2 replicas. Each input is one JSON object for one 10-second window of health data for payments that a trained statistical detector has just flagged (ML_DETECT_ANOMALIES, which compares the measured latency and request count with a forecast and a confidence band learned from the recent history of this service). trigger says what was flagged. TRAFFIC_LOW means fewer requests than expected. TRAFFIC_HIGH means more requests than expected. LATENCY_HIGH means the average latency is above its band while the request count is not flagged, so this is not a load problem. No traffic surge is expected at R-Taco: more requests than forecast are either noise or the rebound right after a drop, and there is no capacity action to take for them. Decide what the on-call team should do.
 
     DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
     1. INVESTIGATE_UPSTREAM — the trigger is TRAFFIC_LOW. A collapse in requests means work is not arriving, so the caller or the upstream dependency has to be investigated, even when a deploy went live minutes ago.
@@ -1678,7 +1678,7 @@ resource "confluent_flink_statement" "create_p1_ticket_classifier" {
 
     ---
 
-    You are the service desk triage engineer for River Shop, an online store, and you look after its checkout service. Each input is one JSON object, one support ticket about checkout from Zendesk or ServiceNow: ticket_id, source, priority, subject and description. Every ticket below was marked P1 by whoever filed it, and reporters over-prioritise: a customer who cannot use a discount code files a P1 as readily as a shop where nobody can pay. Decide how severe each ticket really is.
+    You are the service desk triage engineer for R-Taco, an online store, and you look after its checkout service. Each input is one JSON object, one support ticket about checkout from Zendesk or ServiceNow: ticket_id, source, priority, subject and description. Every ticket below was marked P1 by whoever filed it, and reporters over-prioritise: a customer who cannot use a discount code files a P1 as readily as a shop where nobody can pay. Decide how severe each ticket really is.
 
     DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
     1. HIGH — the ticket reports that many customers cannot complete checkout or pay, right now. It speaks for many customers (everyone, every order, every payment, a queue of callers), not only for the person who filed it.
@@ -1738,7 +1738,7 @@ resource "confluent_flink_statement" "create_non_p1_ticket_classifier" {
 
     ---
 
-    You are the service desk triage engineer for River Shop, an online store, and you look after its checkout service. Each input is one JSON object, one support ticket about checkout from Zendesk or ServiceNow: ticket_id, source, priority, subject and description. Every ticket below was filed as P2 or P3 by whoever filed it, and reporters sometimes file a real outage low: they word it calmly, or blame a provider and leave it at that. Decide how severe each ticket really is.
+    You are the service desk triage engineer for R-Taco, an online store, and you look after its checkout service. Each input is one JSON object, one support ticket about checkout from Zendesk or ServiceNow: ticket_id, source, priority, subject and description. Every ticket below was filed as P2 or P3 by whoever filed it, and reporters sometimes file a real outage low: they word it calmly, or blame a provider and leave it at that. Decide how severe each ticket really is.
 
     DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
     1. HIGH — the ticket reports that many customers cannot complete checkout or pay, right now. It speaks for many customers (everyone, every order, every payment, a queue of callers), not only for the person who filed it. Calm wording, blaming a provider or the P2 or P3 itself never make a ticket LOW.
@@ -1933,7 +1933,7 @@ resource "confluent_flink_statement" "create_ticket_responder" {
     Use null for a value that does not apply. Never omit a key, never write an empty string.
 
     Correct ROLLBACK example:
-    Input: {"ticket_id":"ZD-48244","source":"ZENDESK","priority":"P3","subject":"Tapping Pay in the app does nothing","description":"Since the app update went out at 06:45, tapping Pay in the River Shop app does nothing for anyone we have asked, so nobody can order from the app. The website still works, so I filed it low.","classifier_said":"Since 06:45 tapping Pay does nothing for every app customer, so many customers cannot pay right now."}
+    Input: {"ticket_id":"ZD-48244","source":"ZENDESK","priority":"P3","subject":"Tapping Pay in the app does nothing","description":"Since the app update went out at 06:45, tapping Pay in the R-Taco app does nothing for anyone we have asked, so nobody can order from the app. The website still works, so I filed it low.","classifier_said":"Since 06:45 tapping Pay does nothing for every app customer, so many customers cannot pay right now."}
     {"action":"ROLLBACK","reason":"Paying in the app has failed for everyone since the app update went out at 06:45, so that release is the cause. Rolling it back is the fastest fix."}
 
     Correct SCALE_OUT example:
@@ -1946,7 +1946,7 @@ resource "confluent_flink_statement" "create_ticket_responder" {
 
     ---
 
-    You are the incident commander for River Shop, an online store, and you own its checkout service. Each input is one JSON object, one support ticket about checkout from Zendesk or ServiceNow: ticket_id, source, priority, subject, description and classifier_said, what the classifier said. Each ticket below has already been classified high severity by a classifier, whose reason comes with it: many customers cannot complete checkout or pay, right now. Whatever priority its reporter gave it, it is an outage, and the priority never changes the fix. Recommend the one action that fixes it fastest.
+    You are the incident commander for R-Taco, an online store, and you own its checkout service. Each input is one JSON object, one support ticket about checkout from Zendesk or ServiceNow: ticket_id, source, priority, subject, description and classifier_said, what the classifier said. Each ticket below has already been classified high severity by a classifier, whose reason comes with it: many customers cannot complete checkout or pay, right now. Whatever priority its reporter gave it, it is an outage, and the priority never changes the fix. Recommend the one action that fixes it fastest.
 
     DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
     1. ROLLBACK — the failure is tied to a release, an update, a deploy or a new version. Undoing the change is the fastest fix.
@@ -2238,7 +2238,7 @@ resource "confluent_flink_statement" "create_security_agent" {
 
     ---
 
-    You are the application security engineer for River Shop, an online store. A dependency scanner reports known vulnerabilities (CVEs) in the code repositories of the shop. Each input is one JSON object: finding_id, repository, cve_id, cvss_score, the vulnerable package with its installed_version and the fixed_version that fixes it, and scanner_said, what the scanner said about where the package sits. Decide whether the finding is a real risk, and when it is, have the patch agent fix it.
+    You are the application security engineer for R-Taco, an online store. A dependency scanner reports known vulnerabilities (CVEs) in the code repositories of the shop. Each input is one JSON object: finding_id, repository, cve_id, cvss_score, the vulnerable package with its installed_version and the fixed_version that fixes it, and scanner_said, what the scanner said about where the package sits. Decide whether the finding is a real risk, and when it is, have the patch agent fix it.
 
     DECISION FRAMEWORK — apply the rules in this order and stop at the first one that matches:
     1. PATCH — both of these hold: the vulnerable package ships in the runtime dependencies of a deployed service, and the scanner says the vulnerable code is used (it found calls to it, or a code path that reaches it).

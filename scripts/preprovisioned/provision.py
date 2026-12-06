@@ -219,9 +219,9 @@ def _build(root: Path, auth: tuple[str, str], minted: dict, saved: dict, wanted:
         print("  Shared:       yes, it has team pools beside the platform pool")
 
     print("\nMinting your Kafka and Schema Registry keys...")
-    kafka = keys.create_api_key(auth, user_id, found.cluster_id, env.id, "RIVER-OOPS-DEMO-kafka-key")
+    kafka = keys.create_api_key(auth, user_id, found.cluster_id, env.id, "R-TACO-DEMO-kafka-key")
     _record(root, minted, meta.KEY_KAFKA_KEY_ID, kafka[0])
-    sr = keys.create_api_key(auth, user_id, found.schema_registry_id, env.id, "RIVER-OOPS-DEMO-sr-key")
+    sr = keys.create_api_key(auth, user_id, found.schema_registry_id, env.id, "R-TACO-DEMO-sr-key")
     _record(root, minted, meta.KEY_SR_KEY_ID, sr[0])
     print(f"  Kafka key:    {kafka[0]}")
     print(f"  SR key:       {sr[0]}")
@@ -320,7 +320,7 @@ def deploy(args: argparse.Namespace, root: Path) -> None:
     print(f"  Catalog:  {card.get('AIOPS_CATALOG', '')}   (your environment)")
     print(f"  Database: {card.get('AIOPS_DATABASE', '')}")
     if shared:
-        print("  Pool:     your team's, RIVER-OOPS-DEMO-<team>-pool")
+        print("  Pool:     your team's, R-TACO-DEMO-<team>-pool")
         print("\nThis is a shared environment: the presenter runs the generator;")
         print("watch the ops wall on the shared screen.")
     else:

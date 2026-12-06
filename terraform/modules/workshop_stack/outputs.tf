@@ -2,7 +2,7 @@ output "cluster_id" {
   value = confluent_kafka_cluster.main.id
 }
 
-# The platform pool, RIVER-OOPS-DEMO-pool, which runs every statement here.
+# The platform pool, R-TACO-DEMO-pool, which runs every statement here.
 output "compute_pool_id" {
   value = confluent_flink_compute_pool.main.id
 }

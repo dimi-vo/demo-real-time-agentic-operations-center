@@ -1,4 +1,4 @@
-"""`uv run ops-sim` — the River Shop traffic and incident generator.
+"""`uv run ops-sim` — the R-Taco traffic and incident generator.
 
   uv run ops-sim                         # live: produce to Kafka, read the agents' decisions
   uv run ops-sim --dry-run               # print raw events to stdout, no Kafka
@@ -21,7 +21,7 @@ the P1s really HIGH and a tenth of the P2s and P3s too (D-089). Each HIGH one ge
 `answer_key` (`opsgen/tickets.py`). `--dry-run` prints a line per ticket, with its truth set
 apart.
 
-A scanner also reports CVE findings in River Shop's repositories (D-070): about 4 new ones a
+A scanner also reports CVE findings in R-Taco's repositories (D-070): about 4 new ones a
 minute, 30 % of them critical (CVSS 9.0 or more), and half the critical ones worth patching. It
 re-reports each one 1 to 3 times, 2 to 10 minutes later, so about 12 records a minute go into
 `cve_scans` (D-088). Each critical finding's first report gets a record in `answer_key`
@@ -64,7 +64,7 @@ SHARED_ENV_REFUSAL = (
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="River Shop AIOps traffic and incident generator")
+    p = argparse.ArgumentParser(description="R-Taco AIOps traffic and incident generator")
     p.add_argument("--dry-run", action="store_true", help="Print events to stdout without connecting to Kafka")
     p.add_argument(
         "--simulate",

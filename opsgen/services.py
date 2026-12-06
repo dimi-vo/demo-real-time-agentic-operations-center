@@ -1,4 +1,4 @@
-"""The three River Shop services — the one place their defaults live.
+"""The three R-Taco services — the one place their defaults live.
 
 Two kinds since D-068. The **metric services**, web-gateway and payments, produce one
 `service_metrics` record a second and the `service_deployments` records (the bootstrap, the

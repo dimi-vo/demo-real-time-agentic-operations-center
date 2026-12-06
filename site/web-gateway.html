@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>web-gateway — Real Time Agentic Operations Center</title>
+  <title>web-gateway — R-Taco</title>
   <link rel="icon" type="image/svg+xml" href="confluent-mark.svg" />
   <link rel="stylesheet" href="site.css" />
   <script src="theme.js"></script>
@@ -12,7 +12,7 @@
   <div class="page">
     <header class="top">
       <img class="logo" src="confluent-mark.svg" alt="Confluent" />
-      <h1><a href="index.html">Real Time Agentic Operations Center</a></h1>
+      <h1><a href="index.html" aria-label="R-Taco: Real Time Agentic Center of Operations"><span class="acro">R</span>eal <span class="acro">T</span>ime <span class="acro">A</span>gentic <span class="acro">C</span>enter of <span class="acro">O</span>perations</a></h1>
       <a class="nav-link" href="hints.html#web-gateway">Hints</a>
       <span class="theme-choice" role="group" aria-label="Theme">
         <button type="button" data-theme-choice="dark" aria-pressed="true">Dark</button>
@@ -32,7 +32,7 @@
           <div class="prose">
             <p>Agents write code, and releases ship many times an hour. Most are fine. A bad one breaks things the
               moment it goes live, and the fastest fix is to <code>ROLLBACK</code>.</p>
-            <p>River Shop's web-gateway is released many times an hour (who let the intern push to prod?). Its errors
+            <p>R-Taco's web-gateway is released many times an hour (who let the intern push to prod?). Its errors
               come and go between releases. A quarter or more of web-gateway's requests failing is a breach! Action
               is needed in real-time! But how do you distinguish a burst from an actual issue? And some breaches come
               from the network, not the release: that's another team's job.</p>
@@ -148,7 +148,7 @@
             <div class="sql">
               <span class="l">CREATE TABLE IF NOT EXISTS `service_metrics` (</span>
               <span class="l">  `event_time` TIMESTAMP(3) <span class="cmt">COMMENT 'End of the second this sample covers (tick + 999 ms); also the Kafka record timestamp'</span>,</span>
-              <span class="l">  `service_name` STRING <span class="cmt">COMMENT 'Which River Shop service the sample describes (foreign key to service_deployments)'</span>,</span>
+              <span class="l">  `service_name` STRING <span class="cmt">COMMENT 'Which R-Taco service the sample describes (foreign key to service_deployments)'</span>,</span>
               <span class="l">  `traffic_count` INT <span class="cmt">COMMENT 'Requests served in that second'</span>,</span>
               <span class="l">  `latency_ms` DOUBLE <span class="cmt">COMMENT 'Mean latency of the requests in that second, in milliseconds; set even when traffic_count is 0'</span>,</span>
               <span class="l">  `error_count` INT <span class="cmt">COMMENT 'Failed requests in that second'</span>,</span>

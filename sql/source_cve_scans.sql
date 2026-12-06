@@ -1,4 +1,4 @@
--- Source table: cve_scans (CVE scan findings in River Shop's repositories, append-only)
+-- Source table: cve_scans (CVE scan findings in R-Taco's repositories, append-only)
 --
 -- SINGLE SOURCE OF TRUTH for the cve_scans schema. The platform team's
 -- Terraform (platform-team/modules/workshop_stack/statements.tf) creates this table;
@@ -8,7 +8,7 @@
 -- serialization.
 --
 -- A scanner reports findings, each one CVE in one package in one repository (D-070):
--- River Shop's three services, ci-tools and the archived storefront-legacy. Each record
+-- R-Taco's three services, ci-tools and the archived storefront-legacy. Each record
 -- is one report, written when it is made. A new finding is reported about 4 times a
 -- minute, then re-reported 1 to 3 times, 2 to 10 minutes later, word for word but for
 -- finding_id and event_time (D-088): about 12 records a minute. So finding_id names a

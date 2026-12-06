@@ -51,7 +51,7 @@ def test_the_mix_is_6_patch_6_dismiss_two_per_reason_and_8_non_critical():
     assert DISMISS_REASONS == ("dev_only", "archived", "not_called")
 
 
-def test_the_repositories_are_river_shops_three_services_ci_tools_and_storefront_legacy():
+def test_the_repositories_are_r_tacos_three_services_ci_tools_and_storefront_legacy():
     assert REPOSITORIES == ("web-gateway", "checkout", "payments", "ci-tools", "storefront-legacy")
 
 

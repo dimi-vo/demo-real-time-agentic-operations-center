@@ -1483,7 +1483,7 @@ function updateTicket(g, it, X, Y) {
 // ---------- Security row ----------
 // The row whose snapshot says row: "security" (D-070): "Code security incidents", after the
 // services, since it is none. On the left, the deploy row's chrome: the laptop with "git" under
-// it (the scanner reads River Shop's repositories), a line with the ambient flow on to "Scan
+// it (the scanner reads R-Taco's repositories), a line with the ambient flow on to "Scan
 // findings", the newest findings with their repository and CVSS score, a critical one in the
 // accent. A finding id the page hasn't seen (not on the first snapshot, at most FRESH_SECONDS old)
 // sends a packet along the line, in the accent when critical, rings the laptop and fades its row
@@ -1505,7 +1505,7 @@ function createSecurityBody(row, svc) {
     <div class="flow-left">
       <div class="sc-source">
         <div class="src-box sc-laptop">
-          <svg role="img" aria-label="River Shop's repositories, scanned for CVEs" width="18" height="18" viewBox="0 0 24 24"
+          <svg role="img" aria-label="R-Taco's repositories, scanned for CVEs" width="18" height="18" viewBox="0 0 24 24"
             fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${LAPTOP}</svg>
         </div>
         <span class="sc-git">git</span>

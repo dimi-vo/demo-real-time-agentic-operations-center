@@ -187,11 +187,11 @@ def test_only_the_platform_pool_is_not_shared(monkeypatch):
     [
         "default",
         "jane-pool",
-        "RIVER-OOPS-DEMO-CLUSTER",
-        "RIVER-OOPS-DEMO--pool",  # no team name
-        "RIVER-OOPS-DEMO-pool-old",
+        "R-TACO-DEMO-CLUSTER",
+        "R-TACO-DEMO--pool",  # no team name
+        "R-TACO-DEMO-pool-old",
         "OTHER-DEMO-red-pool",
-        "river-oops-demo-red-pool",
+        "r-taco-demo-red-pool",
     ],
 )
 def test_unrelated_pool_names_are_not_shared(monkeypatch, other):
@@ -200,13 +200,13 @@ def test_unrelated_pool_names_are_not_shared(monkeypatch, other):
 
 
 def test_one_team_pool_is_shared(monkeypatch):
-    _fake_environment(monkeypatch, [POOL_NAME, "RIVER-OOPS-DEMO-red-pool"])
+    _fake_environment(monkeypatch, [POOL_NAME, "R-TACO-DEMO-red-pool"])
     assert find_resources("k", "s", ENV).shared is True
 
 
 def test_several_team_pools_are_shared_and_the_card_keeps_the_platform_pool(monkeypatch):
     # Decision 14: the platform pool stays the card's, whichever order the API lists them in.
-    _fake_environment(monkeypatch, ["RIVER-OOPS-DEMO-red-pool", "RIVER-OOPS-DEMO-blue-pool", POOL_NAME])
+    _fake_environment(monkeypatch, ["R-TACO-DEMO-red-pool", "R-TACO-DEMO-blue-pool", POOL_NAME])
     found = find_resources("k", "s", ENV)
     assert found.shared is True
     assert found.compute_pool_id == "lfcp-2"
@@ -214,4 +214,4 @@ def test_several_team_pools_are_shared_and_the_card_keeps_the_platform_pool(monk
 
 def test_the_team_pool_pattern_does_not_match_the_platform_pool():
     assert not TEAM_POOL_NAME.match(POOL_NAME)
-    assert TEAM_POOL_NAME.match("RIVER-OOPS-DEMO-team-a-pool")
+    assert TEAM_POOL_NAME.match("R-TACO-DEMO-team-a-pool")

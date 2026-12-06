@@ -41,7 +41,7 @@ ARCHIVED = "archived"
 NOT_CALLED = "not_called"
 DISMISS_REASONS = (DEV_ONLY, ARCHIVED, NOT_CALLED)
 
-# River Shop's own repositories (spec decision 4): the three services, the CI tooling, and
+# R-Taco's own repositories (spec decision 4): the three services, the CI tooling, and
 # the storefront the services replaced, archived.
 REPOSITORIES: tuple[str, ...] = (*SERVICES, "ci-tools", "storefront-legacy")
 

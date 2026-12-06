@@ -1,4 +1,4 @@
-"""The scan clock: CVE scan reports for River Shop's repositories and their answer key (D-070, D-088).
+"""The scan clock: CVE scan reports for R-Taco's repositories and their answer key (D-070, D-088).
 
 A finding is one CVE in one package in one repository. A scanner reports it, then reports it
 again on later scans, word for word: the same repository, CVE, package, versions, score and
@@ -77,8 +77,8 @@ FIRST_CVE_NUMBER = 40000  # the first minted CVE on a fresh start, and where the
 LAST_CVE_NUMBER = 49999
 CVE_FORMAT = "CVE-2026-{:05d}"
 CATALOGUE_IDS = frozenset(a.cve_id for advisories in ADVISORIES.values() for a in advisories)  # never minted
-# A finding's service_name and anomaly_type in answer_key (D-076). code-security is not a River
-# Shop service: it is the key the code security use case is scored under.
+# A finding's service_name and anomaly_type in answer_key (D-076). code-security is not an R-Taco
+# service: it is the key the code security use case is scored under.
 SERVICE = "code-security"
 ANOMALY_TYPE = "CRITICAL_FINDING"
 

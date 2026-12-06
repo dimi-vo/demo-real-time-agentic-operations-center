@@ -10,7 +10,7 @@ confluent_cloud_api_secret = "<organization-admin-global-api-secret>"
 # The demo environment's display name, used as-is: letters, digits, "_" and "-",
 # starting and ending with a letter or digit. The presenter passes it to
 # `uv run deploy --environment <name>`.
-environment_name = "river-oops-demo"
+environment_name = "r-taco-demo"
 
 # The presenter, who must already be a user in the org (SSO first sign-in or an
 # accepted invitation). They become EnvironmentAdmin on the demo environment.

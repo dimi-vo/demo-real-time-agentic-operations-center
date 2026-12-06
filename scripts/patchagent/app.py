@@ -61,7 +61,7 @@ def agent_card(host: str, port: int, public_url: str | None) -> AgentCard:
     return AgentCard(
         name="Patch Agent",
         description=(
-            "Patches a vulnerable dependency in one of River Shop's repositories and answers with the commit. "
+            "Patches a vulnerable dependency in one of R-Taco's repositories and answers with the commit. "
             "A demo: it pretends, takes a few seconds, and calls no model."
         ),
         version="1.0.0",

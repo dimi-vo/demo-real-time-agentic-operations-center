@@ -36,7 +36,7 @@ variable "participant_emails" {
 }
 
 variable "teams" {
-  description = "One name per team; each gets its own Flink compute pool, RIVER-OOPS-DEMO-<team>-pool. Terraform knows nothing else about a team: not who is in it, nor which use case it takes."
+  description = "One name per team; each gets its own Flink compute pool, R-TACO-DEMO-<team>-pool. Terraform knows nothing else about a team: not who is in it, nor which use case it takes."
   type        = list(string)
 
   validation {
@@ -49,7 +49,7 @@ variable "teams" {
     error_message = "teams lists a team twice (names are compared case-insensitively): ${join(", ", distinct([for t in var.teams : t if length([for o in var.teams : o if lower(o) == lower(t)]) > 1]))}. Keep one entry per team."
   }
 
-  # The name goes into RIVER-OOPS-DEMO-<team>-pool, which must be a valid pool name.
+  # The name goes into R-TACO-DEMO-<team>-pool, which must be a valid pool name.
   validation {
     condition     = alltrue([for t in var.teams : can(regex("^[A-Za-z0-9][A-Za-z0-9_-]*$", t))])
     error_message = "These team names don't fit in a pool name (letters, digits, \"_\" and \"-\", starting with a letter or digit): ${join(", ", [for t in var.teams : t if !can(regex("^[A-Za-z0-9][A-Za-z0-9_-]*$", t))])}."

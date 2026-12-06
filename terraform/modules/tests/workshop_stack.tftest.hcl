@@ -37,28 +37,28 @@ run "cluster_and_pool" {
 
   assert {
     condition = (
-      confluent_kafka_cluster.main.display_name == "RIVER-OOPS-DEMO-CLUSTER" &&
+      confluent_kafka_cluster.main.display_name == "R-TACO-DEMO-CLUSTER" &&
       confluent_kafka_cluster.main.cloud == "AWS" &&
       confluent_kafka_cluster.main.region == "eu-central-1" &&
       confluent_kafka_cluster.main.availability == "SINGLE_ZONE" &&
       length(confluent_kafka_cluster.main.standard) == 1
     )
-    error_message = "expected a Standard single-zone RIVER-OOPS-DEMO-CLUSTER on AWS in var.region"
+    error_message = "expected a Standard single-zone R-TACO-DEMO-CLUSTER on AWS in var.region"
   }
 
   assert {
     condition = (
-      confluent_flink_compute_pool.main.display_name == "RIVER-OOPS-DEMO-pool" &&
+      confluent_flink_compute_pool.main.display_name == "R-TACO-DEMO-pool" &&
       confluent_flink_compute_pool.main.cloud == "AWS" &&
       confluent_flink_compute_pool.main.region == "eu-central-1" &&
       confluent_flink_compute_pool.main.max_cfu == 20
     )
-    error_message = "expected a RIVER-OOPS-DEMO-pool on AWS in var.region with max_cfu from the variable"
+    error_message = "expected a R-TACO-DEMO-pool on AWS in var.region with max_cfu from the variable"
   }
 
   # shared-env prints the platform pool's name from here.
   assert {
-    condition     = output.compute_pool_name == "RIVER-OOPS-DEMO-pool"
+    condition     = output.compute_pool_name == "R-TACO-DEMO-pool"
     error_message = "the module must give the platform pool's name"
   }
 }
@@ -89,7 +89,7 @@ run "statements_signed_as_principal_in_the_environment_catalog" {
   assert {
     condition = alltrue([
       for s in values(output.flink_statements) :
-      s.catalog == "John-Doe-c21e_env" && s.database == "RIVER-OOPS-DEMO-CLUSTER"
+      s.catalog == "John-Doe-c21e_env" && s.database == "R-TACO-DEMO-CLUSTER"
     ])
     error_message = "every statement must target the given environment and its cluster"
   }
@@ -181,7 +181,7 @@ run "intermediate_tables_creates_the_seven" {
   assert {
     condition = alltrue([
       for s in values(output.flink_statements) :
-      s.principal == "u-abc123" && s.catalog == "John-Doe-c21e_env" && s.database == "RIVER-OOPS-DEMO-CLUSTER" &&
+      s.principal == "u-abc123" && s.catalog == "John-Doe-c21e_env" && s.database == "R-TACO-DEMO-CLUSTER" &&
       s.compute_pool == confluent_flink_compute_pool.main.id
     ])
     error_message = "every intermediate table must be created as principal_id on the platform pool, in the given environment and its cluster"
@@ -735,7 +735,7 @@ run "deploy_labs_runs_the_nineteen_lab_statements_as_principal_in_the_environmen
   assert {
     condition = alltrue([
       for s in values(output.flink_statements) :
-      s.principal == "u-abc123" && s.catalog == "John-Doe-c21e_env" && s.database == "RIVER-OOPS-DEMO-CLUSTER"
+      s.principal == "u-abc123" && s.catalog == "John-Doe-c21e_env" && s.database == "R-TACO-DEMO-CLUSTER"
     ])
     error_message = "every lab statement must run as principal_id in the given environment and its cluster"
   }

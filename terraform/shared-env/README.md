@@ -15,8 +15,8 @@ on the environment. Each team takes one use case and writes that use case's labs
 |  | Per-developer (`platform-team/`) | Shared (`platform-team/shared-env/`) |
 |---|---|---|
 | Environments | One per email, named `<local part>-<4 hex>_env` | One, named `environment_name`, as given |
-| Kafka clusters | One per person | One, `RIVER-OOPS-DEMO-CLUSTER` |
-| Flink compute pools | `RIVER-OOPS-DEMO-pool` per person | The platform pool, `RIVER-OOPS-DEMO-pool`, and one team pool per team, `RIVER-OOPS-DEMO-<team>-pool` |
+| Kafka clusters | One per person | One, `R-TACO-DEMO-CLUSTER` |
+| Flink compute pools | `R-TACO-DEMO-pool` per person | The platform pool, `R-TACO-DEMO-pool`, and one team pool per team, `R-TACO-DEMO-<team>-pool` |
 | Tables, model, progress `INSERT`, RTCE topic | One set per person | One set for everyone; the statements run on the platform pool |
 | Role bindings | Each person on their own environment | Every participant on the one environment |
 | The labs' statements, started by Terraform (a demo) | No: that is [`../demo/`](../demo/README.md) | No |
@@ -116,7 +116,7 @@ Edit `terraform.tfvars`:
 - `environment_name`: the environment's display name, used as-is, with no suffix: letters,
   digits, `_` and `-`, starting and ending with a letter or digit. It is also the Flink catalog
   every statement uses, and the name the presenter passes to `uv run deploy --environment`.
-- `teams`: one name per team, at least one. Each team gets a pool, `RIVER-OOPS-DEMO-<team>-pool`,
+- `teams`: one name per team, at least one. Each team gets a pool, `R-TACO-DEMO-<team>-pool`,
   so a name is letters, digits, `_` and `-`, starting with a letter or digit. Names are compared
   case-insensitively, so `Red` and `red` are the same team twice.
 - `participant_emails`: everyone, instructors and the presenter included, as `confluent iam user
@@ -174,7 +174,7 @@ plus one per team and one per participant**:
 2. The 18 resources of `modules/workshop_stack`: the cluster, the platform pool, the 60-second
    pause, the fourteen platform statements and the Real-Time Context Engine topic (items 4 to 21
    of the per-developer [list](../per-developer/README.md#7-create-the-instructors-environments))
-3. One Flink compute pool per team, `RIVER-OOPS-DEMO-<team>-pool`
+3. One Flink compute pool per team, `R-TACO-DEMO-<team>-pool`
 4. One `EnvironmentAdmin` role binding per participant, on their user directly
 
 With `terraform.tfvars.example`'s three teams and two emails, that is 24. The count is worked out from the code, not from a
@@ -206,15 +206,15 @@ confluent flink statement list --environment <env-id> --cloud aws --region <regi
 the same environment and picks their team's pool by hand.
 
 ```text
-Environment:   river-oops-workshop (env-a1b2c3)
+Environment:   r-taco-workshop (env-a1b2c3)
 Console:       https://confluent.cloud/environments/env-a1b2c3
 Cluster:       lkc-x1y2z3
 
 Flink compute pools, the platform's first, then one per team:
-  RIVER-OOPS-DEMO-pool         lfcp-p0p0p0
-  RIVER-OOPS-DEMO-team-1-pool  lfcp-a1a1a1
-  RIVER-OOPS-DEMO-team-2-pool  lfcp-b2b2b2
-  RIVER-OOPS-DEMO-team-3-pool  lfcp-c3c3c3
+  R-TACO-DEMO-pool         lfcp-p0p0p0
+  R-TACO-DEMO-team-1-pool  lfcp-a1a1a1
+  R-TACO-DEMO-team-2-pool  lfcp-b2b2b2
+  R-TACO-DEMO-team-3-pool  lfcp-c3c3c3
 
 Participants, each EnvironmentAdmin on the environment (2):
   jane.doe@example.com
@@ -280,7 +280,7 @@ and the use case it takes ([the use cases](#the-use-cases)).
    can't, it says why on one line, such as a missing topic (ask the platform team to re-run
    their apply) or a refused key. `uv run ops-wall --validate-setup` shows the same record in
    your browser, with "Waiting for the setup check…" until it arrives.
-4. **Use your team's pool** for every statement you start, `RIVER-OOPS-DEMO-<team>-pool`: pick
+4. **Use your team's pool** for every statement you start, `R-TACO-DEMO-<team>-pool`: pick
    it in the Console or in VS Code. The card's `AIOPS_COMPUTE_POOL_ID` is the platform pool,
    which runs the platform's statements, the score among them. Statements of yours on it would
    share its CFUs with the score.
