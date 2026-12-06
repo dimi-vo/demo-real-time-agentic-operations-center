@@ -1188,6 +1188,7 @@ resource "confluent_flink_statement" "insert_service_error_rate" {
     INSERT INTO `service_error_rate`
     WITH enriched AS (
       SELECT
+        m.service_name,
         m.event_time,
         m.traffic_count,
         m.error_count,
@@ -1212,7 +1213,7 @@ resource "confluent_flink_statement" "insert_service_error_rate" {
         LAST_VALUE(last_change) AS last_change,
         TIMESTAMPDIFF(SECOND, LAST_VALUE(deployed_at), window_end) AS seconds_since_deploy
       FROM TABLE(TUMBLE(TABLE enriched, DESCRIPTOR(event_time), INTERVAL '10' SECOND))
-      GROUP BY window_start, window_end
+      GROUP BY window_start, window_end, service_name
     )
     SELECT
       window_start,
