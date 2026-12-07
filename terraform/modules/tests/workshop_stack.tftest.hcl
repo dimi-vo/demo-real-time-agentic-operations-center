@@ -265,7 +265,7 @@ run "the_progress_table_and_its_insert_are_created" {
 }
 
 # The one answer key for every use case (D-076): an append-only source with support_tickets'
-# options and 5 s watermark, no key columns (the generator keys it by the raw trace_id), one
+# options and 1 ms watermark, no key columns (the generator keys it by the raw trace_id), one
 # bucket. It replaces service_incidents, ticket_answer_key and cve_answer_key.
 run "the_answer_key_table_is_created" {
   command = plan
@@ -282,10 +282,10 @@ run "the_answer_key_table_is_created" {
       can(regex("'kafka.cleanup-policy' = 'delete'", confluent_flink_statement.create_answer_key_table.statement)) &&
       can(regex("'kafka.retention.time' = '24 h'", confluent_flink_statement.create_answer_key_table.statement)) &&
       can(regex("DISTRIBUTED INTO 1 BUCKETS", confluent_flink_statement.create_answer_key_table.statement)) &&
-      can(regex("WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND", confluent_flink_statement.create_answer_key_table.statement)) &&
+      can(regex("WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0\\.001' SECOND", confluent_flink_statement.create_answer_key_table.statement)) &&
       !can(regex("PRIMARY KEY", confluent_flink_statement.create_answer_key_table.statement))
     )
-    error_message = "answer_key must be an append-only, read-uncommitted, delete-cleanup table in one bucket with a 5 s watermark and no key"
+    error_message = "answer_key must be an append-only, read-uncommitted, delete-cleanup table in one bucket with a 1 ms watermark and no key"
   }
 }
 
@@ -311,7 +311,7 @@ run "the_ticket_source_table_is_created" {
 }
 
 # The scanner's findings (D-070): an append-only source with support_tickets' options and its
-# 5 s watermark, no key columns, one bucket, after the tickets in the chain.
+# 1 ms watermark, no key columns, one bucket, after the tickets in the chain.
 run "the_cve_source_table_is_created" {
   command = plan
 
@@ -328,10 +328,10 @@ run "the_cve_source_table_is_created" {
       can(regex("'kafka.cleanup-policy' = 'delete'", confluent_flink_statement.create_cve_scans_table.statement)) &&
       can(regex("'kafka.retention.time' = '24 h'", confluent_flink_statement.create_cve_scans_table.statement)) &&
       can(regex("DISTRIBUTED INTO 1 BUCKETS", confluent_flink_statement.create_cve_scans_table.statement)) &&
-      can(regex("WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND", confluent_flink_statement.create_cve_scans_table.statement)) &&
+      can(regex("WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0\\.001' SECOND", confluent_flink_statement.create_cve_scans_table.statement)) &&
       !can(regex("PRIMARY KEY", confluent_flink_statement.create_cve_scans_table.statement))
     )
-    error_message = "cve_scans must be an append-only, read-uncommitted, delete-cleanup table in one bucket with a 5 s watermark, a DOUBLE cvss_score and no key"
+    error_message = "cve_scans must be an append-only, read-uncommitted, delete-cleanup table in one bucket with a 1 ms watermark, a DOUBLE cvss_score and no key"
   }
 }
 
@@ -364,11 +364,11 @@ run "the_ticket_output_tables_are_created" {
         can(regex("'kafka.cleanup-policy' = 'delete'", s.statement)) &&
         can(regex("'kafka.retention.time' = '24 h'", s.statement)) &&
         can(regex("DISTRIBUTED INTO 1 BUCKETS", s.statement)) &&
-        can(regex("WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND", s.statement)) &&
+        can(regex("WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0\\.001' SECOND", s.statement)) &&
         !can(regex("PRIMARY KEY", s.statement))
       )
     ])
-    error_message = "ticket_verdicts, ticket_triage and ticket_backlog must be append-only, read-uncommitted, delete-cleanup tables in one bucket with a 5 s watermark and no key"
+    error_message = "ticket_verdicts, ticket_triage and ticket_backlog must be append-only, read-uncommitted, delete-cleanup tables in one bucket with a 1 ms watermark and no key"
   }
 
   assert {
@@ -459,11 +459,11 @@ run "the_cve_output_tables_are_created" {
         can(regex("'kafka.cleanup-policy' = 'delete'", s.statement)) &&
         can(regex("'kafka.retention.time' = '24 h'", s.statement)) &&
         can(regex("DISTRIBUTED INTO 1 BUCKETS", s.statement)) &&
-        can(regex("WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND", s.statement)) &&
+        can(regex("WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0\\.001' SECOND", s.statement)) &&
         !can(regex("PRIMARY KEY", s.statement))
       )
     ])
-    error_message = "cve_findings and critical_cves must be append-only, read-uncommitted, delete-cleanup tables in one bucket with a 5 s watermark and no key"
+    error_message = "cve_findings and critical_cves must be append-only, read-uncommitted, delete-cleanup tables in one bucket with a 1 ms watermark and no key"
   }
 
   assert {
@@ -518,9 +518,9 @@ run "the_decision_tables_are_upsert_tables" {
       for s in [
         confluent_flink_statement.create_checkout_decisions_table,
         confluent_flink_statement.create_code_security_decisions_table,
-      ] : can(regex("WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND", s.statement))
+      ] : can(regex("WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0\\.001' SECOND", s.statement))
     ]) && !strcontains(confluent_flink_statement.create_web_gateway_decisions_table.statement, "WATERMARK") && !strcontains(confluent_flink_statement.create_payments_decisions_table.statement, "WATERMARK")
-    error_message = "checkout_decisions and code_security_decisions must keep their 5 s watermark, and web_gateway_decisions and payments_decisions must still have no watermark"
+    error_message = "checkout_decisions and code_security_decisions must keep their 1 ms watermark, and web_gateway_decisions and payments_decisions must still have no watermark"
   }
 
   # Each keeps the JSON object its agent was given as agent_input, a nullable STRING just before

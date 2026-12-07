@@ -72,7 +72,7 @@ resource "confluent_flink_statement" "create_service_metrics_table" {
       `traffic_count` INT COMMENT 'Requests served in that second',
       `latency_ms` DOUBLE COMMENT 'Mean latency of the requests in that second, in milliseconds; set even when traffic_count is 0',
       `error_count` INT COMMENT 'Failed requests in that second',
-      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '1' SECOND
+      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
     )
     DISTRIBUTED INTO 1 BUCKETS
     WITH (
@@ -159,7 +159,7 @@ resource "confluent_flink_statement" "create_answer_key_table" {
       `started_at` TIMESTAMP(3) COMMENT 'Incidents: when degradation began (for a bad deploy, the same tick as the deploy); tickets and findings: their event_time',
       `deadline` TIMESTAMP(3) COMMENT 'Incidents only: started_at plus the incident cap (35 s), fixed even if an agent ends it early; NULL otherwise',
       `ended_at` TIMESTAMP(3) COMMENT 'NULL on the first record of an anomaly; set on the end record of an incident',
-      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
     )
     DISTRIBUTED INTO 1 BUCKETS
     WITH (
@@ -200,7 +200,7 @@ resource "confluent_flink_statement" "create_support_tickets_table" {
       `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it',
       `subject` STRING COMMENT 'The ticket subject line',
       `description` STRING COMMENT 'The ticket text: one to three sentences in English',
-      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
     )
     DISTRIBUTED INTO 1 BUCKETS
     WITH (
@@ -243,7 +243,7 @@ resource "confluent_flink_statement" "create_cve_scans_table" {
       `fixed_version` STRING COMMENT 'The first version without the vulnerability',
       `cvss_score` DOUBLE COMMENT 'CVSS score, 0.0 to 10.0 with one decimal; critical at 9.0 or more',
       `finding` STRING COMMENT 'What the scanner said: where the package sits and whether the vulnerable code is used',
-      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
     )
     DISTRIBUTED INTO 1 BUCKETS
     WITH (
@@ -282,7 +282,7 @@ resource "confluent_flink_statement" "create_web_gateway_logs_table" {
     CREATE TABLE IF NOT EXISTS `web_gateway_logs` (
       `event_time` TIMESTAMP(3) COMMENT 'When web-gateway emitted this log line (inside the second it describes); also the Kafka record timestamp',
       `message` STRING COMMENT 'The raw log line, its level in the text: INFO for a 2xx/3xx request, ERROR with an exception from the gateway code during a bad release',
-      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '1' SECOND
+      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
     )
     DISTRIBUTED INTO 1 BUCKETS
     WITH (
@@ -552,7 +552,7 @@ resource "confluent_flink_statement" "create_ticket_verdicts_table" {
       `severity` STRING COMMENT 'The classifier verdict: HIGH or LOW; anything else, null included, is an invalid verdict, which lab 5.2 routes to ticket_triage',
       `reason` STRING COMMENT 'The classifier explanation, one or two sentences; lab 5.3 passes it to the responder',
       `raw_response` STRING COMMENT 'The full classifier answer, kept for debugging when parsing returns null',
-      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
     )
     DISTRIBUTED INTO 1 BUCKETS
     WITH (
@@ -598,7 +598,7 @@ resource "confluent_flink_statement" "create_ticket_triage_table" {
       `severity` STRING COMMENT 'The classifier verdict: HIGH, or an invalid verdict (anything but HIGH or LOW, null included); lab 5.2 routes LOW to ticket_backlog',
       `reason` STRING COMMENT 'The classifier explanation, one or two sentences; lab 5.3 passes it to the responder',
       `raw_response` STRING COMMENT 'The full classifier answer, kept for debugging when parsing returns null',
-      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
     )
     DISTRIBUTED INTO 1 BUCKETS
     WITH (
@@ -644,7 +644,7 @@ resource "confluent_flink_statement" "create_ticket_backlog_table" {
       `severity` STRING NOT NULL COMMENT 'The classifier verdict: always LOW, since lab 5.2 routes only the LOW verdicts here',
       `reason` STRING COMMENT 'The classifier explanation, one or two sentences',
       `raw_response` STRING COMMENT 'The full classifier answer, kept for debugging when parsing returns null',
-      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
     )
     DISTRIBUTED INTO 1 BUCKETS
     WITH (
@@ -686,7 +686,7 @@ resource "confluent_flink_statement" "create_checkout_decisions_table" {
       `reason` STRING COMMENT 'The agent explanation, one or two sentences',
       `agent_input` STRING COMMENT 'The JSON object the agent was given, as the INSERT passed it to AI_RUN_AGENT',
       `raw_response` STRING COMMENT 'The full agent answer, kept for debugging when parsing returns null',
-      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND,
+      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND,
       PRIMARY KEY (`event_time`, `ticket_id`) NOT ENFORCED
     )
     DISTRIBUTED BY (`event_time`, `ticket_id`) INTO 1 BUCKETS
@@ -733,7 +733,7 @@ resource "confluent_flink_statement" "create_cve_findings_table" {
       `fixed_version` STRING COMMENT 'The first version without the vulnerability',
       `cvss_score` DOUBLE COMMENT 'CVSS score, 0.0 to 10.0 with one decimal; critical at 9.0 or more, which lab 6.1 copies to critical_cves',
       `finding` STRING COMMENT 'What the scanner said: where the package sits and whether the vulnerable code is used',
-      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
     )
     DISTRIBUTED INTO 1 BUCKETS
     WITH (
@@ -778,7 +778,7 @@ resource "confluent_flink_statement" "create_critical_cves_table" {
       `fixed_version` STRING COMMENT 'The first version without the vulnerability',
       `cvss_score` DOUBLE COMMENT 'CVSS score, always 9.0 or more: lab 6.1 copies only the critical findings, so a lower score here is a filter leak',
       `finding` STRING COMMENT 'What the scanner said: where the package sits and whether the vulnerable code is used',
-      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
     )
     DISTRIBUTED INTO 1 BUCKETS
     WITH (
@@ -824,7 +824,7 @@ resource "confluent_flink_statement" "create_code_security_decisions_table" {
       `patch_finished_at` TIMESTAMP(3) COMMENT 'When the patch agent finished, from its reply; null unless parsed',
       `agent_input` STRING COMMENT 'The JSON object the agent was given, as the INSERT passed it to AI_RUN_AGENT',
       `raw_response` STRING COMMENT 'The full agent answer, kept for debugging when parsing returns null',
-      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND,
+      WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND,
       PRIMARY KEY (`event_time`, `finding_id`) NOT ENFORCED
     )
     DISTRIBUTED BY (`event_time`, `finding_id`) INTO 1 BUCKETS
