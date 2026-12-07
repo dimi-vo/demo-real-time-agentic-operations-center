@@ -7001,3 +7001,38 @@ follow the theme, and for one button per use case that shows that use case alone
 **Impact.** `docs/data-flow.html` (regenerated), `docs/data-flow.md`; the gitignored generator.
 No Terraform; no wall code.
 Amends D-101.
+
+### D-107 · DECISION · The hints page explains `debug-agent` and `reset`
+**What.** A participant runs two scripts during the hackathon, `uv run debug-agent` and the scoped
+`uv run reset`. The team pages named each in one line, in the House rules and in two hints, with no
+word on their flags or on what debug-agent prints. The user asked for a section on the hints page
+that explains both.
+**Choice.** Settled with the user on 2026-12-07:
+- A **Tools at your disposal** block between the filter and the hint cards, under its heading alone.
+  One card per script, `#debug-agent` and `#reset`, eyebrow "Script", tagged `all` so the filter never hides them. The two
+  cards stand side by side in a `.split`, one height; a narrow screen stacks them.
+- **debug-agent.** Three commands: the default, `--wrong`, and `--all --minutes 15 --limit 30`. Then
+  the flags, in the user's words: `--use-case` with its four values, `--wrong` / `--false-alarm` /
+  `--correct`, `--limit`, `--minutes`. No `--creds`:
+  a participant has one card. The card doesn't describe the output, as the user asked: the script's
+  own legend and panel titles explain it.
+- **reset.** Titled "Reset your progress to start over"; "First, stop your INSERT statements" before
+  the commands; `--use-case <uc> --prefix team-<uc>` as the command, `--use-case` alone, `--topics`
+  for tables outside the prefix. A Flags list, one bullet per flag (`--use-case` with its four values,
+  `--prefix`, `--topics`) and what it takes back or empties. It deletes no statement and drops no
+  agent, so Run starts each statement again. It closes on "Remember, you can reset another team's
+  progress with `uv run reset`, but you should not", the picture carrying the quote (the scoped reset only
+  asks for a use case, so team isolation stays by convention, D-079). At the line's right, small
+  (180 px), the Uncle Ben still the user supplied (`site/great-power.jpg`, 360 px wide for sharp
+  screens). A plain `reset` and `reset-all`
+  go unmentioned: both refuse a participant's shared-env card and say why.
+- The commands name the use case the filter selects (`--use-case checkout`, `team-checkout`),
+  `<use-case>` with none selected. A hash naming an element of the block, like a hint's, selects
+  nothing. The shell lines reuse the `.sql` block, `#` comments in `.cmt`: no new CSS.
+- The hint cards below get a heading of their own, **Flink Tips** (`#h-flink-tips`, a `.sec.tips`
+  like the tools' `.sec.scripts`), so each section is about one thing: the two tools, then the SQL
+  patterns.
+- The use-case pages, the home page and the README are unchanged.
+**Impact.** `site/hints.html`, `site/great-power.jpg`, three rules in `site/site.css`. No Terraform;
+no script change.
+Amends D-100 (the hints page).

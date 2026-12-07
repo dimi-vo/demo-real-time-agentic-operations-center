@@ -188,10 +188,11 @@ a { color: inherit; }
 .sql .cmt { color: var(--text-2); }
 .sql .travel { color: var(--blue); font-weight: 600; }
 /* A column the progress statement reads, or the lines a hint is about: an amber tint and bar on
-   the whole line, so a name that also travels keeps its blue */
+   the whole line, so a name that also travels keeps its blue. Square corners, so lines next to each
+   other merge into one band. */
 .sql .prog, .sql .key {
   background: color-mix(in srgb, var(--accent) 13%, transparent); box-shadow: inset 2px 0 0 var(--accent);
-  border-radius: 2px; margin-left: -6px; padding-left: calc(4ch + 6px);
+  margin-left: -6px; padding-left: calc(4ch + 6px);
 }
 
 /* The hints page: the use-case filter, as the wall's text-size control, then a panel per hint */
@@ -226,9 +227,55 @@ a { color: inherit; }
 .compare .dont .sql { border-top: 2px solid var(--crit); }
 .compare .do .sql { border-top: 2px solid var(--green); }
 .compare-col > .sql { flex: 1; }
+/* The lines a Don't or a Do is about, in its colour */
+.compare .dont .sql .key { background: color-mix(in srgb, var(--crit) 11%, transparent); box-shadow: inset 2px 0 0 var(--crit); }
+.compare .do .sql .key { background: color-mix(in srgb, var(--green) 11%, transparent); box-shadow: inset 2px 0 0 var(--green); }
+/* The Don't and the Do in a tip's text, on a line of their own, in the comparison's label type and colours */
+.case-label {
+  display: block; font-family: var(--mono); font-size: 11px; font-weight: 500;
+  letter-spacing: 0.12em; text-transform: uppercase;
+}
+.case-label.dont { color: var(--crit); }
+.case-label.do { color: var(--green); }
 @media (max-width: 1000px) { .compare { grid-template-columns: minmax(0, 1fr); } }
 .prose { max-width: 80ch; display: flex; flex-direction: column; gap: 10px; line-height: 1.6; }
 .prose p { margin: 0; }
+/* The Flink tips: the title across the top, then the statement at the left and the text at the right,
+   which ends on a link or two into the Confluent Cloud docs. A Don't/Do pair stays side by side in
+   the left column. A narrow screen stacks them all. */
+.tips .hint, .notes .hint {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px 24px; align-items: start; padding: 16px 20px;
+}
+.tips .hint[hidden], .notes .hint[hidden] { display: none; }
+.tips .hint-head, .notes .hint-head { grid-column: 1 / -1; }
+.tips .compare { gap: 12px; }
+@media (max-width: 1000px) { .tips .hint, .notes .hint { grid-template-columns: minmax(0, 1fr); } }
+.docs { font-size: 13px; }
+.docs-label {
+  margin-right: 8px; font-family: var(--mono); font-size: 11px; font-weight: 500;
+  letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-3);
+}
+.prose a[target="_blank"]::after { content: " ↗"; }
+/* The nested-SELECT tip: two labelled statements one above the other in the left column. Each level
+   of the nested statement has a colour of its own, its lines tinted and barred, and the text's list
+   takes the same colours; the flat statement's copies are red. */
+.sql-stack { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.sql-stack .compare-label { color: var(--text-2); }
+.sql-stack .sql + .compare-label { margin-top: 6px; }
+/* An alternative's statement and its text, a row of their own under the main one */
+.tips .hint > .alt { margin-top: 14px; }
+.lvl-in { --lvl: var(--blue); }
+.lvl-mid { --lvl: var(--accent); }
+.lvl-out { --lvl: var(--green); }
+.sql .dup { --lvl: var(--crit); }
+.sql .lvl-in, .sql .lvl-mid, .sql .lvl-out, .sql .dup {
+  background: color-mix(in srgb, var(--lvl) 11%, transparent); box-shadow: inset 2px 0 0 var(--lvl);
+  margin-left: -6px; padding-left: calc(4ch + 6px);
+}
+.prose .levels { margin: 0; padding: 0; list-style: decimal inside; display: flex; flex-direction: column; gap: 8px; }
+.levels li { padding: 2px 0 2px 12px; box-shadow: inset 2px 0 0 var(--lvl); }
+.levels li::marker, .levels strong { color: var(--lvl); font-weight: 600; }
 .prose code, .intro code {
   font-family: var(--mono); font-size: 0.9em;
   padding: 1px 4px; border-radius: 3px; background: var(--raised);
@@ -246,6 +293,11 @@ a { color: inherit; }
 }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; }
 @media (max-width: 1000px) { .split { grid-template-columns: minmax(0, 1fr); } }
+/* The hints page's two script cards, side by side, one height (D-107) */
+.scripts .split { align-items: stretch; }
+/* The reset card's closing line, a small picture at its right */
+.meme { display: flex; align-items: center; gap: 14px; }
+.meme img { flex: none; width: 180px; height: auto; border-radius: 4px; border: 1px solid var(--hairline); }
 .prose ul, .prose ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
 .prose a { color: var(--blue); text-decoration-color: color-mix(in srgb, var(--blue) 40%, transparent); text-underline-offset: 2px; }
 .prose a:hover { text-decoration-color: var(--blue); }

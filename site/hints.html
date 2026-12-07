@@ -36,530 +36,789 @@
         </div>
       </div>
 
-      <!-- data-use-cases: "all", or the use cases the hint is for, space-separated -->
-      <div class="hints">
-        <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-create-agent">
-          <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-create-agent">Create an agent</h3></header>
-          <div class="sql">
-            <span class="l">CREATE AGENT `my_agent`</span>
-            <span class="l key">USING MODEL `llm_textgen_model`</span>
-            <span class="l key">USING PROMPT 'You are the returns desk of a bookshop. Each input is one JSON object, one return request: id and details. Decide whether to accept it.'</span>
-            <span class="l">WITH (</span>
-            <span class="l">  'handle_exception' = 'continue',</span>
-            <span class="l">  'max_consecutive_failures' = '3',</span>
-            <span class="l">  'request_timeout' = '60'</span>
-            <span class="l">);</span>
-          </div>
-          <div class="prose">
-            <p><strong>Why.</strong> An agent is a model with a prompt of its own, so a statement can call it by
-              name with <code>AI_RUN_AGENT</code>. <code>llm_textgen_model</code> is deployed for you: there's no
-              <code>CREATE CONNECTION</code> or <code>CREATE MODEL</code> to write for it. The prompt is one single-quoted
-              SQL string, so it can't hold an apostrophe: write "does not" for "doesn't", or double it.</p>
-            <p>Keep the <code>WITH</code> options. <code>request_timeout</code> gives each call up to 60 seconds,
-              and <code>handle_exception = continue</code> keeps the statement running when a call fails. To change
-              the prompt, <code>DROP AGENT IF EXISTS `my_agent`;</code> and create it again.</p>
-            <p><strong>What you get.</strong> An agent any of your statements can call, whose prompt you change in
-              one place.</p>
-          </div>
-        </section>
+      <!-- Tools at your disposal (D-107): before the hints, and never filtered out, both cards tagged "all".
+           The commands name the use case the filter selects, <use-case> with none selected. -->
+      <section class="sec scripts" aria-labelledby="h-scripts">
+        <header class="sec-head"><h3 id="h-scripts">Tools at your disposal</h3></header>
+        <div class="split">
+          <section class="hint panel frame" data-use-cases="all" aria-labelledby="debug-agent">
+            <header class="hint-head"><span class="eyebrow">Script</span><h3 id="debug-agent">See your agent's decisions</h3></header>
+            <div class="sql">
+              <span class="l cmt"># Your agent's wrong decisions, false alarms and missing decisions</span>
+              <span class="l key">uv run debug-agent --use-case <span class="uc">&lt;use-case&gt;</span></span>
+              <span class="l"> </span>
+              <span class="l cmt"># Only the wrong decisions</span>
+              <span class="l">uv run debug-agent --use-case <span class="uc">&lt;use-case&gt;</span> --wrong</span>
+              <span class="l"> </span>
+              <span class="l cmt"># Every record of the last 15 minutes, the right ones too, the newest 30</span>
+              <span class="l">uv run debug-agent --use-case <span class="uc">&lt;use-case&gt;</span> --all --minutes 15 --limit 30</span>
+            </div>
+            <div class="prose">
+              <p><strong>Flags.</strong> They change which records show and how many:</p>
+              <ul>
+                <li><code>--use-case</code>, must be one of <code>[web-gateway | payments | checkout | code-security]</code></li>
+                <li><code>--wrong</code>, <code>--false-alarm</code>, <code>--correct</code>: Give two or three to see
+                  those together.</li>
+                <li><code>--limit 30</code>: the newest 30 records. Default is 10.</li>
+                <li><code>--minutes 15</code>: the last 15 minutes. Default is 60.</li>
+              </ul>
+            </div>
+          </section>
 
-        <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-json-answer">
-          <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-json-answer">Make the agent answer in JSON</h3></header>
-          <div class="sql">
-            <span class="l">CREATE AGENT `my_agent`</span>
-            <span class="l">USING MODEL `llm_textgen_model`</span>
-            <span class="l key">USING PROMPT 'OUTPUT FORMAT — your final answer is exactly one JSON object on one line, and nothing else: no markdown, no code fences, no text before or after it. Always give every key, in this order:</span>
-            <span class="l key">- verdict: "ACCEPT" or "REJECT"</span>
-            <span class="l key">- reason: one or two sentences, plain text on one line</span>
-            <span class="l key">Never omit a key, never write an empty string.</span>
-            <span class="l"> </span>
-            <span class="l">Correct ACCEPT example:</span>
-            <span class="l">Input: {"id":"R-1001","details":"The book arrived two days ago with its cover torn."}</span>
-            <span class="l">{"verdict":"ACCEPT","reason":"The book arrived damaged, so the customer gets a refund."}</span>
-            <span class="l"> </span>
-            <span class="l">Correct REJECT example:</span>
-            <span class="l">Input: {"id":"R-1002","details":"I read it and did not like the ending."}</span>
-            <span class="l">{"verdict":"REJECT","reason":"The book is not faulty, and not liking it is no reason for a return."}</span>
-            <span class="l"> </span>
-            <span class="l">You are the returns desk of a bookshop. Each input is one JSON object, one return request: id and details. Decide whether to accept it.</span>
-            <span class="l"> </span>
-            <span class="l">RULES — apply them in order and stop at the first that matches:</span>
-            <span class="l">1. ACCEPT — the book arrived damaged, or it is not the book that was ordered.</span>
-            <span class="l">2. REJECT — everything else.</span>
-            <span class="l"> </span>
-            <span class="l key">STRICT VALUES — verdict must be exactly ACCEPT or REJECT, with no extra words. Use only what the input says.'</span>
-            <span class="l">WITH (</span>
-            <span class="l">  'handle_exception' = 'continue',</span>
-            <span class="l">  'max_consecutive_failures' = '3',</span>
-            <span class="l">  'request_timeout' = '60'</span>
-            <span class="l">);</span>
-          </div>
-          <div class="prose">
-            <p><strong>Why.</strong> The INSERT reads the answer with <code>JSON_VALUE</code>, which needs one JSON
-              object and nothing around it. The format comes first, so it's the first thing the model reads. An
-              example for each answer shows the exact shape. Write your own examples rather than copying rows
-              from your input, so you can still test the agent on rows it hasn't seen.</p>
-            <p>Numbered rules, applied in order, settle the cases where two answers seem to fit. Strict values
-              matter because readers compare the words exactly: <code>ACCEPTED</code> or <code>Accept.</code> is
-              not <code>ACCEPT</code>.</p>
-            <p><strong>What you get.</strong> An answer the INSERT can parse every time, with values your readers
-              can compare.</p>
-          </div>
-        </section>
-
-        <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-call-parse">
-          <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-call-parse">Call an agent with JSON and parse its answer</h3></header>
-          <div class="sql">
-            <span class="l">INSERT INTO `my_decisions`</span>
-            <span class="l">SELECT</span>
-            <span class="l">  `event_time`,</span>
-            <span class="l">  `id`,</span>
-            <span class="l key">  UPPER(TRIM(JSON_VALUE(`answer`, '$.verdict'))),</span>
-            <span class="l key">  TRIM(JSON_VALUE(`answer`, '$.reason')),</span>
-            <span class="l">  `agent_input`,</span>
-            <span class="l">  `raw_response`</span>
-            <span class="l">FROM (</span>
-            <span class="l">  SELECT</span>
-            <span class="l">    s.`event_time`, s.`id`, s.`agent_input`,</span>
-            <span class="l">    a.`agent_response` AS `raw_response`,</span>
-            <span class="l key">    REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`</span>
-            <span class="l">  FROM (</span>
-            <span class="l">    SELECT</span>
-            <span class="l">      `event_time`,</span>
-            <span class="l">      `id`,</span>
-            <span class="l key">      JSON_OBJECT(</span>
-            <span class="l key">        KEY 'id' VALUE `id`,</span>
-            <span class="l key">        KEY 'details' VALUE `details`</span>
-            <span class="l key">      ) AS `agent_input`</span>
-            <span class="l">    FROM `my_events`</span>
-            <span class="l">  ) s,</span>
-            <span class="l">  LATERAL TABLE(AI_RUN_AGENT('my_agent', s.`agent_input`)) AS a(`agent_status`, `agent_response`)</span>
-            <span class="l">) r;</span>
-          </div>
-          <div class="prose">
-            <p><strong>Why.</strong> <code>JSON_OBJECT</code> turns columns into the one JSON object the prompt
-              describes, each under the name the prompt uses. Built once, in the innermost <code>SELECT</code>, it is
-              both what the agent gets and what you store as <code>agent_input</code>.</p>
-            <p>Models sometimes wrap the answer in a <code>```json</code> code fence anyway, and the
-              <code>REPLACE</code> strips it. <code>JSON_VALUE</code> then reads each key, and gives null when the key
-              is missing or the answer isn't JSON, a failed call included. <code>UPPER</code> and <code>TRIM</code>
-              forgive case and stray spaces. <code>raw_response</code> keeps the answer as it came, for when a field
-              parses to null.</p>
-            <p><strong>What you get.</strong> One row per input, the answer's fields in columns of their own, and
-              what went into the agent and came out of it next to them. On a decisions table, those two columns are
-              what <code>uv run debug-agent</code> shows you.</p>
-          </div>
-        </section>
-
-        <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-filter">
-          <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-filter">Filter before you call the agent</h3></header>
-          <div class="compare">
-            <div class="compare-col dont">
-              <span class="compare-label">Don't: filter after the call</span>
-              <div class="sql">
-                <span class="l">INSERT INTO `my_decisions`</span>
-                <span class="l">SELECT</span>
-                <span class="l">  s.`event_time`,</span>
-                <span class="l">  s.`id`,</span>
-                <span class="l">  a.`agent_response`</span>
-                <span class="l">FROM `my_events` s,</span>
-                <span class="l">LATERAL TABLE(AI_RUN_AGENT(</span>
-                <span class="l">  'my_agent',</span>
-                <span class="l">  JSON_OBJECT(</span>
-                <span class="l">    KEY 'id' VALUE s.`id`,</span>
-                <span class="l">    KEY 'details' VALUE s.`details`</span>
-                <span class="l">  )</span>
-                <span class="l">)) AS a(`agent_status`, `agent_response`)</span>
-                <span class="l key">WHERE s.`my_status` = 'HIGH';</span>
+          <section class="hint panel frame" data-use-cases="all" aria-labelledby="reset">
+            <header class="hint-head"><span class="eyebrow">Script</span><h3 id="reset">Reset your progress to start over</h3></header>
+            <div class="prose">
+              <p><strong>First, stop your INSERT statements.</strong></p>
+            </div>
+            <div class="sql">
+              <span class="l cmt"># Take back your decisions and empty your own tables</span>
+              <span class="l key">uv run reset --use-case <span class="uc">&lt;use-case&gt;</span> --prefix team-<span class="uc">&lt;use-case&gt;</span></span>
+              <span class="l"> </span>
+              <span class="l cmt"># Only your decisions</span>
+              <span class="l">uv run reset --use-case <span class="uc">&lt;use-case&gt;</span></span>
+              <span class="l"> </span>
+              <span class="l cmt"># Tables whose names don't start with your prefix, by name</span>
+              <span class="l">uv run reset --topics my_results,my_notes</span>
+            </div>
+            <div class="prose">
+              <p><strong>Flags.</strong> Each works on its own or with the others:</p>
+              <ul>
+                <li><code>--use-case</code>, must be one of <code>[web-gateway | payments | checkout | code-security]</code>:
+                  resets your progress.</li>
+                <li><code>--prefix team-<span class="uc">&lt;use-case&gt;</span></code>: empties every table whose name
+                  starts with your team's prefix. The tables stay, their rows go.</li>
+                <li><code>--topics a,b,c</code>: empties the tables you name, comma-separated. The tables stay, their
+                  rows go.</li>
+              </ul>
+              <p><strong>Afterwards.</strong> Reset deletes no statement and drops no agent. Your SQL stays in your
+                workspace: click Run to start each statement again.</p>
+              <div class="meme">
+                <p><strong>Remember,</strong> you can reset another team's
+                  progress with <code>uv run reset</code>, but you should not.</p>
+                <img src="great-power.jpg" width="180" height="120"
+                  alt="Uncle Ben in Spider-Man (2002): Remember, with great power comes great responsibility." />
               </div>
             </div>
-            <div class="compare-col do">
-              <span class="compare-label">Do: filter before the call</span>
+          </section>
+        </div>
+      </section>
+
+      <!-- Important notes: rules for every use case, before the hints, never filtered out (tagged "all"). -->
+      <section class="sec notes" aria-labelledby="h-notes">
+        <header class="sec-head"><h3 id="h-notes">Important notes</h3></header>
+        <div class="hints">
+          <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-watermark">
+            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-watermark">Put a 5-second watermark on your event time</h3></header>
+            <div class="sql">
+              <span class="l">CREATE TABLE IF NOT EXISTS `my_results` (</span>
+              <span class="l">  `event_time` TIMESTAMP(3),</span>
+              <span class="l cmt">  -- your other columns</span>
+              <span class="l key">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND</span>
+              <span class="l">)</span>
+            </div>
+            <div class="prose">
+              <p>If your table has an event time column, the moment each row happened, put the watermark on that
+                column. Every table here with an <code>event_time</code> column has one. Without it, the next statement
+                can't window or join on that time.</p>
+              <p>Make it 5 seconds, as above. A row more than 5 seconds behind the newest one is late, and a window or
+                join on that time drops it.</p>
+              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/statements/create-table.html#watermark-clause" target="_blank" rel="noopener">The WATERMARK clause</a> · <a href="https://docs.confluent.io/cloud/current/flink/concepts/timely-stream-processing.html#event-time-and-watermarks" target="_blank" rel="noopener">Event time and watermarks</a></p>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="sec tips" aria-labelledby="h-flink-tips">
+        <header class="sec-head"><h3 id="h-flink-tips">Flink Tips</h3></header>
+        <!-- data-use-cases: "all", or the use cases the hint is for, space-separated.
+             A tip explains the idea and ends on at most two links into the Confluent Cloud docs, which
+             hold the options and the syntax: the tip doesn't repeat them. No link where no page fits. -->
+        <div class="hints">
+          <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-create-agent">
+            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-create-agent">Create an agent</h3></header>
+            <div class="sql">
+              <span class="l">CREATE AGENT `my_agent`</span>
+              <span class="l key">USING MODEL `llm_textgen_model`</span>
+              <span class="l key">USING PROMPT '...'</span>
+              <span class="l">WITH (</span>
+              <span class="l">  'handle_exception' = 'continue',</span>
+              <span class="l">  'max_consecutive_failures' = '3',</span>
+              <span class="l">  'request_timeout' = '60'</span>
+              <span class="l">);</span>
+            </div>
+            <div class="prose">
+              <p>An agent is a model with a prompt of its own. <code>llm_textgen_model</code> is deployed for you, no
+                need to use an external LLM. The prompt is one single-quoted SQL string, so it can't hold an
+                apostrophe: write "does not" for "doesn't".</p>
+              <p>To change the prompt, <code>DROP AGENT IF EXISTS `my_agent`;</code> and create it again.</p>
+              <p>The displayed options work, but feel free to adjust them if you want or need to.</p>
+              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/statements/create-agent.html#standard-agent-options" target="_blank" rel="noopener">CREATE AGENT and its options</a></p>
+            </div>
+          </section>
+
+          <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-own-model">
+            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-own-model">Use a different model</h3></header>
+            <div class="sql">
+              <span class="l cmt">-- The models offered in your region, each as system.&lt;provider&gt;.&lt;model&gt;</span>
+              <span class="l">SHOW MODELS;</span>
+              <span class="l"> </span>
+              <span class="l">CREATE MODEL `my_model`</span>
+              <span class="l">INPUT (prompt STRING)</span>
+              <span class="l">OUTPUT (response STRING)</span>
+              <span class="l">WITH (</span>
+              <span class="l">  'provider' = 'confluent',</span>
+              <span class="l">  'task' = 'text_generation',</span>
+              <span class="l key">  'confluent.model' = 'anthropic.claude-sonnet-4-6',</span>
+              <span class="l">  'confluent.params.max_tokens' = '50000'</span>
+              <span class="l">);</span>
+              <span class="l"> </span>
+              <span class="l">CREATE AGENT `my_agent`</span>
+              <span class="l key">USING MODEL `my_model`</span>
+              <span class="l">USING PROMPT '...'</span>
+              <span class="l">WITH (</span>
+              <span class="l">  'handle_exception' = 'continue',</span>
+              <span class="l">  'max_consecutive_failures' = '3',</span>
+              <span class="l">  'request_timeout' = '60'</span>
+              <span class="l">);</span>
+            </div>
+            <div class="prose">
+              <p><code>llm_textgen_model</code> runs Claude Haiku 4.5. Another model may follow your prompt better,
+                or answer more slowly and cost more. With <code>'provider' = 'confluent'</code>, Confluent Cloud runs
+                the model for you, as it does <code>llm_textgen_model</code>: no connection and no API key to
+                write.</p>
+              <p>Put a name <code>SHOW MODELS</code> lists in <code>confluent.model</code>, without the
+                <code>system.</code> prefix. <code>max_tokens</code> is the same as <code>llm_textgen_model</code>'s.
+                Start the model's name with your team's prefix, as you do your tables, and name it in your agent's
+                <code>USING MODEL</code>.</p>
+              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/statements/create-model.html#confluent-model" target="_blank" rel="noopener">CREATE MODEL, Confluent-managed models</a> · <a href="https://docs.confluent.io/cloud/current/ai/managed-model.html#supported-models" target="_blank" rel="noopener">Supported models</a></p>
+            </div>
+          </section>
+
+          <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-json-answer">
+            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-json-answer">Make the agent answer in JSON</h3></header>
+            <div class="sql">
+              <span class="l">CREATE AGENT `my_agent`</span>
+              <span class="l">USING MODEL `llm_textgen_model`</span>
+              <span class="l key">USING PROMPT 'OUTPUT FORMAT — your final answer is exactly one JSON object on one line, and nothing else: no markdown, no code fences, no text before or after it. Always give every key, in this order:</span>
+              <span class="l key">- verdict: "ACCEPT" or "REJECT"</span>
+              <span class="l key">- reason: one or two sentences, plain text on one line</span>
+              <span class="l key">Never omit a key, never write an empty string.</span>
+              <span class="l"> </span>
+              <span class="l">Correct ACCEPT example:</span>
+              <span class="l">Input: {"id":"R-1001","details":"The book arrived two days ago with its cover torn."}</span>
+              <span class="l">{"verdict":"ACCEPT","reason":"The book arrived damaged, so the customer gets a refund."}</span>
+              <span class="l"> </span>
+              <span class="l">Correct REJECT example:</span>
+              <span class="l">Input: {"id":"R-1002","details":"I read it and did not like the ending."}</span>
+              <span class="l">{"verdict":"REJECT","reason":"The book is not faulty, and not liking it is no reason for a return."}</span>
+              <span class="l"> </span>
+              <span class="l">You are the returns desk of a bookshop. Each input is one JSON object, one return request: id and details. Decide whether to accept it.</span>
+              <span class="l"> </span>
+              <span class="l">RULES — apply them in order and stop at the first that matches:</span>
+              <span class="l">1. ACCEPT — the book arrived damaged, or it is not the book that was ordered.</span>
+              <span class="l">2. REJECT — everything else.</span>
+              <span class="l"> </span>
+              <span class="l key">STRICT VALUES — verdict must be exactly ACCEPT or REJECT, with no extra words. Use only what the input says.'</span>
+              <span class="l">WITH (</span>
+              <span class="l">  'handle_exception' = 'continue',</span>
+              <span class="l">  'max_consecutive_failures' = '3',</span>
+              <span class="l">  'request_timeout' = '60'</span>
+              <span class="l">);</span>
+            </div>
+            <div class="prose">
+              <p>This prompt doesn't guarantee a correct answer. Different models may or may not respect this
+                structure: some put text around the JSON, or wrap it in a code fence. The next tip,
+                <a href="#h-call-parse">Call an agent with JSON and parse its answer</a>, pulls the JSON part out of
+                whatever comes back.</p>
+              <p>The demo uses Claude Haiku 4.5 by default: it's the model behind <code>llm_textgen_model</code>. If
+                you want, you can create a model of your own, as in <a href="#h-own-model">Use a different
+                model</a>.</p>
+            </div>
+          </section>
+
+          <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-call-parse">
+            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-call-parse">Call an agent with JSON and parse its answer</h3></header>
+            <div class="sql">
+              <span class="l">INSERT INTO `my_decisions`</span>
+              <span class="l">SELECT</span>
+              <span class="l">  `event_time`,</span>
+              <span class="l">  `id`,</span>
+              <span class="l key">  UPPER(TRIM(JSON_VALUE(`answer`, '$.verdict'))),</span>
+              <span class="l key">  TRIM(JSON_VALUE(`answer`, '$.reason')),</span>
+              <span class="l">  `agent_input`,</span>
+              <span class="l">  `raw_response`</span>
+              <span class="l">FROM (</span>
+              <span class="l">  SELECT</span>
+              <span class="l">    inputs.`event_time`, inputs.`id`, inputs.`agent_input`,</span>
+              <span class="l">    a.`agent_response` AS `raw_response`,</span>
+              <span class="l key">    REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`</span>
+              <span class="l">  FROM (</span>
+              <span class="l">    SELECT</span>
+              <span class="l">      `event_time`,</span>
+              <span class="l">      `id`,</span>
+              <span class="l key">      JSON_OBJECT(</span>
+              <span class="l key">        KEY 'id' VALUE `id`,</span>
+              <span class="l key">        KEY 'details' VALUE `details`</span>
+              <span class="l key">      ) AS `agent_input`</span>
+              <span class="l">    FROM `my_events`</span>
+              <span class="l">  ) AS inputs,</span>
+              <span class="l">  LATERAL TABLE(AI_RUN_AGENT('my_agent', inputs.`agent_input`)) AS a(`agent_status`, `agent_response`)</span>
+              <span class="l">) r;</span>
+            </div>
+            <div class="prose">
+              <p><code>JSON_OBJECT</code> turns columns into the one JSON object the prompt
+                describes. Here it is built once, in the innermost <code>SELECT</code>. How the three
+                <code>SELECT</code>s fit together is the next tip:
+                <a href="#h-nested-select">Read the nested SELECTs from the inside out</a>.</p>
+              <p>Models sometimes wrap the answer in a <code>```json</code> code fence anyway. We can use the
+                <code>REPLACE</code> function to strip it. <code>JSON_VALUE</code> gives null when the key is missing or
+                the answer isn't JSON. This covers the case where a call to the agent fails. <code>raw_response</code>
+                keeps the answer as it came. This can help you if you need to debug.</p>
+              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/functions/model-inference-functions.html#ai-run-agent" target="_blank" rel="noopener">AI_RUN_AGENT</a> · <a href="https://docs.confluent.io/cloud/current/flink/reference/functions/json-functions.html" target="_blank" rel="noopener">JSON functions</a></p>
+            </div>
+          </section>
+
+          <!-- The previous tip's statement, each nested SELECT in a colour of its own (lvl-in, lvl-mid,
+               lvl-out), the text's list in the same colours. Then the two alternatives, a row each: flat,
+               its copies red; and a table per step, its three statements in the nested SELECTs' colours. -->
+          <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-nested-select">
+            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-nested-select">Read the nested SELECTs from the inside out</h3></header>
+            <div class="sql-stack">
+              <span class="compare-label">Nested: each step once</span>
+              <div class="sql">
+                <span class="l lvl-out">INSERT INTO `my_decisions`</span>
+                <span class="l lvl-out">SELECT</span>
+                <span class="l lvl-out">  `event_time`,</span>
+                <span class="l lvl-out">  `id`,</span>
+                <span class="l lvl-out">  UPPER(TRIM(JSON_VALUE(`answer`, '$.verdict'))),</span>
+                <span class="l lvl-out">  TRIM(JSON_VALUE(`answer`, '$.reason')),</span>
+                <span class="l lvl-out">  `agent_input`,</span>
+                <span class="l lvl-out">  `raw_response`</span>
+                <span class="l lvl-out">FROM (</span>
+                <span class="l lvl-mid">  SELECT</span>
+                <span class="l lvl-mid">    inputs.`event_time`, inputs.`id`, inputs.`agent_input`,</span>
+                <span class="l lvl-mid">    a.`agent_response` AS `raw_response`,</span>
+                <span class="l lvl-mid">    REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`</span>
+                <span class="l lvl-mid">  FROM (</span>
+                <span class="l lvl-in">    SELECT</span>
+                <span class="l lvl-in">      `event_time`,</span>
+                <span class="l lvl-in">      `id`,</span>
+                <span class="l lvl-in">      JSON_OBJECT(</span>
+                <span class="l lvl-in">        KEY 'id' VALUE `id`,</span>
+                <span class="l lvl-in">        KEY 'details' VALUE `details`</span>
+                <span class="l lvl-in">      ) AS `agent_input`</span>
+                <span class="l lvl-in">    FROM `my_events`</span>
+                <span class="l lvl-mid">  ) AS inputs,</span>
+                <span class="l lvl-mid">  LATERAL TABLE(AI_RUN_AGENT('my_agent', inputs.`agent_input`)) AS a(`agent_status`, `agent_response`)</span>
+                <span class="l lvl-out">) r;</span>
+              </div>
+            </div>
+            <div class="prose">
+              <p>This one statement does three things:</p>
+              <ol class="levels">
+                <li class="lvl-in"><strong>Builds the agent's input.</strong> The innermost <code>SELECT</code> reads
+                  <code>my_events</code> and builds the agent's input with <code>JSON_OBJECT</code>, using fields that
+                  are in <code>my_events</code>.</li>
+                <li class="lvl-mid"><strong>Calls the agent.</strong> <code>AS inputs</code> names the innermost
+                  <code>SELECT</code>'s rows, so the middle <code>SELECT</code> can point at their columns: it calls the
+                  agent on <code>inputs.agent_input</code>. The <code>LATERAL TABLE</code> makes one call per row and
+                  joins the reply onto it. The middle <code>SELECT</code> keeps the reply as <code>raw_response</code>,
+                  and strips the code fence into <code>answer</code>.</li>
+                <li class="lvl-out"><strong>Reads and parses its answer.</strong> The outer <code>SELECT</code> reads
+                  <code>verdict</code> and <code>reason</code> out of <code>answer</code> with <code>JSON_VALUE</code>,
+                  and the <code>INSERT</code> writes the row.</li>
+              </ol>
+              <p>Each step is a <code>SELECT</code> that reads the rows of the one inside it, so read the statement
+                from the inside out, the way the rows go.</p>
+              <p><strong>Why.</strong> A <code>SELECT</code> can't use a name it gives a column itself:
+                <code>JSON_VALUE(`answer`, ...)</code> next to <code>... AS `answer`</code> fails. The
+                <code>SELECT</code> around it can. So each level works a value out once and names it, and the level
+                around it uses the name. <code>agent_input</code> is both what the agent gets and what you store, and
+                <code>answer</code> is cleaned once for every field you read. A <code>WITH</code> clause names the same
+                steps, written top-down instead.</p>
+            </div>
+
+            <div class="sql-stack alt">
+              <span class="compare-label">Alternative 1: flat, every copy written out</span>
               <div class="sql">
                 <span class="l">INSERT INTO `my_decisions`</span>
                 <span class="l">SELECT</span>
-                <span class="l">  s.`event_time`,</span>
-                <span class="l">  s.`id`,</span>
+                <span class="l">  events.`event_time`,</span>
+                <span class="l">  events.`id`,</span>
+                <span class="l dup">  UPPER(TRIM(JSON_VALUE(REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', ''), '$.verdict'))),</span>
+                <span class="l dup">  TRIM(JSON_VALUE(REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', ''), '$.reason')),</span>
+                <span class="l dup">  JSON_OBJECT(KEY 'id' VALUE events.`id`, KEY 'details' VALUE events.`details`),</span>
                 <span class="l">  a.`agent_response`</span>
-                <span class="l key">FROM (</span>
-                <span class="l key">  SELECT *</span>
-                <span class="l key">  FROM `my_events`</span>
-                <span class="l key">  WHERE `my_status` = 'HIGH'</span>
-                <span class="l key">) s,</span>
+                <span class="l">FROM `my_events` AS events,</span>
                 <span class="l">LATERAL TABLE(AI_RUN_AGENT(</span>
                 <span class="l">  'my_agent',</span>
-                <span class="l">  JSON_OBJECT(</span>
-                <span class="l">    KEY 'id' VALUE s.`id`,</span>
-                <span class="l">    KEY 'details' VALUE s.`details`</span>
-                <span class="l">  )</span>
+                <span class="l dup">  JSON_OBJECT(KEY 'id' VALUE events.`id`, KEY 'details' VALUE events.`details`)</span>
                 <span class="l">)) AS a(`agent_status`, `agent_response`);</span>
               </div>
             </div>
-          </div>
-          <div class="prose">
-            <p><strong>Why.</strong> Each row that reaches <code>AI_RUN_AGENT</code> is one agent call, which
-              takes seconds and spends model tokens. The two statements write the same rows. They differ in where
-              the <code>WHERE</code> sits.</p>
-            <p><strong>Don't.</strong> Here the <code>WHERE</code> comes after the <code>LATERAL</code> join, so the
-              planner decides whether the filter runs before the call or after it. If it runs after, every row of
-              <code>my_events</code> goes to the agent. The answers for the rows the <code>WHERE</code> then drops
-              are thrown away, after you've waited for them and paid for them.</p>
-            <p><strong>Do.</strong> Put the <code>WHERE</code> in a subquery, a <code>SELECT *</code> over the
-              source, under the <code>LATERAL</code> join. The subquery hands the call only the rows that pass, so
-              rows are filtered before the call whatever the planner does.</p>
-            <p><strong>What you get.</strong> The agent sees only the rows you want an answer for. Fewer calls
-              go out, the statement keeps up with its input, and no answer gets thrown away.</p>
-          </div>
-        </section>
+            <div class="prose alt">
+              <p><strong>Alternative 1: flat.</strong> One flat <code>SELECT</code> writes the same rows, with each
+                expression written out wherever it's used: the <code>JSON_OBJECT</code> twice, the <code>REPLACE</code>
+                once per field, the copies in red. They have to change together. Change the call's
+                <code>JSON_OBJECT</code> and forget the stored one, and <code>uv run debug-agent</code> shows you an
+                input the agent never got.</p>
+            </div>
 
-        <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-own-table">
-          <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-own-table">Create a table for your own results</h3></header>
-          <div class="sql">
-            <span class="l">CREATE TABLE IF NOT EXISTS `my_results` (</span>
-            <span class="l">  `event_time` TIMESTAMP(3),</span>
-            <span class="l">  `id` STRING,</span>
-            <span class="l">  `verdict` STRING,</span>
-            <span class="l">  `reason` STRING,</span>
-            <span class="l">  `raw_response` STRING,</span>
-            <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND</span>
-            <span class="l">)</span>
-            <span class="l">DISTRIBUTED INTO 1 BUCKETS</span>
-            <span class="l">WITH (</span>
-            <span class="l">  'changelog.mode' = 'append',</span>
-            <span class="l key">  'kafka.cleanup-policy' = 'delete',</span>
-            <span class="l key">  'kafka.consumer.isolation-level' = 'read-uncommitted',</span>
-            <span class="l key">  'kafka.retention.time' = '24 h',</span>
-            <span class="l">  'scan.startup.mode' = 'earliest-offset'</span>
-            <span class="l">);</span>
-          </div>
-          <div class="prose">
-            <p><strong>Why.</strong> A table you create is a Kafka topic: one statement writes it and the next reads
-              it. Flink commits what it writes about once a minute, and a reader that waits for commits sees each row
-              up to a minute late. So every table between two statements reads uncommitted. Delete cleanup with a
-              retention lets <code>uv run reset --prefix</code> empty the topic. One bucket keeps the rows in the
-              order they were written, and the watermark lets the next statement window or join on
-              <code>event_time</code>. Start the name with your team's prefix, as your use-case page says.</p>
-            <p>Append, as here, when every row is new. When a row replaces an earlier one with the same key, add a
-              <code>PRIMARY KEY (...) NOT ENFORCED</code>, distribute by that key and set
-              <code>'changelog.mode' = 'upsert'</code>, as the decisions tables do. <code>IF NOT EXISTS</code> never
-              changes a table that exists: to change one, drop it first.</p>
-            <p><strong>What you get.</strong> A table the next statement reads as soon as a row is written, and that
-              you can empty to start over.</p>
-          </div>
-        </section>
+            <div class="sql-stack alt">
+              <span class="compare-label">Alternative 2: a table per step, chained</span>
+              <div class="sql">
+                <span class="l cmt lvl-in">-- 1. Build the agent's input</span>
+                <span class="l lvl-in">INSERT INTO `my_inputs`</span>
+                <span class="l lvl-in">SELECT</span>
+                <span class="l lvl-in">  `event_time`,</span>
+                <span class="l lvl-in">  `id`,</span>
+                <span class="l lvl-in">  JSON_OBJECT(</span>
+                <span class="l lvl-in">    KEY 'id' VALUE `id`,</span>
+                <span class="l lvl-in">    KEY 'details' VALUE `details`</span>
+                <span class="l lvl-in">  ) AS `agent_input`</span>
+                <span class="l lvl-in">FROM `my_events`;</span>
+                <span class="l"> </span>
+                <span class="l cmt lvl-mid">-- 2. Call the agent</span>
+                <span class="l lvl-mid">INSERT INTO `my_replies`</span>
+                <span class="l lvl-mid">SELECT</span>
+                <span class="l lvl-mid">  inputs.`event_time`, inputs.`id`, inputs.`agent_input`,</span>
+                <span class="l lvl-mid">  a.`agent_response` AS `raw_response`,</span>
+                <span class="l lvl-mid">  REPLACE(REPLACE(a.`agent_response`, '```json', ''), '```', '') AS `answer`</span>
+                <span class="l lvl-mid">FROM `my_inputs` AS inputs,</span>
+                <span class="l lvl-mid">LATERAL TABLE(AI_RUN_AGENT('my_agent', inputs.`agent_input`)) AS a(`agent_status`, `agent_response`);</span>
+                <span class="l"> </span>
+                <span class="l cmt lvl-out">-- 3. Read and parse its answer</span>
+                <span class="l lvl-out">INSERT INTO `my_decisions`</span>
+                <span class="l lvl-out">SELECT</span>
+                <span class="l lvl-out">  `event_time`,</span>
+                <span class="l lvl-out">  `id`,</span>
+                <span class="l lvl-out">  UPPER(TRIM(JSON_VALUE(`answer`, '$.verdict'))),</span>
+                <span class="l lvl-out">  TRIM(JSON_VALUE(`answer`, '$.reason')),</span>
+                <span class="l lvl-out">  `agent_input`,</span>
+                <span class="l lvl-out">  `raw_response`</span>
+                <span class="l lvl-out">FROM `my_replies`;</span>
+              </div>
+            </div>
+            <div class="prose alt">
+              <p><strong>Alternative 2: a table per step.</strong> Each <code>SELECT</code> becomes a statement of its
+                own that writes a table, and the next statement reads that table's topic: the same three steps, in the
+                same colours, chained through <code>my_inputs</code> and <code>my_replies</code>.</p>
+              <p>Each step's rows sit in a table you can query on their own. And you can change how the answer is
+                parsed and run step 3 again without calling the agent again: it reads the replies already in
+                <code>my_replies</code>.</p>
+              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/queries/select.html#table-expression" target="_blank" rel="noopener">SELECT, a subquery as a table</a> · <a href="https://docs.confluent.io/cloud/current/flink/reference/queries/with.html" target="_blank" rel="noopener">WITH clause</a></p>
+            </div>
+          </section>
 
-        <section class="hint panel frame" data-use-cases="checkout" aria-labelledby="h-two-tables">
-          <header class="hint-head"><span class="eyebrow">checkout</span><h3 id="h-two-tables">Send one stream to two tables</h3></header>
-          <div class="sql">
-            <span class="l">EXECUTE STATEMENT SET</span>
-            <span class="l">BEGIN</span>
-            <span class="l">  INSERT INTO `my_refunds`</span>
-            <span class="l">  SELECT `event_time`, `id`, `verdict`, `reason`</span>
-            <span class="l">  FROM `my_verdicts`</span>
-            <span class="l key">  WHERE `verdict` = 'ACCEPT';</span>
-            <span class="l"> </span>
-            <span class="l">  INSERT INTO `my_review`</span>
-            <span class="l">  SELECT `event_time`, `id`, `verdict`, `reason`</span>
-            <span class="l">  FROM `my_verdicts`</span>
-            <span class="l key">  WHERE `verdict` IS DISTINCT FROM 'ACCEPT';</span>
-            <span class="l">END;</span>
-          </div>
-          <div class="prose">
-            <p><strong>Why.</strong> A statement set runs several INSERTs as one statement. With two filters that are
-              each other's opposite, every row lands in exactly one table. <code>= 'ACCEPT'</code> and
-              <code>IS DISTINCT FROM 'ACCEPT'</code> are opposites. <code>= 'ACCEPT'</code> and
-              <code>&lt;&gt; 'ACCEPT'</code> aren't: a null verdict, from a failed call, passes neither and vanishes.
-              With <code>IS DISTINCT FROM</code> it goes where someone looks.</p>
-            <p>Don't call an agent inside a statement set. Each INSERT in the set runs its own
-              <code>LATERAL TABLE</code>, so every row costs one agent call per INSERT, and the calls can answer
-              differently. Call the agent once, into a table like <code>my_verdicts</code>, and split that.</p>
-            <p><strong>What you get.</strong> One stream in two tables, each row in exactly one of them, for one
-              agent call per row.</p>
-          </div>
-        </section>
+          <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-filter">
+            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-filter">Filter before you call the agent</h3></header>
+            <div class="compare">
+              <div class="compare-col dont">
+                <span class="compare-label">Don't: filter after the call</span>
+                <div class="sql">
+                  <span class="l">INSERT INTO `my_decisions`</span>
+                  <span class="l">SELECT</span>
+                  <span class="l">  events.`event_time`,</span>
+                  <span class="l">  events.`id`,</span>
+                  <span class="l">  a.`agent_response`</span>
+                  <span class="l">FROM `my_events` AS events,</span>
+                  <span class="l">LATERAL TABLE(AI_RUN_AGENT(</span>
+                  <span class="l">  'my_agent',</span>
+                  <span class="l">  JSON_OBJECT(</span>
+                  <span class="l">    KEY 'id' VALUE events.`id`,</span>
+                  <span class="l">    KEY 'details' VALUE events.`details`</span>
+                  <span class="l">  )</span>
+                  <span class="l">)) AS a(`agent_status`, `agent_response`)</span>
+                  <span class="l key">WHERE events.`my_status` = 'HIGH';</span>
+                </div>
+              </div>
+              <div class="compare-col do">
+                <span class="compare-label">Do: filter before the call</span>
+                <div class="sql">
+                  <span class="l">INSERT INTO `my_decisions`</span>
+                  <span class="l">SELECT</span>
+                  <span class="l">  events.`event_time`,</span>
+                  <span class="l">  events.`id`,</span>
+                  <span class="l">  a.`agent_response`</span>
+                  <span class="l key">FROM (</span>
+                  <span class="l key">  SELECT *</span>
+                  <span class="l key">  FROM `my_events`</span>
+                  <span class="l key">  WHERE `my_status` = 'HIGH'</span>
+                  <span class="l key">) AS events,</span>
+                  <span class="l">LATERAL TABLE(AI_RUN_AGENT(</span>
+                  <span class="l">  'my_agent',</span>
+                  <span class="l">  JSON_OBJECT(</span>
+                  <span class="l">    KEY 'id' VALUE events.`id`,</span>
+                  <span class="l">    KEY 'details' VALUE events.`details`</span>
+                  <span class="l">  )</span>
+                  <span class="l">)) AS a(`agent_status`, `agent_response`);</span>
+                </div>
+              </div>
+            </div>
+            <div class="prose">
+              <p>Each row that reaches <code>AI_RUN_AGENT</code> is one agent call, which takes seconds and spends
+                model tokens. The two statements write the same rows. They differ in where the <code>WHERE</code>
+                sits.</p>
+              <p><span class="case-label dont">Don't.</span>
+                Here the <code>WHERE</code> comes after the <code>LATERAL</code> join. Every row of
+                <code>my_events</code> goes to the agent.</p>
+              <p><span class="case-label do">Do.</span>
+                Put the <code>WHERE</code> in a subquery, a <code>SELECT *</code> over the source, under the
+                <code>LATERAL</code> join. The subquery hands the call only the rows that pass.</p>
+              <p>One note in general: the agent should be called as close to the end of your processing pipeline as
+                possible. Use Flink to clean up, enrich and filter your data first, then call the agents.</p>
+            </div>
+          </section>
 
-        <section class="hint panel frame" data-use-cases="checkout" aria-labelledby="h-chain">
-          <header class="hint-head"><span class="eyebrow">checkout</span><h3 id="h-chain">Hand one agent's reasoning to the next</h3></header>
-          <div class="sql">
-            <span class="l cmt">-- The innermost SELECT and the call of the second agent's INSERT</span>
-            <span class="l">  FROM (</span>
-            <span class="l">    SELECT</span>
-            <span class="l">      `event_time`,</span>
-            <span class="l">      `id`,</span>
-            <span class="l">      JSON_OBJECT(</span>
-            <span class="l">        KEY 'id' VALUE `id`,</span>
-            <span class="l">        KEY 'details' VALUE `details`,</span>
-            <span class="l key">        KEY 'first_look' VALUE `reason`</span>
-            <span class="l">      ) AS `agent_input`</span>
-            <span class="l">    FROM `my_verdicts`</span>
-            <span class="l key">    WHERE `verdict` = 'ACCEPT'</span>
-            <span class="l">  ) v,</span>
-            <span class="l">  LATERAL TABLE(AI_RUN_AGENT('my_second_agent', v.`agent_input`)) AS a(`agent_status`, `agent_response`)</span>
-          </div>
-          <div class="prose">
-            <p><strong>Why.</strong> The first agent has already worked out why a row matters. With its reason in the
-              input, the second agent starts from that and only has to decide what to do. Give the reason a key of its
-              own, like <code>first_look</code>, not <code>reason</code>: that is a key of the second agent's own
-              answer, and an input that shares a key with the answer invites the model to hand it straight back.
-              Name the key in the second agent's prompt, say what it holds, and put it in that prompt's examples
-              too.</p>
-            <p>The filter sits under the call, so the second agent sees only the rows the first passed on.</p>
-            <p><strong>What you get.</strong> Two agents with a job each. The second is called only for the rows that
-              need it, and starts from what the first one found.</p>
-          </div>
-        </section>
+          <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-own-table">
+            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-own-table">Create a table for your own results</h3></header>
+            <div class="sql">
+              <span class="l">CREATE TABLE IF NOT EXISTS `my_results` (</span>
+              <span class="l">  `event_time` TIMESTAMP(3),</span>
+              <span class="l">  `id` STRING,</span>
+              <span class="l">  `verdict` STRING,</span>
+              <span class="l">  `reason` STRING,</span>
+              <span class="l">  `raw_response` STRING,</span>
+              <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND</span>
+              <span class="l">)</span>
+              <span class="l">DISTRIBUTED INTO 1 BUCKETS</span>
+              <span class="l">WITH (</span>
+              <span class="l">  'changelog.mode' = 'append',</span>
+              <span class="l key">  'kafka.cleanup-policy' = 'delete',</span>
+              <span class="l key">  'kafka.consumer.isolation-level' = 'read-uncommitted',</span>
+              <span class="l key">  'kafka.retention.time' = '24 h',</span>
+              <span class="l">  'scan.startup.mode' = 'earliest-offset'</span>
+              <span class="l">);</span>
+            </div>
+            <div class="prose">
+              <p><strong>Why.</strong> A table you create is a Kafka topic: one statement writes it and the next reads
+                it. Flink commits what it writes about once a minute, and a reader that waits for commits sees each row
+                up to a minute late. So every table between two statements reads uncommitted. Delete cleanup with a
+                retention lets <code>uv run reset --prefix</code> empty the topic. One bucket keeps the rows in the
+                order they were written, and the watermark lets the next statement window or join on
+                <code>event_time</code>. Start the name with your team's prefix, as your use-case page says.</p>
+              <p>Append, as here, when every row is new. When a row replaces an earlier one with the same key, add a
+                <code>PRIMARY KEY (...) NOT ENFORCED</code>, distribute by that key and set
+                <code>'changelog.mode' = 'upsert'</code>, as the decisions tables do. <code>IF NOT EXISTS</code> never
+                changes a table that exists: to change one, drop it first.</p>
+              <p><strong>What you get.</strong> A table the next statement reads as soon as a row is written, and that
+                you can empty to start over.</p>
+              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/statements/create-table.html#with-options" target="_blank" rel="noopener">CREATE TABLE and its WITH options</a></p>
+            </div>
+          </section>
 
-        <section class="hint panel frame" data-use-cases="web-gateway payments" aria-labelledby="h-window-state">
-          <header class="hint-head"><span class="eyebrow">web-gateway · payments</span><h3 id="h-window-state">Take the state at the end of the window</h3></header>
-          <div class="sql">
-            <span class="l">INSERT INTO `my_windows`</span>
-            <span class="l">WITH joined AS (</span>
-            <span class="l">  SELECT</span>
-            <span class="l">    s.`my_key`,</span>
-            <span class="l">    s.`event_time`,</span>
-            <span class="l">    s.`my_count`,</span>
-            <span class="l">    st.`my_state`</span>
-            <span class="l">  FROM `my_samples` s</span>
-            <span class="l">  JOIN `my_states` FOR SYSTEM_TIME AS OF s.`event_time` AS st</span>
-            <span class="l">    ON s.`my_key` = st.`my_key`</span>
-            <span class="l">)</span>
-            <span class="l">SELECT</span>
-            <span class="l">  window_start,</span>
-            <span class="l">  window_end,</span>
-            <span class="l">  SUM(`my_count`) AS `my_count`,</span>
-            <span class="l key">  LAST_VALUE(`my_state`) AS `my_state`</span>
-            <span class="l">FROM TABLE(TUMBLE(TABLE joined, DESCRIPTOR(event_time), INTERVAL '10' SECOND))</span>
-            <span class="l">GROUP BY window_start, window_end, `my_key`;</span>
-          </div>
-          <div class="prose">
-            <p><strong>Why.</strong> A window turns many rows into one. Counts add up with <code>SUM</code>, but
-              a column that describes a state, such as which version was live, holds one value per row, and the
-              window has to pick one. <code>LAST_VALUE</code> takes it from the window's last row: the state when
-              the window closed. If the state changed during the window, you get the newer value.</p>
-            <p><code>LAST_VALUE</code> means last in the order rows reach the aggregation, not latest by event
-              time. The two are the same when the source is read in order, for example a topic with one partition
-              written by one producer. With several partitions, "last" can be any row near the end of the window.
-              It also skips nulls, each column on its own.</p>
-            <p>Group by <code>my_key</code> as well as the window, even when you filter down to one key. With only
-              the window in its <code>GROUP BY</code>, Confluent Cloud warns
-              <code>WINDOW_AGGREGATION_WITHOUT_KEY</code>.</p>
-            <p>A window's row comes out once the watermark passes its <code>window_end</code>, never sooner. A
-              temporal join holds each row until the watermarks of both its sides have passed it, so its time stands
-              still while the versioned table is quiet. That's why a versioned table whose state rarely changes sends
-              its rows again every few seconds, unchanged: it keeps the watermark moving. Every wait adds up before
-              the row reaches whoever reads it.</p>
-            <p><strong>What you get.</strong> One row per window, with its totals and the state at its end.
-              Whoever reads the row, an agent or a dashboard, acts on what is live now, not on a state that has
-              already been replaced.</p>
-          </div>
-        </section>
+          <section class="hint panel frame" data-use-cases="checkout" aria-labelledby="h-two-tables">
+            <header class="hint-head"><span class="eyebrow">checkout</span><h3 id="h-two-tables">Send one stream to two tables</h3></header>
+            <div class="sql">
+              <span class="l">EXECUTE STATEMENT SET</span>
+              <span class="l">BEGIN</span>
+              <span class="l">  INSERT INTO `my_refunds`</span>
+              <span class="l">  SELECT `event_time`, `id`, `verdict`, `reason`</span>
+              <span class="l">  FROM `my_verdicts`</span>
+              <span class="l key">  WHERE `verdict` = 'ACCEPT';</span>
+              <span class="l"> </span>
+              <span class="l">  INSERT INTO `my_review`</span>
+              <span class="l">  SELECT `event_time`, `id`, `verdict`, `reason`</span>
+              <span class="l">  FROM `my_verdicts`</span>
+              <span class="l key">  WHERE `verdict` IS DISTINCT FROM 'ACCEPT';</span>
+              <span class="l">END;</span>
+            </div>
+            <div class="prose">
+              <p><strong>Why.</strong> A statement set runs several INSERTs as one statement. With two filters that are
+                each other's opposite, every row lands in exactly one table. <code>= 'ACCEPT'</code> and
+                <code>IS DISTINCT FROM 'ACCEPT'</code> are opposites. <code>= 'ACCEPT'</code> and
+                <code>&lt;&gt; 'ACCEPT'</code> aren't: a null verdict, from a failed call, passes neither and vanishes.
+                With <code>IS DISTINCT FROM</code> it goes where someone looks.</p>
+              <p>Don't call an agent inside a statement set. Each INSERT in the set runs its own
+                <code>LATERAL TABLE</code>, so every row costs one agent call per INSERT, and the calls can answer
+                differently. Call the agent once, into a table like <code>my_verdicts</code>, and split that.</p>
+              <p><strong>What you get.</strong> One stream in two tables, each row in exactly one of them, for one
+                agent call per row.</p>
+              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/queries/statement-set.html" target="_blank" rel="noopener">EXECUTE STATEMENT SET</a></p>
+            </div>
+          </section>
 
-        <section class="hint panel frame" data-use-cases="web-gateway payments" aria-labelledby="h-arithmetic">
-          <header class="hint-head"><span class="eyebrow">web-gateway · payments</span><h3 id="h-arithmetic">Do the arithmetic before the call</h3></header>
-          <div class="sql">
-            <span class="l">SELECT</span>
-            <span class="l">  `window_end`,</span>
-            <span class="l">  JSON_OBJECT(</span>
-            <span class="l key">    KEY 'returned_pct' VALUE ROUND(CAST(`returned` AS DOUBLE) / NULLIF(`sold`, 0) * 100, 1),</span>
-            <span class="l key">    KEY 'seconds_since_price_change' VALUE TIMESTAMPDIFF(SECOND, `price_changed_at`, `window_end`),</span>
-            <span class="l">    KEY 'returned' VALUE `returned`,</span>
-            <span class="l">    KEY 'sold' VALUE `sold`</span>
-            <span class="l">  ) AS `agent_input`</span>
-            <span class="l">FROM `my_windows`;</span>
-          </div>
-          <div class="prose">
-            <p><strong>Why.</strong> A model is unreliable at arithmetic. Asked for the share of two counts, or the
-              seconds between two timestamps, it can get them wrong and still sound sure. Work them out in SQL and
-              hand the agent the result, under a name that says what it is.</p>
-            <p>Counts are <code>INT</code>s, and in Flink an <code>INT</code> divided by an <code>INT</code> is an
-              <code>INT</code>: 3 / 10 is 0. <code>CAST</code> one side to <code>DOUBLE</code> first.
-              <code>NULLIF(`sold`, 0)</code> turns a zero into a null, so a window that sold nothing gets a null share,
-              not a division by zero. <code>ROUND(..., 1)</code> keeps the number short.
-              <code>TIMESTAMPDIFF(SECOND, a, b)</code> is the whole seconds from <code>a</code> to <code>b</code>,
-              positive when <code>b</code> is later.</p>
-            <p><strong>What you get.</strong> The agent reads the numbers it needs, already right, and spends its
-              reasoning on the decision.</p>
-          </div>
-        </section>
+          <section class="hint panel frame" data-use-cases="checkout" aria-labelledby="h-chain">
+            <header class="hint-head"><span class="eyebrow">checkout</span><h3 id="h-chain">Hand one agent's reasoning to the next</h3></header>
+            <div class="sql">
+              <span class="l cmt">-- The innermost SELECT and the call of the second agent's INSERT</span>
+              <span class="l">  FROM (</span>
+              <span class="l">    SELECT</span>
+              <span class="l">      `event_time`,</span>
+              <span class="l">      `id`,</span>
+              <span class="l">      JSON_OBJECT(</span>
+              <span class="l">        KEY 'id' VALUE `id`,</span>
+              <span class="l">        KEY 'details' VALUE `details`,</span>
+              <span class="l key">        KEY 'first_look' VALUE `reason`</span>
+              <span class="l">      ) AS `agent_input`</span>
+              <span class="l">    FROM `my_verdicts`</span>
+              <span class="l key">    WHERE `verdict` = 'ACCEPT'</span>
+              <span class="l">  ) v,</span>
+              <span class="l">  LATERAL TABLE(AI_RUN_AGENT('my_second_agent', v.`agent_input`)) AS a(`agent_status`, `agent_response`)</span>
+            </div>
+            <div class="prose">
+              <p><strong>Why.</strong> The first agent has already worked out why a row matters. With its reason in the
+                input, the second agent starts from that and only has to decide what to do. Give the reason a key of its
+                own, like <code>first_look</code>, not <code>reason</code>: that is a key of the second agent's own
+                answer, and an input that shares a key with the answer invites the model to hand it straight back.
+                Name the key in the second agent's prompt, say what it holds, and put it in that prompt's examples
+                too.</p>
+              <p>The filter sits under the call, so the second agent sees only the rows the first passed on.</p>
+              <p><strong>What you get.</strong> Two agents with a job each. The second is called only for the rows that
+                need it, and starts from what the first one found.</p>
+            </div>
+          </section>
 
-        <section class="hint panel frame" data-use-cases="payments" aria-labelledby="h-learn-normal">
-          <header class="hint-head"><span class="eyebrow">payments</span><h3 id="h-learn-normal">Learn what normal is</h3></header>
-          <div class="sql">
-            <span class="l">WITH windowed AS (</span>
-            <span class="l">  SELECT window_start, window_end, window_time, `shop_id`, COUNT(*) AS `orders`</span>
-            <span class="l">  FROM TABLE(TUMBLE(TABLE `my_orders`, DESCRIPTOR(`event_time`), INTERVAL '1' MINUTE))</span>
-            <span class="l">  GROUP BY window_start, window_end, window_time, `shop_id`</span>
-            <span class="l">)</span>
-            <span class="l">SELECT</span>
-            <span class="l">  `window_end`,</span>
-            <span class="l">  `shop_id`,</span>
-            <span class="l">  `orders`,</span>
-            <span class="l key">  ML_DETECT_ANOMALIES(</span>
-            <span class="l key">    CAST(`orders` AS DOUBLE),</span>
-            <span class="l key">    `window_time`,</span>
-            <span class="l key">    JSON_OBJECT('minTrainingSize' VALUE 30, 'confidencePercentage' VALUE 99.0)</span>
-            <span class="l key">  ) OVER (</span>
-            <span class="l key">    PARTITION BY `shop_id`</span>
-            <span class="l key">    ORDER BY `window_time`</span>
-            <span class="l key">    RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW</span>
-            <span class="l key">  ) AS `orders_check`</span>
-            <span class="l">FROM windowed;</span>
-          </div>
-          <div class="prose">
-            <p><strong>Why.</strong> A fixed line needs someone to know where normal ends, and normal moves.
-              <code>ML_DETECT_ANOMALIES</code> learns it from the series itself: for each window it forecasts the
-              value from the windows before it and draws a band around the forecast. A value outside the band is an
-              anomaly.</p>
-            <p>It returns a row with <code>is_anomaly</code>, <code>actual_value</code>, <code>forecast_value</code>,
-              <code>lower_bound</code> and <code>upper_bound</code>. A query that reads it takes a field with a dot,
-              such as <code>orders_check.upper_bound</code>, and compares <code>actual_value</code> with the bounds to
-              tell above from below. <code>is_anomaly</code> is null until the model has seen
-              <code>minTrainingSize</code> windows: it's still warming up, with no verdict yet.</p>
-            <p><code>PARTITION BY</code> gives each key a model of its own, and each metric is a series of its own,
-              so two metrics take two calls, side by side in one <code>SELECT</code>. <code>ORDER BY</code> needs a
-              time attribute: <code>window_time</code>, straight from the <code>TUMBLE</code>, is one.</p>
-            <p><code>confidencePercentage</code> sets the band's width: the higher it is, the wider the band and the
-              fewer the flags. The model learns from every window it sees, the odd ones included. Its forecast leans
-              on the windows just before, so right after a spike it expects more of the spike, and a window that's
-              back to usual can fall outside the band. Read the source from the earliest offset and the model learns
-              from history before it judges today's windows. Start at the latest, and it warms up first.</p>
-            <p><strong>What you get.</strong> A verdict on every window that follows the series as it changes, with
-              the forecast and the band to hand the agent next to it.</p>
-          </div>
-        </section>
+          <section class="hint panel frame" data-use-cases="web-gateway payments" aria-labelledby="h-window-state">
+            <header class="hint-head"><span class="eyebrow">web-gateway · payments</span><h3 id="h-window-state">Take the state at the end of the window</h3></header>
+            <div class="sql">
+              <span class="l">INSERT INTO `my_windows`</span>
+              <span class="l">WITH joined AS (</span>
+              <span class="l">  SELECT</span>
+              <span class="l">    samples.`my_key`,</span>
+              <span class="l">    samples.`event_time`,</span>
+              <span class="l">    samples.`my_count`,</span>
+              <span class="l">    states.`my_state`</span>
+              <span class="l">  FROM `my_samples` AS samples</span>
+              <span class="l">  JOIN `my_states` FOR SYSTEM_TIME AS OF samples.`event_time` AS states</span>
+              <span class="l">    ON samples.`my_key` = states.`my_key`</span>
+              <span class="l">)</span>
+              <span class="l">SELECT</span>
+              <span class="l">  window_start,</span>
+              <span class="l">  window_end,</span>
+              <span class="l">  SUM(`my_count`) AS `my_count`,</span>
+              <span class="l key">  LAST_VALUE(`my_state`) AS `my_state`</span>
+              <span class="l">FROM TABLE(TUMBLE(TABLE joined, DESCRIPTOR(event_time), INTERVAL '10' SECOND))</span>
+              <span class="l">GROUP BY window_start, window_end, `my_key`;</span>
+            </div>
+            <div class="prose">
+              <p><strong>Why.</strong> A window turns many rows into one. Counts add up with <code>SUM</code>, but
+                a column that describes a state, such as which version was live, holds one value per row, and the
+                window has to pick one. <code>LAST_VALUE</code> takes it from the window's last row: the state when
+                the window closed. If the state changed during the window, you get the newer value.</p>
+              <p><code>LAST_VALUE</code> means last in the order rows reach the aggregation, not latest by event
+                time. The two are the same when the source is read in order, for example a topic with one partition
+                written by one producer. With several partitions, "last" can be any row near the end of the window.
+                It also skips nulls, each column on its own.</p>
+              <p>Group by <code>my_key</code> as well as the window, even when you filter down to one key. With only
+                the window in its <code>GROUP BY</code>, Confluent Cloud warns
+                <code>WINDOW_AGGREGATION_WITHOUT_KEY</code>.</p>
+              <p>A window's row comes out once the watermark passes its <code>window_end</code>, never sooner. A
+                temporal join holds each row until the watermarks of both its sides have passed it, so its time stands
+                still while the versioned table is quiet. That's why a versioned table whose state rarely changes sends
+                its rows again every few seconds, unchanged: it keeps the watermark moving. Every wait adds up before
+                the row reaches whoever reads it.</p>
+              <p><strong>What you get.</strong> One row per window, with its totals and the state at its end.
+                Whoever reads the row, an agent or a dashboard, acts on what is live now, not on a state that has
+                already been replaced.</p>
+              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/queries/window-aggregation.html" target="_blank" rel="noopener">Window aggregation</a> · <a href="https://docs.confluent.io/cloud/current/flink/reference/queries/joins.html#event-time-temporal-joins" target="_blank" rel="noopener">Event-time temporal joins</a></p>
+            </div>
+          </section>
 
-        <section class="hint panel frame" data-use-cases="code-security" aria-labelledby="h-dedup">
-          <header class="hint-head"><span class="eyebrow">code-security</span><h3 id="h-dedup">Keep the first of each</h3></header>
-          <div class="sql">
-            <span class="l">INSERT INTO `my_first_orders`</span>
-            <span class="l">SELECT `event_time`, `event_id`, `order_id`, `details`</span>
-            <span class="l">FROM (</span>
-            <span class="l">  SELECT *,</span>
-            <span class="l">    ROW_NUMBER() OVER (</span>
-            <span class="l key">      PARTITION BY `order_id`</span>
-            <span class="l key">      ORDER BY `event_time` ASC</span>
-            <span class="l">    ) AS `rn`</span>
-            <span class="l">  FROM `my_orders`</span>
-            <span class="l">)</span>
-            <span class="l key">WHERE `rn` = 1;</span>
-          </div>
-          <div class="prose">
-            <p><strong>Why.</strong> The bookshop's app sends an order again when it retries, each time with a new
-              <code>event_id</code>. Every copy that reached an agent would be another call, and another answer for
-              the same order. <code>ROW_NUMBER</code> numbers each order's rows by time, and <code>rn = 1</code>
-              keeps the first. <code>PARTITION BY</code> says what makes two rows the same thing: here the order,
-              whatever its <code>event_id</code>. Pick those columns with care. Too few, and things that each need an
-              answer merge into one. Too many, and copies get through.</p>
-            <p>Order by the column the source's watermark is on, ascending, and read an append-only table. Confluent
-              Cloud then runs the deduplication insert-only: its result is append-only too, and fits a table like the
-              one in <a href="#h-own-table">Create a table for your own results</a>. The price is a short wait: a row
-              is written once the watermark passes its <code>event_time</code>, when a row at least 5 seconds later
-              arrives. <code>ORDER BY ... DESC</code> would keep the last copy instead, and update the result with
-              every newer one. The outer <code>SELECT</code> names its columns, which leaves <code>rn</code> out. The
-              statement remembers every order it has seen, for as long as it runs.</p>
-            <p><strong>What you get.</strong> Each order once, as its first copy, a few seconds after it came in.</p>
-          </div>
-        </section>
+          <section class="hint panel frame" data-use-cases="web-gateway payments" aria-labelledby="h-arithmetic">
+            <header class="hint-head"><span class="eyebrow">web-gateway · payments</span><h3 id="h-arithmetic">Do the arithmetic before the call</h3></header>
+            <div class="sql">
+              <span class="l">SELECT</span>
+              <span class="l">  `window_end`,</span>
+              <span class="l">  JSON_OBJECT(</span>
+              <span class="l key">    KEY 'returned_pct' VALUE ROUND(CAST(`returned` AS DOUBLE) / NULLIF(`sold`, 0) * 100, 1),</span>
+              <span class="l key">    KEY 'seconds_since_price_change' VALUE TIMESTAMPDIFF(SECOND, `price_changed_at`, `window_end`),</span>
+              <span class="l">    KEY 'returned' VALUE `returned`,</span>
+              <span class="l">    KEY 'sold' VALUE `sold`</span>
+              <span class="l">  ) AS `agent_input`</span>
+              <span class="l">FROM `my_windows`;</span>
+            </div>
+            <div class="prose">
+              <p><strong>Why.</strong> A model is unreliable at arithmetic. Asked for the share of two counts, or the
+                seconds between two timestamps, it can get them wrong and still sound sure. Work them out in SQL and
+                hand the agent the result, under a name that says what it is.</p>
+              <p>Counts are <code>INT</code>s, and in Flink an <code>INT</code> divided by an <code>INT</code> is an
+                <code>INT</code>: 3 / 10 is 0. <code>CAST</code> one side to <code>DOUBLE</code> first.
+                <code>NULLIF(`sold`, 0)</code> turns a zero into a null, so a window that sold nothing gets a null share,
+                not a division by zero.</p>
+              <p><strong>What you get.</strong> The agent reads the numbers it needs, already right, and spends its
+                reasoning on the decision.</p>
+              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/functions/numeric-functions.html" target="_blank" rel="noopener">Numeric functions</a> · <a href="https://docs.confluent.io/cloud/current/flink/reference/functions/datetime-functions.html#timestampdiff" target="_blank" rel="noopener">TIMESTAMPDIFF</a></p>
+            </div>
+          </section>
 
-        <section class="hint panel frame" data-use-cases="code-security" aria-labelledby="h-tool">
-          <header class="hint-head"><span class="eyebrow">code-security</span><h3 id="h-tool">Give an agent a tool</h3></header>
-          <div class="sql">
-            <span class="l">CREATE CONNECTION `my_connection`</span>
-            <span class="l">WITH (</span>
-            <span class="l key">  'type' = 'a2a',</span>
-            <span class="l key">  'endpoint' = '&lt;the URL you were given&gt;',</span>
-            <span class="l">  'username' = 'workshop',</span>
-            <span class="l">  'password' = 'workshop'</span>
-            <span class="l">);</span>
-            <span class="l"> </span>
-            <span class="l">CREATE TOOL `my_tool`</span>
-            <span class="l key">USING CONNECTION `my_connection`</span>
-            <span class="l">WITH (</span>
-            <span class="l">  'type' = 'a2a',</span>
-            <span class="l">  'agent_card_path' = '/.well-known/agent-card.json',</span>
-            <span class="l">  'request_timeout' = '30',</span>
-            <span class="l key">  'max_retries' = '0'</span>
-            <span class="l">);</span>
-            <span class="l"> </span>
-            <span class="l">CREATE AGENT `my_refund_agent`</span>
-            <span class="l">USING MODEL `llm_textgen_model`</span>
-            <span class="l">USING PROMPT 'You are the returns desk of a bookshop. Each input is one JSON object, one return request: id, amount and details. Decide whether to accept it. Only once you have decided ACCEPT, call my_tool once with {"id":"&lt;id&gt;","amount":&lt;amount&gt;} and put its reply, unchanged, as refund in your answer. If the call fails, write {"refund_id":null,"error":"&lt;why&gt;"} as refund. Never make up a refund_id.'</span>
-            <span class="l key">USING TOOLS `my_tool`</span>
-            <span class="l">WITH (</span>
-            <span class="l">  'handle_exception' = 'continue',</span>
-            <span class="l">  'max_consecutive_failures' = '3',</span>
-            <span class="l key">  'max_iterations' = '3',</span>
-            <span class="l">  'request_timeout' = '60'</span>
-            <span class="l">);</span>
-          </div>
-          <div class="prose">
-            <p><strong>Why.</strong> A tool lets an agent act outside Confluent Cloud: here, a refund agent that
-              issues the refund and answers with its number. The A2A (agent to agent) connection says where that
-              agent runs, the tool makes it something an agent can call, and <code>USING TOOLS</code> hands it to
-              your agent. Flink wants a username and a password on an A2A connection, even when the other agent
-              checks neither.</p>
-            <p><code>max_retries</code> is 0 because a retry would do the work twice: two refunds for one return. The
-              tool's <code>request_timeout</code> gives the other agent 30 seconds, and the agent's own 60 covers the
-              model, the call and the model again. <code>max_iterations</code> lets the agent go round: decide, call
-              the tool, read its reply, answer.</p>
-            <p>In the prompt, say when to call the tool (decide first, then call), with exactly which JSON, and what
-              to do with the reply: put it in the answer unchanged, so your INSERT can
-              <a href="#h-nested-json">read it out</a>. Say what to write when the call fails, and never to make up
-              what the tool didn't return.</p>
-            <p><code>CREATE CONNECTION</code> and <code>CREATE TOOL</code> have no <code>IF NOT EXISTS</code>, and the
-              environment holds one of each name, so one of you creates them, for the team. A new URL means
-              <code>DROP TOOL</code>, then <code>DROP CONNECTION</code>, then both again: <code>ALTER
-              CONNECTION</code> changes the credentials, never the endpoint.</p>
-            <p><strong>What you get.</strong> An agent that acts on its decision, and hands you back the proof.</p>
-          </div>
-        </section>
+          <section class="hint panel frame" data-use-cases="payments" aria-labelledby="h-learn-normal">
+            <header class="hint-head"><span class="eyebrow">payments</span><h3 id="h-learn-normal">Learn what normal is</h3></header>
+            <div class="sql">
+              <span class="l">WITH windowed AS (</span>
+              <span class="l">  SELECT window_start, window_end, window_time, `shop_id`, COUNT(*) AS `orders`</span>
+              <span class="l">  FROM TABLE(TUMBLE(TABLE `my_orders`, DESCRIPTOR(`event_time`), INTERVAL '1' MINUTE))</span>
+              <span class="l">  GROUP BY window_start, window_end, window_time, `shop_id`</span>
+              <span class="l">)</span>
+              <span class="l">SELECT</span>
+              <span class="l">  `window_end`,</span>
+              <span class="l">  `shop_id`,</span>
+              <span class="l">  `orders`,</span>
+              <span class="l key">  ML_DETECT_ANOMALIES(</span>
+              <span class="l key">    CAST(`orders` AS DOUBLE),</span>
+              <span class="l key">    `window_time`,</span>
+              <span class="l key">    JSON_OBJECT('minTrainingSize' VALUE 30, 'confidencePercentage' VALUE 99.0)</span>
+              <span class="l key">  ) OVER (</span>
+              <span class="l key">    PARTITION BY `shop_id`</span>
+              <span class="l key">    ORDER BY `window_time`</span>
+              <span class="l key">    RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW</span>
+              <span class="l key">  ) AS `orders_check`</span>
+              <span class="l">FROM windowed;</span>
+            </div>
+            <div class="prose">
+              <p><strong>Why.</strong> A fixed line needs someone to know where normal ends, and normal moves.
+                <code>ML_DETECT_ANOMALIES</code> learns it from the series itself: for each window it forecasts the
+                value from the windows before it and draws a band around the forecast. A value outside the band is an
+                anomaly.</p>
+              <p>The result is a row: read a field with a dot, such as <code>orders_check.upper_bound</code>, and
+                compare <code>actual_value</code> with the bounds to tell above from below. <code>is_anomaly</code> is
+                null while the model warms up, with no verdict yet. <code>PARTITION BY</code> gives each key a model of
+                its own, and each metric is a series of its own, so two metrics take two calls, side by side in one
+                <code>SELECT</code>.</p>
+              <p>The model learns from every window it sees, the odd ones included. Its forecast leans on the windows
+                just before, so right after a spike it expects more of the spike, and a window that's back to usual can
+                fall outside the band. Read the source from the earliest offset and the model learns from history
+                before it judges today's windows. Start at the latest, and it warms up first.</p>
+              <p><strong>What you get.</strong> A verdict on every window that follows the series as it changes, with
+                the forecast and the band to hand the agent next to it.</p>
+              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/ai/builtin-functions/detect-anomalies.html#ml-detect-anomalies" target="_blank" rel="noopener">ML_DETECT_ANOMALIES, its parameters and output</a></p>
+            </div>
+          </section>
 
-        <section class="hint panel frame" data-use-cases="code-security" aria-labelledby="h-nested-json">
-          <header class="hint-head"><span class="eyebrow">code-security</span><h3 id="h-nested-json">Read a nested object out of the answer</h3></header>
-          <div class="sql">
-            <span class="l cmt">-- The outer SELECT of the INSERT in "Call an agent with JSON and parse its answer", for an answer like</span>
-            <span class="l cmt">-- {"verdict":"ACCEPT","reason":"...","refund":{"refund_id":"R-20931","issued_at":"2026-12-08T10:21:50.067Z"}}</span>
-            <span class="l">SELECT</span>
-            <span class="l">  `event_time`,</span>
-            <span class="l">  `id`,</span>
-            <span class="l">  UPPER(TRIM(JSON_VALUE(`answer`, '$.verdict'))),</span>
-            <span class="l">  TRIM(JSON_VALUE(`answer`, '$.reason')),</span>
-            <span class="l key">  JSON_VALUE(`answer`, '$.refund.refund_id'),</span>
-            <span class="l key">  TO_TIMESTAMP(JSON_VALUE(`answer`, '$.refund.issued_at'), 'yyyy-MM-dd''T''HH:mm:ss.SSS''Z'''),</span>
-            <span class="l">  `agent_input`,</span>
-            <span class="l">  `raw_response`</span>
-            <span class="l">FROM (</span>
-            <span class="l">  ...</span>
-            <span class="l">) r;</span>
-          </div>
-          <div class="prose">
-            <p><strong>Why.</strong> When an answer holds an object, such as a tool's reply the agent copied in whole,
-              a dot in the path reaches inside it: <code>$.refund.refund_id</code>. A path that isn't there reads as
-              null, and so does every path of an answer that doesn't parse. A null says something is missing, never
-              what: <code>raw_response</code> keeps the whole answer for that.</p>
-            <p><code>JSON_VALUE</code> returns a string, and <code>TO_TIMESTAMP</code> reads a time out of it into a
-              <code>TIMESTAMP(3)</code>. The format quotes <code>T</code> and <code>Z</code> as letters to match, each
-              quote doubled inside the SQL string. <code>TO_TIMESTAMP</code> reads the string as UTC, whatever time
-              zone your statement runs in, so a time written with a <code>Z</code> stays UTC, like
-              <code>event_time</code>.</p>
-            <p><strong>What you get.</strong> The tool's reply in columns of their own, typed, next to the agent's
-              decision.</p>
-          </div>
-        </section>
-      </div>
+          <section class="hint panel frame" data-use-cases="code-security" aria-labelledby="h-dedup">
+            <header class="hint-head"><span class="eyebrow">code-security</span><h3 id="h-dedup">Keep the first of each</h3></header>
+            <div class="sql">
+              <span class="l">INSERT INTO `my_first_orders`</span>
+              <span class="l">SELECT `event_time`, `event_id`, `order_id`, `details`</span>
+              <span class="l">FROM (</span>
+              <span class="l">  SELECT *,</span>
+              <span class="l">    ROW_NUMBER() OVER (</span>
+              <span class="l key">      PARTITION BY `order_id`</span>
+              <span class="l key">      ORDER BY `event_time` ASC</span>
+              <span class="l">    ) AS `rn`</span>
+              <span class="l">  FROM `my_orders`</span>
+              <span class="l">)</span>
+              <span class="l key">WHERE `rn` = 1;</span>
+            </div>
+            <div class="prose">
+              <p><strong>Why.</strong> The bookshop's app sends an order again when it retries, each time with a new
+                <code>event_id</code>. Every copy that reached an agent would be another call, and another answer for
+                the same order. <code>ROW_NUMBER</code> numbers each order's rows by time, and <code>rn = 1</code>
+                keeps the first. <code>PARTITION BY</code> says what makes two rows the same thing: here the order,
+                whatever its <code>event_id</code>. Pick those columns with care. Too few, and things that each need an
+                answer merge into one. Too many, and copies get through.</p>
+              <p>Order by the column the source's watermark is on, ascending, and read an append-only table. Confluent
+                Cloud then runs the deduplication insert-only: its result is append-only too, and fits a table like the
+                one in <a href="#h-own-table">Create a table for your own results</a>. The price is a short wait: a row
+                is written once the watermark passes its <code>event_time</code>, when a row at least 5 seconds later
+                arrives. The statement remembers every order it has seen, for as long as it runs.</p>
+              <p><strong>What you get.</strong> Each order once, as its first copy, a few seconds after it came in.</p>
+              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/queries/deduplication.html" target="_blank" rel="noopener">Deduplication queries</a></p>
+            </div>
+          </section>
+
+          <section class="hint panel frame" data-use-cases="code-security" aria-labelledby="h-tool">
+            <header class="hint-head"><span class="eyebrow">code-security</span><h3 id="h-tool">Give an agent a tool</h3></header>
+            <div class="sql">
+              <span class="l">CREATE CONNECTION `my_connection`</span>
+              <span class="l">WITH (</span>
+              <span class="l key">  'type' = 'a2a',</span>
+              <span class="l key">  'endpoint' = '&lt;the URL you were given&gt;',</span>
+              <span class="l">  'username' = 'workshop',</span>
+              <span class="l">  'password' = 'workshop'</span>
+              <span class="l">);</span>
+              <span class="l"> </span>
+              <span class="l">CREATE TOOL `my_tool`</span>
+              <span class="l key">USING CONNECTION `my_connection`</span>
+              <span class="l">WITH (</span>
+              <span class="l">  'type' = 'a2a',</span>
+              <span class="l">  'agent_card_path' = '/.well-known/agent-card.json',</span>
+              <span class="l">  'request_timeout' = '30',</span>
+              <span class="l key">  'max_retries' = '0'</span>
+              <span class="l">);</span>
+              <span class="l"> </span>
+              <span class="l">CREATE AGENT `my_refund_agent`</span>
+              <span class="l">USING MODEL `llm_textgen_model`</span>
+              <span class="l">USING PROMPT 'You are the returns desk of a bookshop. Each input is one JSON object, one return request: id, amount and details. Decide whether to accept it. Only once you have decided ACCEPT, call my_tool once with {"id":"&lt;id&gt;","amount":&lt;amount&gt;} and put its reply, unchanged, as refund in your answer. If the call fails, write {"refund_id":null,"error":"&lt;why&gt;"} as refund. Never make up a refund_id.'</span>
+              <span class="l key">USING TOOLS `my_tool`</span>
+              <span class="l">WITH (</span>
+              <span class="l">  'handle_exception' = 'continue',</span>
+              <span class="l">  'max_consecutive_failures' = '3',</span>
+              <span class="l key">  'max_iterations' = '3',</span>
+              <span class="l">  'request_timeout' = '60'</span>
+              <span class="l">);</span>
+            </div>
+            <div class="prose">
+              <p><strong>Why.</strong> A tool lets an agent act outside Confluent Cloud: here, a refund agent that
+                issues the refund and answers with its number. The A2A (agent to agent) connection says where that
+                agent runs, the tool makes it something an agent can call, and <code>USING TOOLS</code> hands it to
+                your agent. Flink wants a username and a password on an A2A connection, even when the other agent
+                checks neither.</p>
+              <p><code>max_retries</code> is 0 because a retry would do the work twice: two refunds for one return.
+                <code>max_iterations</code> lets the agent go round: decide, call the tool, read its reply, answer.</p>
+              <p>In the prompt, say when to call the tool (decide first, then call), with exactly which JSON, and what
+                to do with the reply: put it in the answer unchanged, so your INSERT can
+                <a href="#h-nested-json">read it out</a>. Say what to write when the call fails, and never to make up
+                what the tool didn't return.</p>
+              <p><code>CREATE CONNECTION</code> and <code>CREATE TOOL</code> have no <code>IF NOT EXISTS</code>, and the
+                environment holds one of each name, so one of you creates them, for the team. A new URL means
+                <code>DROP TOOL</code>, then <code>DROP CONNECTION</code>, then both again: <code>ALTER
+                CONNECTION</code> changes the credentials, never the endpoint.</p>
+              <p><strong>What you get.</strong> An agent that acts on its decision, and hands you back the proof.</p>
+              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/statements/create-tool.html#connection-tools" target="_blank" rel="noopener">CREATE TOOL, connection tools</a></p>
+            </div>
+          </section>
+
+          <section class="hint panel frame" data-use-cases="code-security" aria-labelledby="h-nested-json">
+            <header class="hint-head"><span class="eyebrow">code-security</span><h3 id="h-nested-json">Read a nested object out of the answer</h3></header>
+            <div class="sql">
+              <span class="l cmt">-- The outer SELECT of the INSERT in "Call an agent with JSON and parse its answer", for an answer like</span>
+              <span class="l cmt">-- {"verdict":"ACCEPT","reason":"...","refund":{"refund_id":"R-20931","issued_at":"2026-12-08T10:21:50.067Z"}}</span>
+              <span class="l">SELECT</span>
+              <span class="l">  `event_time`,</span>
+              <span class="l">  `id`,</span>
+              <span class="l">  UPPER(TRIM(JSON_VALUE(`answer`, '$.verdict'))),</span>
+              <span class="l">  TRIM(JSON_VALUE(`answer`, '$.reason')),</span>
+              <span class="l key">  JSON_VALUE(`answer`, '$.refund.refund_id'),</span>
+              <span class="l key">  TO_TIMESTAMP(JSON_VALUE(`answer`, '$.refund.issued_at'), 'yyyy-MM-dd''T''HH:mm:ss.SSS''Z'''),</span>
+              <span class="l">  `agent_input`,</span>
+              <span class="l">  `raw_response`</span>
+              <span class="l">FROM (</span>
+              <span class="l">  ...</span>
+              <span class="l">) r;</span>
+            </div>
+            <div class="prose">
+              <p><strong>Why.</strong> When an answer holds an object, such as a tool's reply the agent copied in whole,
+                a dot in the path reaches inside it: <code>$.refund.refund_id</code>. A path that isn't there reads as
+                null, and so does every path of an answer that doesn't parse. A null says something is missing, never
+                what: <code>raw_response</code> keeps the whole answer for that.</p>
+              <p><code>JSON_VALUE</code> returns a string, and <code>TO_TIMESTAMP</code> reads a time out of it. The
+                format quotes <code>T</code> and <code>Z</code> as letters to match, each quote doubled inside the SQL
+                string. The string is read as UTC, whatever time zone your statement runs in, so a time written with a
+                <code>Z</code> stays UTC, like <code>event_time</code>.</p>
+              <p><strong>What you get.</strong> The tool's reply in columns of their own, typed, next to the agent's
+                decision.</p>
+              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/functions/json-functions.html#json-value" target="_blank" rel="noopener">JSON_VALUE</a> · <a href="https://docs.confluent.io/cloud/current/flink/reference/functions/datetime-functions.html#to-timestamp" target="_blank" rel="noopener">TO_TIMESTAMP</a></p>
+            </div>
+          </section>
+        </div>
+      </section>
     </main>
   </div>
 
   <script>
     // One use case at a time: a click selects it, a second click clears it. Hints for all use cases
     // always show; with none selected, every hint shows. The selection lives in the URL hash, so a
-    // use-case page can link to hints.html#payments. A hash that names a hint, hints.html#h-filter,
-    // selects nothing and is left alone, so the browser scrolls to that hint (D-100).
+    // use-case page can link to hints.html#payments. A hash that names a hint or a section,
+    // hints.html#h-filter, selects nothing and is left alone, so the browser scrolls to it (D-100).
+    // The scripts' commands name the selected use case, <use-case> with none (D-107).
     const buttons = [...document.querySelectorAll(".filter button")];
     const hints = [...document.querySelectorAll(".hint")];
+    const useCaseSlots = [...document.querySelectorAll(".scripts .uc")];
 
     function select(useCase) {
       for (const b of buttons) b.setAttribute("aria-pressed", String(b.dataset.useCase === useCase));
+      for (const s of useCaseSlots) s.textContent = useCase ?? "<use-case>";
       for (const h of hints) {
         const cases = h.dataset.useCases.split(" ");
         h.hidden = useCase !== null && !cases.includes("all") && !cases.includes(useCase);
@@ -573,7 +832,7 @@
     }
     const fromHash = decodeURIComponent(location.hash.slice(1));
     if (buttons.some((b) => b.dataset.useCase === fromHash)) select(fromHash);
-    else if (!document.getElementById(fromHash)?.closest(".hint")) select(null);
+    else if (!document.getElementById(fromHash)?.closest(".scripts, .notes, .tips")) select(null);
   </script>
 </body>
 </html>
