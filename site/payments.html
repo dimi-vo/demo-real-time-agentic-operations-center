@@ -81,9 +81,6 @@
             <circle class="d-out" cx="393.8" cy="232.3" r="4"><title>Traffic far below usual</title></circle>
             <text class="d-note" x="361" y="216" text-anchor="middle">caller stops</text>
           </svg>
-          <figcaption>Invented: payments over nearly three minutes. The bad release moves latency alone, and the
-            caller that stops sending moves traffic alone. The drop comes right after the rollback, but the rollback
-            isn't its cause.</figcaption>
         </figure>
       </section>
 
@@ -139,13 +136,25 @@
       <section class="sec" aria-labelledby="s-tables">
         <header class="sec-head"><h3 id="s-tables">Input and output</h3></header>
         <div class="prose">
-          <p><code>service_metrics</code> holds a sample a second for each of web-gateway and payments.
-            <code>service_deployments</code> holds each service's live version and the one before it.
-            <code>payments_decisions</code> is created for you and starts empty. The INSERT that writes it fills
-            <code>window_end</code> with the end of the 10-second window the decision is about, <code>trigger</code>
-            with what was out of range, <code>action</code>, <code>target</code> and <code>reason</code> from the
-            agent's answer, <code>agent_input</code> with what the agent was given, and <code>raw_response</code>
-            with what it answered.</p>
+          <p>One record per second lands on <code>service_metrics</code> for each of web-gateway and the payments
+            service.</p>
+          <p><code>service_deployments</code> holds each service's live version, the one before it, and
+            <code>last_change</code>: what put that version there. Was it a <code>DEPLOY</code> for a release or a
+            <code>ROLLBACK</code> for a rollback?</p>
+          <p><code>payments_decisions</code> is created for you and starts empty. The platform carries out a fix only
+            when its <code>trigger</code> matches what happened: <code>LATENCY_HIGH</code> for a bad release,
+            <code>TRAFFIC_LOW</code> for a drop.</p>
+          <p><strong>Keep track of the last change.</strong></p>
+          <p>Each call starts fresh, so the agent that said <code>ROLLBACK</code> a window ago doesn't know it. When
+            the agent says <code>ROLLBACK</code>, the platform rolls back if that is the correct answer. Otherwise
+            the bad release stays live until on-call rolls it back, 35 seconds after it went live. When a rollback
+            actually happens, yours or on-call's, a record whose <code>last_change</code> is <code>ROLLBACK</code>
+            is produced to the <code>service_deployments</code> topic. Give your agent each window's
+            <code>last_change</code> and <code>previous_version</code> as they were at the end of the window.
+            Without them, a drop that comes right after a rollback looks like the release's fault, and a second
+            rollback would bring the bad release back. The <a href="hints.html#h-live-now">hints page</a> shows two
+            such windows, row by row.</p>
+          <p>This part is one of the trickiest to get in this example. Ask for help if you are stuck.</p>
         </div>
         <ul class="legend" aria-label="Legend">
           <li class="prog">Used to calculate progress</li>
@@ -232,166 +241,146 @@
       </div>
       </section>
 
-      <section class="sec split" aria-labelledby="s-fix">
-        <div class="sec">
-          <header class="sec-head"><h3 id="s-fix">The right fix</h3></header>
-          <div class="prose">
-            <p>Every window that looks off has one right action. Your agent answers with exactly one of these
-              three:</p>
-          </div>
-          <dl class="runbook">
-            <div>
-              <dt>ROLLBACK</dt>
-              <dd>Latency is far above usual while traffic is as usual, and it starts right after a release, with a
-                version before it to return to. A bad release slows payments the moment it goes live, so putting that
-                version back is the fastest fix. Name it in <code>target</code>.</dd>
-            </div>
-            <div>
-              <dt>INVESTIGATE_UPSTREAM</dt>
-              <dd>Traffic is far below usual, whatever changed just before. The requests aren't arriving, so no
-                rollback brings them back: whoever stopped sending has to be found.</dd>
-            </div>
-            <div>
-              <dt>OBSERVE</dt>
-              <dd>Anything else that looks off: more traffic than usual, a latency rise with no release just before
-                it, or a window barely out of range. No fix would help, so keep watching.</dd>
-            </div>
-          </dl>
+      <section class="sec" aria-labelledby="s-fix">
+        <header class="sec-head"><h3 id="s-fix">The right fix</h3></header>
+        <div class="prose">
+          <p>Every window that looks off has one right action. Your agent answers with exactly one of these
+            three:</p>
         </div>
+        <dl class="runbook">
+          <div>
+            <dt>ROLLBACK</dt>
+            <dd>Latency is far above usual while traffic is as usual, and it starts right after a release, with a
+              version before it to return to. A bad release slows payments the moment it goes live, so putting that
+              version back is the fastest fix. Name it in <code>target</code>.</dd>
+          </div>
+          <div>
+            <dt>INVESTIGATE_UPSTREAM</dt>
+            <dd>Traffic is far below usual, whatever changed just before. The requests aren't arriving, so no
+              rollback brings them back: whoever stopped sending has to be found.</dd>
+          </div>
+          <div>
+            <dt>OBSERVE</dt>
+            <dd>Anything else that looks off: more traffic than usual, a latency rise with no release just before
+              it, or a window barely out of range. No fix would help, so keep watching.</dd>
+          </div>
+        </dl>
 
         <figure class="viz panel frame" aria-labelledby="f-cues">
-          <header class="viz-head"><span class="eyebrow">The cues</span><h4 id="f-cues">What moved, what changed before it, and what it gets</h4></header>
-          <ol class="cues">
-            <li>
-              <p class="quote"><span class="chip">latency far up</span><mark>2.9.5 went live</mark> as the window
-                began, replacing 2.9.4. Traffic is as usual.</p>
-              <span class="to" aria-hidden="true">→</span><span class="act">ROLLBACK</span>
-            </li>
-            <li>
-              <p class="quote"><span class="chip">traffic far down</span><mark>A rollback</mark> went live under a
-                minute before, and latency is as usual.</p>
-              <span class="to" aria-hidden="true">→</span><span class="act">INVESTIGATE_UPSTREAM</span>
-            </li>
-            <li>
-              <p class="quote"><span class="chip">traffic a bit up</span>A few more requests than usual, and
-                <mark>nothing far out of range</mark>.</p>
-              <span class="to" aria-hidden="true">→</span><span class="act">OBSERVE</span>
-            </li>
-            <li>
-              <p class="quote"><span class="chip">latency far up</span>The last release <mark>went live long
-                before</mark>, and nothing has changed since.</p>
-              <span class="to" aria-hidden="true">→</span><span class="act">OBSERVE</span>
-            </li>
-          </ol>
-          <figcaption>Invented windows. Which number moved, and what changed just before, pick the action.</figcaption>
+          <header class="viz-head"><span class="eyebrow" id="f-cues">Situations</span></header>
+          <div class="situations-wrap">
+            <table class="situations">
+              <thead>
+                <tr>
+                  <th>Situation</th>
+                  <th><code>service_metrics</code><span>the window's latency and traffic</span></th>
+                  <th><code>service_deployments</code><span>at the window's end</span></th>
+                  <th><code>payments_decisions</code><span>the row</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>A bad release</td>
+                  <td>Latency far above usual; traffic as usual</td>
+                  <td>Last change a release: 2.9.5 replaced 2.9.4</td>
+                  <td class="act">ROLLBACK<span>trigger LATENCY_HIGH</span><span>target 2.9.4</span></td>
+                </tr>
+                <tr>
+                  <td>A caller stops sending, right after a rollback</td>
+                  <td>Traffic far below usual; latency as usual</td>
+                  <td>Last change a rollback: back to 2.9.4 from 2.9.5</td>
+                  <td class="act">INVESTIGATE_UPSTREAM<span>trigger TRAFFIC_LOW</span><span>target null</span></td>
+                </tr>
+                <tr>
+                  <td>Your rollback landed late in the window</td>
+                  <td>Latency far above usual, until the rollback; traffic as usual</td>
+                  <td>Last change a rollback: back to 2.9.4 from 2.9.5</td>
+                  <td class="act">OBSERVE<span>trigger LATENCY_HIGH</span><span>target null</span></td>
+                </tr>
+                <tr>
+                  <td>Traffic comes back after a drop</td>
+                  <td>Traffic above usual; latency as usual</td>
+                  <td>Any</td>
+                  <td class="act">OBSERVE<span>trigger TRAFFIC_HIGH</span><span>target null</span></td>
+                </tr>
+                <tr>
+                  <td>Barely out of range</td>
+                  <td>Just outside the usual range, often in the window right after an anomaly: your detector has just
+                    learned from it</td>
+                  <td>Any</td>
+                  <td class="act">OBSERVE<span>target null</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </figure>
       </section>
 
       <section class="sec" aria-labelledby="s-score">
         <header class="sec-head"><h3 id="s-score">How you're scored</h3></header>
         <div class="prose">
-          <p>Every anomaly counts once. It's matched to your first row whose window overlaps it, with
-            <code>window_end</code> read as the end of a 10-second window. Your score shows on the ops wall as it
-            changes, and in the <code>progress</code> table.</p>
+          <p>Every anomaly counts once, by your first row whose window overlaps it. Your score shows on the ops wall
+            as it changes, and in the <code>progress</code> table. <code>uv run debug-agent</code> (see the
+            <a href="hints.html#debug-agent">hints page</a>) prints your rows as they're scored, each with what
+            your agent was given, what it answered, and what it should have answered:</p>
         </div>
-        <ul class="outcomes">
-          <li class="panel"><strong>✅ Correct</strong><span>Your first row on the anomaly has its fix:
-            <code>ROLLBACK</code> for a bad release, <code>INVESTIGATE_UPSTREAM</code> for a drop in traffic.</span></li>
-          <li class="panel"><strong>❌ Wrong action</strong><span>That row has another action, or one that didn't
-            parse.</span></li>
-          <li class="panel"><strong>❔ Unanswered</strong><span>No row's window overlaps the anomaly.</span></li>
-          <li class="panel"><strong>🚨 False alarm</strong><span>A <code>ROLLBACK</code> or
-            <code>INVESTIGATE_UPSTREAM</code> on a window that overlaps no anomaly.</span></li>
-        </ul>
+        <figure class="viz panel frame" aria-labelledby="f-score">
+          <header class="viz-head"><span class="eyebrow" id="f-score">debug-agent output</span></header>
+          <div class="term"><pre><span class="t-dim">$</span> uv run debug-agent --use-case payments
+<span class="b">payments_decisions</span>
+<span class="t-green">╭─</span><span class="t-green b"> <span class="emo">✅</span> INC0007 · payments · window ends 10:31:10 · decided ROLLBACK </span><span class="t-green">──────────────────────────────────────────────────────────────────────────────────╮</span>
+<span class="t-green">│</span> <span class="b"> Input                                          </span>│<span class="b"> Your agent&#x27;s response                          </span>│<span class="b"> Expected                                       </span> <span class="t-green">│</span>
+<span class="t-green">│</span> ────────────────────────────────────────────────┼────────────────────────────────────────────────┼──────────────────────────────────────────────── <span class="t-green">│</span>
+<span class="t-green">│</span>  <span class="b">{</span>                                              │ <span class="b">{</span>                                              │ <span class="t-dim i">one JSON object, written on one line, and     </span>  <span class="t-green">│</span>
+<span class="t-green">│</span>    <span class="t-blue b">&quot;trigger&quot;</span>: <span class="t-green">&quot;LATENCY_HIGH&quot;</span>,                   │   <span class="t-blue b">&quot;action&quot;</span>: <span class="t-green">&quot;ROLLBACK&quot;</span>,                        │ <span class="t-dim i">nothing else:                                 </span>  <span class="t-green">│</span>
+<span class="t-green">│</span>    <span class="t-blue b">&quot;avg_latency_ms&quot;</span>: <span class="t-teal b">884.6</span>,                     │   <span class="t-blue b">&quot;target&quot;</span>: <span class="t-green">&quot;2.9.4&quot;</span>,                           │ <span class="b">{</span>                                               <span class="t-green">│</span>
+<span class="t-green">│</span>    <span class="t-blue b">&quot;traffic_count&quot;</span>: <span class="t-teal b">297</span>,                        │   <span class="t-blue b">&quot;reason&quot;</span>: <span class="t-green">&quot;Latency is far above usual right </span> │   <span class="t-blue b">&quot;action&quot;</span>: <span class="t-green">&quot;ROLLBACK&quot;</span>,                         <span class="t-green">│</span>
+<span class="t-green">│</span>    <span class="t-blue b">&quot;last_change&quot;</span>: <span class="t-green">&quot;DEPLOY&quot;</span>,                     │ <span class="t-green">after a release, with traffic as usual.&quot;</span>       │   <span class="t-blue b">&quot;target&quot;</span>: <span class="t-green">&quot;2.9.4&quot;</span>,                            <span class="t-green">│</span>
+<span class="t-green">│</span>    <span class="t-blue b">&quot;previous_version&quot;</span>: <span class="t-green">&quot;2.9.4&quot;</span>                  │ <span class="b">}</span>                                              │   <span class="t-blue b">&quot;reason&quot;</span>: <span class="t-green">&quot;&lt;one or two sentences&gt;&quot;</span>            <span class="t-green">│</span>
+<span class="t-green">│</span>  <span class="b">}</span>                                              │                                                │ <span class="b">}</span>                                               <span class="t-green">│</span>
+<span class="t-green">╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯</span>
+<span class="t-red">╭─</span><span class="t-red b"> <span class="emo">❌</span> INC0008 · payments · window ends 10:32:10 · decided ROLLBACK </span><span class="t-red">──────────────────────────────────────────────────────────────────────────────────╮</span>
+<span class="t-red">│</span> <span class="b"> Input                                          </span>│<span class="b"> Your agent&#x27;s response                          </span>│<span class="b"> Expected                                       </span> <span class="t-red">│</span>
+<span class="t-red">│</span> ────────────────────────────────────────────────┼────────────────────────────────────────────────┼──────────────────────────────────────────────── <span class="t-red">│</span>
+<span class="t-red">│</span>  <span class="b">{</span>                                              │ <span class="b">{</span>                                              │ <span class="t-dim i">one JSON object, written on one line, and     </span>  <span class="t-red">│</span>
+<span class="t-red">│</span>    <span class="t-blue b">&quot;trigger&quot;</span>: <span class="t-green">&quot;TRAFFIC_LOW&quot;</span>,                    │   <span class="t-blue b">&quot;action&quot;</span>: <span class="t-green">&quot;ROLLBACK&quot;</span>,                        │ <span class="t-dim i">nothing else:                                 </span>  <span class="t-red">│</span>
+<span class="t-red">│</span>    <span class="t-blue b">&quot;avg_latency_ms&quot;</span>: <span class="t-teal b">221.8</span>,                     │   <span class="t-blue b">&quot;target&quot;</span>: <span class="t-green">&quot;2.9.5&quot;</span>,                           │ <span class="b">{</span>                                               <span class="t-red">│</span>
+<span class="t-red">│</span>    <span class="t-blue b">&quot;traffic_count&quot;</span>: <span class="t-teal b">31</span>,                         │   <span class="t-blue b">&quot;reason&quot;</span>: <span class="t-green">&quot;Traffic fell right after the last</span> │   <span class="t-blue b">&quot;action&quot;</span>: <span class="t-green">&quot;INVESTIGATE_UPSTREAM&quot;</span>,             <span class="t-red">│</span>
+<span class="t-red">│</span>    <span class="t-blue b">&quot;last_change&quot;</span>: <span class="t-green">&quot;ROLLBACK&quot;</span>,                   │ <span class="t-green">change, so undo it.&quot;</span>                           │   <span class="t-blue b">&quot;target&quot;</span>: <span class="t-violet i">null</span>,                               <span class="t-red">│</span>
+<span class="t-red">│</span>    <span class="t-blue b">&quot;previous_version&quot;</span>: <span class="t-green">&quot;2.9.5&quot;</span>                  │ <span class="b">}</span>                                              │   <span class="t-blue b">&quot;reason&quot;</span>: <span class="t-green">&quot;&lt;one or two sentences&gt;&quot;</span>            <span class="t-red">│</span>
+<span class="t-red">│</span>  <span class="b">}</span>                                              │                                                │ <span class="b">}</span>                                               <span class="t-red">│</span>
+<span class="t-red">╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯</span>
+<span class="t-yellow">╭─</span><span class="t-yellow b"> <span class="emo">🚨</span> payments · window ends 10:32:50 · decided INVESTIGATE_UPSTREAM </span><span class="t-yellow">────────────────────────────────────────────────────────────────────────────────╮</span>
+<span class="t-yellow">│</span> <span class="b"> Input                                          </span>│<span class="b"> Your agent&#x27;s response                          </span>│<span class="b"> Expected                                       </span> <span class="t-yellow">│</span>
+<span class="t-yellow">│</span> ────────────────────────────────────────────────┼────────────────────────────────────────────────┼──────────────────────────────────────────────── <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>  <span class="b">{</span>                                              │ <span class="b">{</span>                                              │ <span class="t-dim i">no incident overlaps this window              </span>  <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>    <span class="t-blue b">&quot;trigger&quot;</span>: <span class="t-green">&quot;TRAFFIC_HIGH&quot;</span>,                   │   <span class="t-blue b">&quot;action&quot;</span>: <span class="t-green">&quot;INVESTIGATE_UPSTREAM&quot;</span>,            │ <span class="t-dim i">one JSON object, written on one line, and     </span>  <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>    <span class="t-blue b">&quot;avg_latency_ms&quot;</span>: <span class="t-teal b">219.4</span>,                     │   <span class="t-blue b">&quot;target&quot;</span>: <span class="t-violet i">null</span>,                              │ <span class="t-dim i">nothing else:                                 </span>  <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>    <span class="t-blue b">&quot;traffic_count&quot;</span>: <span class="t-teal b">341</span>,                        │   <span class="t-blue b">&quot;reason&quot;</span>: <span class="t-green">&quot;Traffic is out of its usual </span>      │ <span class="b">{</span>                                               <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>    <span class="t-blue b">&quot;last_change&quot;</span>: <span class="t-green">&quot;ROLLBACK&quot;</span>,                   │ <span class="t-green">range, so a caller is misbehaving.&quot;</span>            │   <span class="t-blue b">&quot;action&quot;</span>: <span class="t-green">&quot;OBSERVE&quot;</span>,                          <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>    <span class="t-blue b">&quot;previous_version&quot;</span>: <span class="t-green">&quot;2.9.5&quot;</span>                  │ <span class="b">}</span>                                              │   <span class="t-blue b">&quot;target&quot;</span>: <span class="t-violet i">null</span>,                               <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>  <span class="b">}</span>                                              │                                                │   <span class="t-blue b">&quot;reason&quot;</span>: <span class="t-green">&quot;&lt;one or two sentences&gt;&quot;</span>            <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>                                                 │                                                │ <span class="b">}</span>                                               <span class="t-yellow">│</span>
+<span class="t-yellow">╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯</span>
+<span class="t-violet">╭─</span><span class="t-violet b"> <span class="emo">❔</span> INC0009 · payments · started 10:38:00 · no decision </span><span class="t-violet">───────────────────────────────────────────────────────────────────────────────────────────╮</span>
+<span class="t-violet">│</span> <span class="b"> Input                                          </span>│<span class="b"> Your agent&#x27;s response                          </span>│<span class="b"> Expected                                       </span> <span class="t-violet">│</span>
+<span class="t-violet">│</span> ────────────────────────────────────────────────┼────────────────────────────────────────────────┼──────────────────────────────────────────────── <span class="t-violet">│</span>
+<span class="t-violet">│</span>  <span class="t-dim i">the incident in answer_key                    </span> │ no decision written                            │ <span class="t-dim i">one JSON object, written on one line, and     </span>  <span class="t-violet">│</span>
+<span class="t-violet">│</span>  <span class="b">{</span>                                              │                                                │ <span class="t-dim i">nothing else:                                 </span>  <span class="t-violet">│</span>
+<span class="t-violet">│</span>    <span class="t-blue b">&quot;anomaly_type&quot;</span>: <span class="t-green">&quot;UPSTREAM_DROP&quot;</span>,             │                                                │ <span class="b">{</span>                                               <span class="t-violet">│</span>
+<span class="t-violet">│</span>    <span class="t-blue b">&quot;started_at&quot;</span>: <span class="t-green">&quot;2026-12-08T10:38:00.000Z&quot;</span>,    │                                                │   <span class="t-blue b">&quot;action&quot;</span>: <span class="t-green">&quot;INVESTIGATE_UPSTREAM&quot;</span>,             <span class="t-violet">│</span>
+<span class="t-violet">│</span>    <span class="t-blue b">&quot;deadline&quot;</span>: <span class="t-green">&quot;2026-12-08T10:38:35.000Z&quot;</span>       │                                                │   <span class="t-blue b">&quot;target&quot;</span>: <span class="t-violet i">null</span>,                               <span class="t-violet">│</span>
+<span class="t-violet">│</span>  <span class="b">}</span>                                              │                                                │   <span class="t-blue b">&quot;reason&quot;</span>: <span class="t-green">&quot;&lt;one or two sentences&gt;&quot;</span>            <span class="t-violet">│</span>
+<span class="t-violet">│</span>                                                 │                                                │ <span class="b">}</span>                                               <span class="t-violet">│</span>
+<span class="t-violet">╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯</span>
+Last 60 minutes: <span class="emo">❌</span> 1 wrong · <span class="emo">🚨</span> 1 false alarm · <span class="emo">❔</span> 1 no decision · <span class="emo">✅</span> 1 right</pre></div>
+        </figure>
         <div class="prose">
-          <p>Only your first row on an anomaly counts; later ones count nowhere. The score doesn't time you: it reads
-            <code>window_end</code>, not the clock, so a late answer, or a replay, still counts.</p>
-        </div>
-      </section>
-
-      <section class="sec" aria-labelledby="s-normal">
-        <header class="sec-head"><h3 id="s-normal">Learn what normal is</h3><span class="tag">Unscored</span></header>
-        <div class="prose">
-          <p>Payments' normal moves: it's busier at lunch and in December, and slower for a while after a dependency
-            moves. A line you fix today is wrong next month. So whatever judges a window unusual should learn it from
-            payments' own recent history, not from a number you picked.</p>
-          <p>The score doesn't check how you decide. Today's traffic is steady enough that a fixed line would score;
-            it just wouldn't last.</p>
-        </div>
-      </section>
-
-      <section class="sec" aria-labelledby="s-edges">
-        <header class="sec-head"><h3 id="s-edges">Edge cases</h3></header>
-        <div class="prose">
-          <p>Invented moments, each one a trap your design has to handle.</p>
-          <ul>
-            <li><strong>A bad release.</strong> 2.9.5 replaces 2.9.4, and from that moment latency is far above usual
-              while traffic stays as usual. → <strong>A row: <code>ROLLBACK</code>, target 2.9.4</strong>, on the
-              first window after it went live. A bad release shows at once, and your first row on it is the one that
-              counts.</li>
-            <li><strong>A drop right after a rollback.</strong> Under a minute after a rollback, traffic falls to a
-              fraction of usual while latency stays put. → <strong>A row: <code>INVESTIGATE_UPSTREAM</code>.</strong>
-              The recent change is in sight but isn't the cause, and rolling back the rollback would bring the bad
-              release back.</li>
-            <li><strong>Busy after a drop.</strong> Traffic comes back a little above usual for a window. →
-              <strong>No fix.</strong> More requests than usual never needs one at R-Taco.</li>
-            <li><strong>Barely out of range.</strong> Latency just over the top of its usual range, with no release in
-              sight. → <strong>No fix.</strong> Barely out isn't far out.</li>
-            <li><strong>The echo.</strong> In the window after an anomaly, your detector flags payments, though it's
-              back to usual. → <strong>No fix.</strong> Something that learns from history has just learned from the
-              anomaly too.</li>
-            <li><strong>The window your fix lands in.</strong> Your <code>ROLLBACK</code> lands late in the next
-              window, so that window is still slow. → <strong>No second fix.</strong> Its last change is your
-              rollback.</li>
-            <li><strong>Before your detector has learned.</strong> An anomaly comes while your detector is still
-              warming up, with no verdict yet. → <strong>Unanswered.</strong> How much history does your design learn
-              from, and where does it start reading?</li>
-            <li><strong>The agent's call fails.</strong> On an anomaly's first window, the call fails and the row's
-              action is null. → <strong>Wrong action</strong>, and a row on a later window won't change the score.
-              Should your pipeline try again on the next window? On the wall, a later right fix still ends the
-              anomaly.</li>
-          </ul>
-        </div>
-      </section>
-
-      <section class="sec split" aria-labelledby="s-given">
-        <div class="sec">
-          <header class="sec-head"><h3 id="s-given">What you're given</h3></header>
-          <div class="prose">
-            <ul>
-              <li><code>service_metrics</code>: a sample every second for web-gateway and payments: requests,
-                failed requests and latency.</li>
-              <li><code>service_deployments</code>: each service's live version and the one before it, updated on
-                every release and rollback, and sent again unchanged every few seconds.</li>
-              <li><code>payments_decisions</code>: created for you, empty until you write to it.</li>
-              <li><code>llm_textgen_model</code>: the model your agents use, in <code>USING MODEL</code>. There's
-                no model to create.</li>
-              <li>No tools: your agent decides, and the platform carries out a <code>ROLLBACK</code> or an
-                <code>INVESTIGATE_UPSTREAM</code>.</li>
-            </ul>
-          </div>
-        </div>
-        <div class="sec">
-          <header class="sec-head"><h3 id="s-rules">House rules</h3></header>
-          <div class="prose">
-            <ul>
-              <li>The <code>action</code> in <code>payments_decisions</code> is always an agent's answer: the INSERT
-                into it calls <code>AI_RUN_AGENT</code>. Everything before that INSERT is yours.</li>
-              <li><code>window_end</code> is the end of the 10-second window the decision is about, and
-                <code>target</code> the version a <code>ROLLBACK</code> returns to, null otherwise.</li>
-              <li><code>trigger</code> is what was out of range: <code>LATENCY_HIGH</code>, <code>TRAFFIC_LOW</code>
-                or <code>TRAFFIC_HIGH</code>. The platform carries out a fix only when its trigger matches what
-                happened.</li>
-              <li>Fill <code>agent_input</code> with the JSON you gave the agent and <code>raw_response</code> with
-                what it answered, so that <code>uv run debug-agent --use-case payments</code> can show you your wrong
-                decisions.</li>
-              <li>Start the name of every table you create with <code>team-payments-</code>.</li>
-              <li>The patterns for this use case are on the <a href="hints.html#payments">hints page</a>.</li>
-              <li>To start over, stop your statements, then run
-                <code>uv run reset --use-case payments --prefix team-payments</code>. It takes back your decisions and
-                empties your own tables. It doesn't stop statements or drop your agents.</li>
-            </ul>
-          </div>
+          <p>What matters is when you detect the anomaly, not when your agent reacts. The score reads
+            <code>window_end</code>, the window you flagged, not the clock: a slow answer, or a replay, still
+            counts, as long as its window overlaps the anomaly.</p>
+          <p>If your agent's call fails, the row's action is null: that's a wrong action, and a later row won't
+            change it.</p>
         </div>
       </section>
     </main>

@@ -95,11 +95,16 @@
       <section class="sec" aria-labelledby="s-tables">
         <header class="sec-head"><h3 id="s-tables">Input and output</h3></header>
         <div class="prose">
-          <p><code>cve_scans</code> is the scanner's report stream. <code>code_security_decisions</code> is created
-            for you and starts empty. The INSERT that writes it fills <code>action</code> and <code>reason</code>
-            from the agent's answer, <code>commit_sha</code>, <code>patch_started_at</code> and
-            <code>patch_finished_at</code> from the patch agent's reply, <code>agent_input</code> with what the agent
-            was given, and <code>raw_response</code> with what it answered.</p>
+          <p><code>cve_scans</code> holds the scanner's reports, about a dozen a minute. Each one is a CVE in a package
+            of a repository, with its CVSS score and a sentence: where the package sits, and whether the vulnerable
+            code is used.</p>
+          <p><code>code_security_decisions</code> is created for you and starts empty.</p>
+          <p><strong>Answer each finding once.</strong></p>
+          <p>The scanner repeats itself. Two to ten minutes after a report, the same finding comes again, word for
+            word, under a new <code>finding_id</code>, up to three times. Only the first report needs a row: its
+            <code>finding_id</code> is the one the score matches. A repeat that reaches your agent is a model call
+            the security team pays for, and a <code>PATCH</code> on it is a false alarm that patches the same
+            package again.</p>
         </div>
         <ul class="legend" aria-label="Legend">
           <li class="travel">Travels from the input to the output (same column name)</li>
@@ -170,53 +175,78 @@
       </div>
       </section>
 
-      <section class="sec split" aria-labelledby="s-fix">
-        <div class="sec">
-          <header class="sec-head"><h3 id="s-fix">The right fix</h3></header>
-          <div class="prose">
-            <p>Every critical finding has one right action. Your agent answers with exactly one of these two:</p>
-          </div>
-          <dl class="runbook">
-            <div>
-              <dt>PATCH</dt>
-              <dd>The package is a runtime dependency of a deployed service, and the scanner says the vulnerable code
-                is used: it found calls to it, or a path that reaches it. The patch agent bumps the package to
-                <code>fixed_version</code>, and its commit goes in <code>commit_sha</code>.</dd>
-            </div>
-            <div>
-              <dt>DISMISS</dt>
-              <dd>The package is only a development, test or build dependency, or the repository is archived, or
-                nothing calls the vulnerable code. Nothing in production is at risk, so nothing changes.</dd>
-            </div>
-          </dl>
+      <section class="sec" aria-labelledby="s-fix">
+        <header class="sec-head"><h3 id="s-fix">The right fix</h3></header>
+        <div class="prose">
+          <p>Every critical finding has one right action. Your agent answers with exactly one of these two:</p>
         </div>
+        <dl class="runbook">
+          <div>
+            <dt>PATCH</dt>
+            <dd>The package is a runtime dependency of a deployed service, and the scanner says the vulnerable code
+              is used: it found calls to it, or a path that reaches it. The patch agent bumps the package to
+              <code>fixed_version</code>, and its commit goes in <code>commit_sha</code>.</dd>
+          </div>
+          <div>
+            <dt>DISMISS</dt>
+            <dd>The package is only a development, test or build dependency, or the repository is archived, or
+              nothing calls the vulnerable code. Nothing in production is at risk, so nothing changes.</dd>
+          </div>
+        </dl>
 
         <figure class="viz panel frame" aria-labelledby="f-cues">
-          <header class="viz-head"><span class="eyebrow">The cues</span><h4 id="f-cues">What the scanner says, and what it gets</h4></header>
-          <ol class="cues">
-            <li>
-              <p class="quote"><span class="chip">CVSS 9.4</span>“The checkout service <mark>runs with</mark> minimist
-                1.2.5 in production, and <mark>its order handler calls</mark> the vulnerable function.”</p>
-              <span class="to" aria-hidden="true">→</span><span class="act">PATCH</span>
-            </li>
-            <li>
-              <p class="quote"><span class="chip">CVSS 9.4</span>“minimist 1.2.5 appears in payments <mark>only through
-                its test runner</mark>, and none of it reaches the release build.”</p>
-              <span class="to" aria-hidden="true">→</span><span class="act">DISMISS</span>
-            </li>
-            <li>
-              <p class="quote"><span class="chip">CVSS 9.4</span>“The lock file of <mark>storefront-legacy</mark>, an
-                <mark>archived</mark> repository, still names minimist 1.2.5.”</p>
-              <span class="to" aria-hidden="true">→</span><span class="act">DISMISS</span>
-            </li>
-            <li>
-              <p class="quote"><span class="chip">CVSS 9.4</span>“web-gateway <mark>ships</mark> minimist 1.2.5 to
-                production, but <mark>none of its code calls</mark> the vulnerable function.”</p>
-              <span class="to" aria-hidden="true">→</span><span class="act">DISMISS</span>
-            </li>
-          </ol>
-          <figcaption>Invented findings: one CVE, found in four repositories. Where the package sits picks the action;
-            the score doesn't.</figcaption>
+          <header class="viz-head"><span class="eyebrow" id="f-cues">Situations</span></header>
+          <div class="situations-wrap">
+            <table class="situations">
+              <thead>
+                <tr>
+                  <th>Situation</th>
+                  <th><code>cvss_score</code><span>the score</span></th>
+                  <th><code>finding</code><span>what the scanner says</span></th>
+                  <th><code>repository</code>, <code>cve_id</code>, <code>package</code><span>reported before?</span></th>
+                  <th><code>code_security_decisions</code><span>the row</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Exposed in production</td>
+                  <td>Critical</td>
+                  <td>A runtime dependency of a deployed service, and its code calls the vulnerable function</td>
+                  <td>No: the first report</td>
+                  <td class="act">PATCH<span>with the patch agent's commit</span></td>
+                </tr>
+                <tr>
+                  <td>Not exposed</td>
+                  <td>Critical</td>
+                  <td>Only test or build tooling pulls it in, or the repository is archived, or nothing calls the
+                    vulnerable function</td>
+                  <td>No: the first report</td>
+                  <td class="act">DISMISS<span>no commit</span></td>
+                </tr>
+                <tr>
+                  <td>The same finding, again</td>
+                  <td>Critical</td>
+                  <td>Word for word what the first report said</td>
+                  <td>Yes, under a new <code>finding_id</code></td>
+                  <td class="act">No row<span>the first report's row answers it</span></td>
+                </tr>
+                <tr>
+                  <td>A CVE checkout already had, now in ci-tools</td>
+                  <td>Critical</td>
+                  <td>Only CI tooling pulls the package in</td>
+                  <td>No: the same CVE, but a different repository</td>
+                  <td class="act">DISMISS<span>no commit</span></td>
+                </tr>
+                <tr>
+                  <td>Below critical</td>
+                  <td>Under 9.0</td>
+                  <td>Anything, however alarming</td>
+                  <td>Any</td>
+                  <td class="act">No row<span>not critical</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </figure>
       </section>
 
@@ -227,12 +257,13 @@
             <p>The patch agent is an agent outside Confluent Cloud, which your agents reach over A2A (agent to
               agent), as a tool. Send it a finding to patch, and a few seconds later it answers with the commit that
               bumps the package. It patches whatever it's sent, so send it only the real risks.</p>
-            <p>The presenter has one deployed, a LangGraph agent, and gives you its URL. You can deploy your own if
-              you want: any agent that speaks A2A and keeps the contract will do. <code>uv run patch-agent</code>
-              serves the presenter's on your laptop, on port 8001; put a tunnel in front of it and use the tunnel's
-              URL.</p>
-            <p>Either way, one of you creates the connection and the tool, once, for the team. How is on the
-              <a href="hints.html#h-tool">hints page</a>.</p>
+            <p>The presenter has one deployed and gives you its URL. It's a stand-in: a LangGraph agent with no LLM
+              behind it, which patches nothing for real. It waits a few seconds, then answers with a reply built from
+              what it was sent, so the same request always gets the same summary and commit; only the times change.
+              You can deploy your own if you want: any agent that speaks A2A and keeps the contract will do.
+              <code>uv run patch-agent</code> serves the presenter's on your laptop, on port 8001; put a tunnel in
+              front of it and use the tunnel's URL.</p>
+            <p>Either way, one of you creates the connection and the tool, once, for the team.</p>
             <p>A <code>PATCH</code> counts only with a commit the patch agent returned. Never let an agent make one
               up.</p>
           </div>
@@ -271,99 +302,98 @@
         <header class="sec-head"><h3 id="s-score">How you're scored</h3></header>
         <div class="prose">
           <p>Every critical finding counts once, matched on the <code>finding_id</code> of its first report. Your
-            score shows on the ops wall as it changes, and in the <code>progress</code> table.</p>
+            score shows on the ops wall as it changes, and in the <code>progress</code> table.
+            <code>uv run debug-agent</code> (see the <a href="hints.html#debug-agent">hints page</a>) prints your rows
+            as they're scored, each with what your agent was given, what it answered, and what it should have
+            answered:</p>
         </div>
-        <ul class="outcomes">
-          <li class="panel"><strong>✅ Correct</strong><span>The finding has a row with the right action, and a
-            <code>PATCH</code> has the patch agent's commit.</span></li>
-          <li class="panel"><strong>❌ Wrong action</strong><span>The finding has a row, with another action, one that
-            didn't parse, or a <code>PATCH</code> without a commit.</span></li>
-          <li class="panel"><strong>❔ Unanswered</strong><span>The critical finding has no row.</span></li>
-          <li class="panel"><strong>🚨 False alarm</strong><span>A <code>PATCH</code> for anything that isn't a critical
-            finding's first report.</span></li>
-        </ul>
+        <figure class="viz panel frame" aria-labelledby="f-score">
+          <header class="viz-head"><span class="eyebrow" id="f-score">debug-agent output</span></header>
+          <div class="term"><pre><span class="t-dim">$</span> uv run debug-agent --use-case code-security
+<span class="b">code_security_decisions</span>
+<span class="t-green">╭─</span><span class="t-green b"> <span class="emo">✅</span> SCAN-000412 · code-security · finding at 10:21:40 · decided PATCH · commit 9b41e07 </span><span class="t-green">────────────────────────────────────────────────────────────╮</span>
+<span class="t-green">│</span> <span class="b"> Input                                          </span>│<span class="b"> Your agent&#x27;s response                          </span>│<span class="b"> Expected                                       </span> <span class="t-green">│</span>
+<span class="t-green">│</span> ────────────────────────────────────────────────┼────────────────────────────────────────────────┼──────────────────────────────────────────────── <span class="t-green">│</span>
+<span class="t-green">│</span>  <span class="b">{</span>                                              │ <span class="b">{</span>                                              │ <span class="t-dim i">one JSON object, written on one line, and     </span>  <span class="t-green">│</span>
+<span class="t-green">│</span>    <span class="t-blue b">&quot;repository&quot;</span>: <span class="t-green">&quot;checkout&quot;</span>,                    │   <span class="t-blue b">&quot;action&quot;</span>: <span class="t-green">&quot;PATCH&quot;</span>,                           │ <span class="t-dim i">nothing else:                                 </span>  <span class="t-green">│</span>
+<span class="t-green">│</span>    <span class="t-blue b">&quot;cve_id&quot;</span>: <span class="t-green">&quot;CVE-2026-40117&quot;</span>,                  │   <span class="t-blue b">&quot;reason&quot;</span>: <span class="t-green">&quot;jwt.verify runs in checkout&#x27;s </span>    │ <span class="b">{</span>                                               <span class="t-green">│</span>
+<span class="t-green">│</span>    <span class="t-blue b">&quot;cvss_score&quot;</span>: <span class="t-teal b">9.4</span>,                           │ <span class="t-green">live API handlers, a runtime dependency in </span>    │   <span class="t-blue b">&quot;action&quot;</span>: <span class="t-green">&quot;PATCH&quot;</span>,                            <span class="t-green">│</span>
+<span class="t-green">│</span>    <span class="t-blue b">&quot;package&quot;</span>: <span class="t-green">&quot;jsonwebtoken&quot;</span>,                   │ <span class="t-green">production.&quot;</span>,                                  │   <span class="t-blue b">&quot;reason&quot;</span>: <span class="t-green">&quot;&lt;one or two sentences&gt;&quot;</span>,           <span class="t-green">│</span>
+<span class="t-green">│</span>    <span class="t-blue b">&quot;installed_version&quot;</span>: <span class="t-green">&quot;8.5.1&quot;</span>,                │   <span class="t-blue b">&quot;patch&quot;</span>: <span class="b">{</span>                                   │   <span class="t-blue b">&quot;patch&quot;</span>: <span class="b">{</span>                                    <span class="t-green">│</span>
+<span class="t-green">│</span>    <span class="t-blue b">&quot;fixed_version&quot;</span>: <span class="t-green">&quot;9.0.0&quot;</span>,                    │     <span class="t-blue b">&quot;summary&quot;</span>: <span class="t-green">&quot;Patched CVE-2026-40117 in </span>     │     <span class="t-blue b">&quot;summary&quot;</span>: <span class="t-green">&quot;&lt;what was patched&gt;&quot;</span>,            <span class="t-green">│</span>
+<span class="t-green">│</span>    <span class="t-blue b">&quot;finding&quot;</span>: <span class="t-green">&quot;checkout calls jwt.verify from </span>  │ <span class="t-green">checkout: bumped jsonwebtoken 8.5.1 → 9.0.0&quot;</span>,  │     <span class="t-blue b">&quot;commit&quot;</span>: <span class="t-green">&quot;&lt;7 hex digits&gt;&quot;</span>,                 <span class="t-green">│</span>
+<span class="t-green">│</span>  <span class="t-green">jsonwebtoken 8.5.1 in its live API handlers, </span>  │     <span class="t-blue b">&quot;commit&quot;</span>: <span class="t-green">&quot;9b41e07&quot;</span>,                       │     <span class="t-blue b">&quot;started_at&quot;</span>: <span class="t-green">&quot;&lt;UTC, ms, Z&gt;&quot;</span>,               <span class="t-green">│</span>
+<span class="t-green">│</span>  <span class="t-green">and the package is a runtime dependency of the</span> │     <span class="t-blue b">&quot;started_at&quot;</span>: <span class="t-green">&quot;2026-12-08T10:21:44.312Z&quot;</span>,  │     <span class="t-blue b">&quot;finished_at&quot;</span>: <span class="t-green">&quot;&lt;UTC, ms, Z&gt;&quot;</span>,              <span class="t-green">│</span>
+<span class="t-green">│</span>  <span class="t-green">deployed service.&quot;</span>                             │     <span class="t-blue b">&quot;finished_at&quot;</span>: <span class="t-green">&quot;2026-12-08T10:21:50.067Z&quot;</span>, │     <span class="t-blue b">&quot;error&quot;</span>: <span class="t-violet i">null</span>                               <span class="t-green">│</span>
+<span class="t-green">│</span>  <span class="b">}</span>                                              │     <span class="t-blue b">&quot;error&quot;</span>: <span class="t-violet i">null</span>                              │   <span class="b">}</span>                                             <span class="t-green">│</span>
+<span class="t-green">│</span>                                                 │   <span class="b">}</span>                                            │ <span class="b">}</span>                                               <span class="t-green">│</span>
+<span class="t-green">│</span>                                                 │ <span class="b">}</span>                                              │                                                 <span class="t-green">│</span>
+<span class="t-green">╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯</span>
+<span class="t-red">╭─</span><span class="t-red b"> <span class="emo">❌</span> SCAN-000431 · code-security · finding at 10:23:18 · decided PATCH · no commit </span><span class="t-red">─────────────────────────────────────────────────────────────────╮</span>
+<span class="t-red">│</span> <span class="b"> Input                                          </span>│<span class="b"> Your agent&#x27;s response                          </span>│<span class="b"> Expected                                       </span> <span class="t-red">│</span>
+<span class="t-red">│</span> ────────────────────────────────────────────────┼────────────────────────────────────────────────┼──────────────────────────────────────────────── <span class="t-red">│</span>
+<span class="t-red">│</span>  <span class="b">{</span>                                              │ <span class="b">{</span>                                              │ <span class="t-dim i">with the patch agent&#x27;s reply as patch; this   </span>  <span class="t-red">│</span>
+<span class="t-red">│</span>    <span class="t-blue b">&quot;repository&quot;</span>: <span class="t-green">&quot;payments&quot;</span>,                    │   <span class="t-blue b">&quot;action&quot;</span>: <span class="t-green">&quot;PATCH&quot;</span>,                           │ <span class="t-dim i">one&#x27;s patch failed, with no commit back       </span>  <span class="t-red">│</span>
+<span class="t-red">│</span>    <span class="t-blue b">&quot;cve_id&quot;</span>: <span class="t-green">&quot;CVE-2026-40123&quot;</span>,                  │   <span class="t-blue b">&quot;reason&quot;</span>: <span class="t-green">&quot;A public endpoint reaches </span>        │ <span class="t-dim i">one JSON object, written on one line, and     </span>  <span class="t-red">│</span>
+<span class="t-red">│</span>    <span class="t-blue b">&quot;cvss_score&quot;</span>: <span class="t-teal b">9.8</span>,                           │ <span class="t-green">yaml.full_load in the deployed payments </span>       │ <span class="t-dim i">nothing else:                                 </span>  <span class="t-red">│</span>
+<span class="t-red">│</span>    <span class="t-blue b">&quot;package&quot;</span>: <span class="t-green">&quot;pyyaml&quot;</span>,                         │ <span class="t-green">service.&quot;</span>,                                     │ <span class="b">{</span>                                               <span class="t-red">│</span>
+<span class="t-red">│</span>    <span class="t-blue b">&quot;installed_version&quot;</span>: <span class="t-green">&quot;5.3.1&quot;</span>,                │   <span class="t-blue b">&quot;patch&quot;</span>: <span class="b">{</span>                                   │   <span class="t-blue b">&quot;action&quot;</span>: <span class="t-green">&quot;PATCH&quot;</span>,                            <span class="t-red">│</span>
+<span class="t-red">│</span>    <span class="t-blue b">&quot;fixed_version&quot;</span>: <span class="t-green">&quot;5.4.1&quot;</span>,                    │     <span class="t-blue b">&quot;summary&quot;</span>: <span class="t-violet i">null</span>,                           │   <span class="t-blue b">&quot;reason&quot;</span>: <span class="t-green">&quot;&lt;one or two sentences&gt;&quot;</span>,           <span class="t-red">│</span>
+<span class="t-red">│</span>    <span class="t-blue b">&quot;finding&quot;</span>: <span class="t-green">&quot;The deployed payments service </span>   │     <span class="t-blue b">&quot;commit&quot;</span>: <span class="t-violet i">null</span>,                            │   <span class="t-blue b">&quot;patch&quot;</span>: <span class="b">{</span>                                    <span class="t-red">│</span>
+<span class="t-red">│</span>  <span class="t-green">loads pyyaml 5.3.1 at runtime, and the scanner</span> │     <span class="t-blue b">&quot;started_at&quot;</span>: <span class="t-violet i">null</span>,                        │     <span class="t-blue b">&quot;summary&quot;</span>: <span class="t-green">&quot;&lt;what was patched&gt;&quot;</span>,            <span class="t-red">│</span>
+<span class="t-red">│</span>  <span class="t-green">traced a call path from a public endpoint to </span>  │     <span class="t-blue b">&quot;finished_at&quot;</span>: <span class="t-violet i">null</span>,                       │     <span class="t-blue b">&quot;commit&quot;</span>: <span class="t-green">&quot;&lt;7 hex digits&gt;&quot;</span>,                 <span class="t-red">│</span>
+<span class="t-red">│</span>  <span class="t-green">yaml.full_load, which runs arbitrary code from</span> │     <span class="t-blue b">&quot;error&quot;</span>: <span class="t-green">&quot;The patch agent could not be </span>    │     <span class="t-blue b">&quot;started_at&quot;</span>: <span class="t-green">&quot;&lt;UTC, ms, Z&gt;&quot;</span>,               <span class="t-red">│</span>
+<span class="t-red">│</span>  <span class="t-green">a crafted YAML document.&quot;</span>                      │ <span class="t-green">reached.&quot;</span>                                      │     <span class="t-blue b">&quot;finished_at&quot;</span>: <span class="t-green">&quot;&lt;UTC, ms, Z&gt;&quot;</span>,              <span class="t-red">│</span>
+<span class="t-red">│</span>  <span class="b">}</span>                                              │   <span class="b">}</span>                                            │     <span class="t-blue b">&quot;error&quot;</span>: <span class="t-violet i">null</span>                               <span class="t-red">│</span>
+<span class="t-red">│</span>                                                 │ <span class="b">}</span>                                              │   <span class="b">}</span>                                             <span class="t-red">│</span>
+<span class="t-red">│</span>                                                 │                                                │ <span class="b">}</span>                                               <span class="t-red">│</span>
+<span class="t-red">╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯</span>
+<span class="t-yellow">╭─</span><span class="t-yellow b"> <span class="emo">🚨</span> SCAN-000447 · code-security · finding at 10:26:12 · decided PATCH · commit c27d5a1 </span><span class="t-yellow">────────────────────────────────────────────────────────────╮</span>
+<span class="t-yellow">│</span> <span class="b"> Input                                          </span>│<span class="b"> Your agent&#x27;s response                          </span>│<span class="b"> Expected                                       </span> <span class="t-yellow">│</span>
+<span class="t-yellow">│</span> ────────────────────────────────────────────────┼────────────────────────────────────────────────┼──────────────────────────────────────────────── <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>  <span class="b">{</span>                                              │ <span class="b">{</span>                                              │ <span class="t-dim i">not a critical finding&#x27;s first report         </span>  <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>    <span class="t-blue b">&quot;repository&quot;</span>: <span class="t-green">&quot;checkout&quot;</span>,                    │   <span class="t-blue b">&quot;action&quot;</span>: <span class="t-green">&quot;PATCH&quot;</span>,                           │ <span class="t-dim i">one JSON object, written on one line, and     </span>  <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>    <span class="t-blue b">&quot;cve_id&quot;</span>: <span class="t-green">&quot;CVE-2026-40117&quot;</span>,                  │   <span class="t-blue b">&quot;reason&quot;</span>: <span class="t-green">&quot;jwt.verify runs in checkout&#x27;s </span>    │ <span class="t-dim i">nothing else:                                 </span>  <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>    <span class="t-blue b">&quot;cvss_score&quot;</span>: <span class="t-teal b">9.4</span>,                           │ <span class="t-green">live API handlers, a runtime dependency in </span>    │ <span class="b">{</span>                                               <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>    <span class="t-blue b">&quot;package&quot;</span>: <span class="t-green">&quot;jsonwebtoken&quot;</span>,                   │ <span class="t-green">production.&quot;</span>,                                  │   <span class="t-blue b">&quot;action&quot;</span>: <span class="t-green">&quot;DISMISS&quot;</span>,                          <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>    <span class="t-blue b">&quot;installed_version&quot;</span>: <span class="t-green">&quot;8.5.1&quot;</span>,                │   <span class="t-blue b">&quot;patch&quot;</span>: <span class="b">{</span>                                   │   <span class="t-blue b">&quot;reason&quot;</span>: <span class="t-green">&quot;&lt;one or two sentences&gt;&quot;</span>,           <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>    <span class="t-blue b">&quot;fixed_version&quot;</span>: <span class="t-green">&quot;9.0.0&quot;</span>,                    │     <span class="t-blue b">&quot;summary&quot;</span>: <span class="t-green">&quot;Patched CVE-2026-40117 in </span>     │   <span class="t-blue b">&quot;patch&quot;</span>: <span class="t-violet i">null</span>                                 <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>    <span class="t-blue b">&quot;finding&quot;</span>: <span class="t-green">&quot;checkout calls jwt.verify from </span>  │ <span class="t-green">checkout: bumped jsonwebtoken 8.5.1 → 9.0.0&quot;</span>,  │ <span class="b">}</span>                                               <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>  <span class="t-green">jsonwebtoken 8.5.1 in its live API handlers, </span>  │     <span class="t-blue b">&quot;commit&quot;</span>: <span class="t-green">&quot;c27d5a1&quot;</span>,                       │                                                 <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>  <span class="t-green">and the package is a runtime dependency of the</span> │     <span class="t-blue b">&quot;started_at&quot;</span>: <span class="t-green">&quot;2026-12-08T10:26:15.904Z&quot;</span>,  │                                                 <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>  <span class="t-green">deployed service.&quot;</span>                             │     <span class="t-blue b">&quot;finished_at&quot;</span>: <span class="t-green">&quot;2026-12-08T10:26:21.388Z&quot;</span>, │                                                 <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>  <span class="b">}</span>                                              │     <span class="t-blue b">&quot;error&quot;</span>: <span class="t-violet i">null</span>                              │                                                 <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>                                                 │   <span class="b">}</span>                                            │                                                 <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>                                                 │ <span class="b">}</span>                                              │                                                 <span class="t-yellow">│</span>
+<span class="t-yellow">╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯</span>
+<span class="t-violet">╭─</span><span class="t-violet b"> <span class="emo">❔</span> SCAN-000452 · code-security · finding at 10:27:05 · no decision </span><span class="t-violet">───────────────────────────────────────────────────────────────────────────────╮</span>
+<span class="t-violet">│</span> <span class="b"> Input                                          </span>│<span class="b"> Your agent&#x27;s response                          </span>│<span class="b"> Expected                                       </span> <span class="t-violet">│</span>
+<span class="t-violet">│</span> ────────────────────────────────────────────────┼────────────────────────────────────────────────┼──────────────────────────────────────────────── <span class="t-violet">│</span>
+<span class="t-violet">│</span>  <span class="t-dim i">the report in cve_scans                       </span> │ no decision written                            │ <span class="t-dim i">one JSON object, written on one line, and     </span>  <span class="t-violet">│</span>
+<span class="t-violet">│</span>  <span class="b">{</span>                                              │                                                │ <span class="t-dim i">nothing else:                                 </span>  <span class="t-violet">│</span>
+<span class="t-violet">│</span>    <span class="t-blue b">&quot;event_time&quot;</span>: <span class="t-green">&quot;2026-12-08T10:27:05.000Z&quot;</span>,    │                                                │ <span class="b">{</span>                                               <span class="t-violet">│</span>
+<span class="t-violet">│</span>    <span class="t-blue b">&quot;finding_id&quot;</span>: <span class="t-green">&quot;SCAN-000452&quot;</span>,                 │                                                │   <span class="t-blue b">&quot;action&quot;</span>: <span class="t-green">&quot;DISMISS&quot;</span>,                          <span class="t-violet">│</span>
+<span class="t-violet">│</span>    <span class="t-blue b">&quot;repository&quot;</span>: <span class="t-green">&quot;web-gateway&quot;</span>,                 │                                                │   <span class="t-blue b">&quot;reason&quot;</span>: <span class="t-green">&quot;&lt;one or two sentences&gt;&quot;</span>,           <span class="t-violet">│</span>
+<span class="t-violet">│</span>    <span class="t-blue b">&quot;cve_id&quot;</span>: <span class="t-green">&quot;CVE-2026-40131&quot;</span>,                  │                                                │   <span class="t-blue b">&quot;patch&quot;</span>: <span class="t-violet i">null</span>                                 <span class="t-violet">│</span>
+<span class="t-violet">│</span>    <span class="t-blue b">&quot;package&quot;</span>: <span class="t-green">&quot;urllib3&quot;</span>,                        │                                                │ <span class="b">}</span>                                               <span class="t-violet">│</span>
+<span class="t-violet">│</span>    <span class="t-blue b">&quot;installed_version&quot;</span>: <span class="t-green">&quot;1.26.4&quot;</span>,               │                                                │                                                 <span class="t-violet">│</span>
+<span class="t-violet">│</span>    <span class="t-blue b">&quot;fixed_version&quot;</span>: <span class="t-green">&quot;1.26.18&quot;</span>,                  │                                                │                                                 <span class="t-violet">│</span>
+<span class="t-violet">│</span>    <span class="t-blue b">&quot;cvss_score&quot;</span>: <span class="t-teal b">9.1</span>,                           │                                                │                                                 <span class="t-violet">│</span>
+<span class="t-violet">│</span>    <span class="t-blue b">&quot;finding&quot;</span>: <span class="t-green">&quot;urllib3 1.26.4 ships with the </span>   │                                                │                                                 <span class="t-violet">│</span>
+<span class="t-violet">│</span>  <span class="t-green">deployed web-gateway service, but the </span>         │                                                │                                                 <span class="t-violet">│</span>
+<span class="t-violet">│</span>  <span class="t-green">reachability check found no call to </span>           │                                                │                                                 <span class="t-violet">│</span>
+<span class="t-violet">│</span>  <span class="t-green">PoolManager.urlopen, the only vulnerable </span>      │                                                │                                                 <span class="t-violet">│</span>
+<span class="t-violet">│</span>  <span class="t-green">function, anywhere in its code.&quot;</span>               │                                                │                                                 <span class="t-violet">│</span>
+<span class="t-violet">│</span>  <span class="b">}</span>                                              │                                                │                                                 <span class="t-violet">│</span>
+<span class="t-violet">╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯</span>
+Last 60 minutes: <span class="emo">❌</span> 1 wrong · <span class="emo">🚨</span> 1 false alarm · <span class="emo">❔</span> 1 no decision · <span class="emo">✅</span> 1 right</pre></div>
+        </figure>
         <div class="prose">
-          <p>Only critical findings belong in <code>code_security_decisions</code>, each one once, the
-            <code>DISMISS</code> ones too. The score doesn't time you: a late answer still counts.</p>
-        </div>
-      </section>
-
-      <section class="sec" aria-labelledby="s-calls">
-        <header class="sec-head"><h3 id="s-calls">One call per finding</h3><span class="tag">Unscored</span></header>
-        <div class="prose">
-          <p>Every report that reaches an agent is a model call the security team pays for. Most of what the scanner
-            sends is repeats, and findings that aren't critical. So only critical findings should reach an agent,
-            and each of them once.</p>
-          <p>The score doesn't count your calls. Keep them few because that's the team's budget.</p>
-        </div>
-      </section>
-
-      <section class="sec" aria-labelledby="s-edges">
-        <header class="sec-head"><h3 id="s-edges">Edge cases</h3></header>
-        <div class="prose">
-          <p>Invented findings, each one a trap your design has to handle.</p>
-          <ul>
-            <li><strong>The same finding, again.</strong> Minutes after a critical finding in <code>payments</code>,
-              the scanner reports it again, word for word: the same repository, CVE and package, with a new
-              <code>SCAN-</code> id. → <strong>No new row.</strong> The first report's row answers it. A
-              <code>PATCH</code> under the repeat's id is a false alarm, and patches the same package a second
-              time.</li>
-            <li><strong>One CVE, two repositories.</strong> The same CVE, in <code>payments</code>: “called on every
-              payment request”, and in <code>web-gateway</code>: “ships, but nothing calls the vulnerable function”.
-              → <strong>Two rows: <code>PATCH</code> and <code>DISMISS</code>.</strong> They're two findings, with
-              two answers. Merge them on the CVE, and one goes unanswered.</li>
-            <li><strong>An alarming sentence, an 8.9.</strong> CVSS 8.9: “A runtime dependency of checkout, called on
-              the request path.” → <strong>No row.</strong> The security team acts from 9.0 up, however bad the
-              sentence sounds.</li>
-            <li><strong>A perfect 10 in the build scripts.</strong> CVSS 10.0: “Only the CI build scripts of ci-tools
-              pull it in.” → <strong>A row: <code>DISMISS</code>.</strong> The score never decides on its own, not
-              even at the top.</li>
-            <li><strong>In production, never called.</strong> CVSS 9.3: “A runtime dependency of the deployed
-              web-gateway, but no code path reaches the vulnerable function.” → <strong>A row:
-              <code>DISMISS</code>.</strong> Shipping isn't enough: the vulnerable code has to run.</li>
-            <li><strong>The patch agent can't be reached.</strong> The tool call fails, so there's no commit. If the
-              finding needed a patch, it's lost either way: a <code>PATCH</code> without a commit is wrong, and so is
-              a <code>DISMISS</code>. Making up a commit is against the house rules. Which way should your pipeline
-              lean, and can it try again?</li>
-            <li><strong>The patch landed, but the answer didn't parse.</strong> The package was patched, but its
-              commit is lost in an answer your INSERT can't read. → <strong>Wrong action.</strong> And calling the
-              agent again patches a second time. Keep <code>raw_response</code>: it shows what happened.</li>
-          </ul>
-        </div>
-      </section>
-
-      <section class="sec split" aria-labelledby="s-given">
-        <div class="sec">
-          <header class="sec-head"><h3 id="s-given">What you're given</h3></header>
-          <div class="prose">
-            <ul>
-              <li><code>cve_scans</code>: the scanner's reports, a few every minute.</li>
-              <li><code>code_security_decisions</code>: created for you, empty until you write to it.</li>
-              <li><code>llm_textgen_model</code>: the model your agents use, in <code>USING MODEL</code>. There's
-                no model to create.</li>
-              <li>The patch agent: the presenter's, a LangGraph agent whose URL they give you, or your own. One of
-                you creates the connection and the tool, once: the team shares them.</li>
-            </ul>
-          </div>
-        </div>
-        <div class="sec">
-          <header class="sec-head"><h3 id="s-rules">House rules</h3></header>
-          <div class="prose">
-            <ul>
-              <li>The <code>action</code> in <code>code_security_decisions</code> is always an agent's answer: the
-                INSERT into it calls <code>AI_RUN_AGENT</code>. Everything before that INSERT is yours.</li>
-              <li><code>commit_sha</code> is only ever a commit the patch agent returned.</li>
-              <li>Fill <code>agent_input</code> with the JSON you gave the agent and <code>raw_response</code> with
-                what it answered, so that <code>uv run debug-agent --use-case code-security</code> can show you your
-                wrong decisions.</li>
-              <li>Start the name of every table you create with <code>team-code-security-</code>.</li>
-              <li>The patterns for this use case are on the <a href="hints.html#code-security">hints page</a>.</li>
-              <li>To start over, stop your statements, then run
-                <code>uv run reset --use-case code-security --prefix team-code-security</code>. It takes back your
-                decisions and empties your own tables. It doesn't stop statements or drop your agents, tool or
-                connection.</li>
-            </ul>
-          </div>
+          <p>What matters is which finding you answer, not when your agent answers. The score matches on
+            <code>finding_id</code>, not the clock, so a slow answer, or a replay, still counts.</p>
+          <p>If your agent's call fails, or its answer doesn't parse, the row's action is null: that's a wrong
+            action. Calling it again may patch the package a second time; <code>raw_response</code> shows what
+            happened.</p>
         </div>
       </section>
     </main>

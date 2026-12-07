@@ -12,7 +12,7 @@
   <div class="page">
     <header class="top">
       <img class="logo" src="confluent-mark.svg" alt="Confluent" />
-      <h1><a href="index.html" aria-label="R-Taco: Real Time Agentic Center of Operations"><span class="name">R<span class="dash">-</span>TACO</span><span class="rule"></span><span class="expansion"><span class="acro">R</span>eal <span class="acro">T</span>ime <span class="acro">A</span>gentic<br><span class="acro">C</span>enter of <span class="acro">O</span>perations</span></a></h1>
+      <h1><a href="index.html" aria-label="R-Taco: Real Time Agentic Center of Operations"><span class="name">R<span class="dash">-</span>TACO<span class="taco" aria-hidden="true">🌮</span></span><span class="rule"></span><span class="expansion"><span class="acro">R</span>eal <span class="acro">T</span>ime <span class="acro">A</span>gentic<br><span class="acro">C</span>enter of <span class="acro">O</span>perations</span></a></h1>
       <nav class="nav" aria-label="Pages">
         <a class="nav-link uc-web-gateway" href="web-gateway.html">web-gateway</a>
         <a class="nav-link uc-payments" href="payments.html">payments</a>
@@ -52,7 +52,7 @@
         <header class="sec-head"><h3 id="h-scripts">Tools at your disposal</h3></header>
         <div class="split">
           <section class="hint panel frame" data-use-cases="all" aria-labelledby="debug-agent">
-            <header class="hint-head"><span class="eyebrow">Script</span><h3 id="debug-agent">See your agent's decisions</h3></header>
+            <header class="hint-head"><span class="eyebrow">Script</span><h3 id="debug-agent">How to debug your agent</h3></header>
             <div class="sql">
               <span class="l cmt"># Your agent's wrong decisions, false alarms and missing decisions</span>
               <span class="l key">uv run debug-agent --use-case <span class="uc">&lt;use-case&gt;</span></span>
@@ -76,7 +76,7 @@
           </section>
 
           <section class="hint panel frame" data-use-cases="all" aria-labelledby="reset">
-            <header class="hint-head"><span class="eyebrow">Script</span><h3 id="reset">Reset your progress to start over</h3></header>
+            <header class="hint-head"><span class="eyebrow">Script</span><h3 id="reset">How to reset your progress</h3></header>
             <div class="prose">
               <p><strong>First, stop your INSERT statements.</strong></p>
             </div>
@@ -118,7 +118,7 @@
         <header class="sec-head"><h3 id="h-notes">Important notes</h3></header>
         <div class="hints">
           <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-watermark">
-            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-watermark">Put a 1 ms watermark on your event time</h3></header>
+            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-watermark">How to WATERMARK your event time</h3></header>
             <div class="sql">
               <span class="l">CREATE TABLE IF NOT EXISTS `my_results` (</span>
               <span class="l">  `event_time` TIMESTAMP(3),</span>
@@ -137,6 +137,57 @@
               <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/statements/create-table.html#watermark-clause" target="_blank" rel="noopener">The WATERMARK clause</a> · <a href="https://docs.confluent.io/cloud/current/flink/concepts/timely-stream-processing.html#event-time-and-watermarks" target="_blank" rel="noopener">Event time and watermarks</a></p>
             </div>
           </section>
+
+          <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-earliest">
+            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-earliest">How to read from earliest-offset</h3></header>
+            <div class="sql">
+              <span class="l">INSERT INTO `my_results`</span>
+              <span class="l">SELECT ...</span>
+              <span class="l key">FROM `my_events` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */</span>
+              <span class="l">  AS events;</span>
+              <span class="l"> </span>
+              <span class="l cmt">-- In a window: on the table inside TUMBLE</span>
+              <span class="l">SELECT ...</span>
+              <span class="l">FROM TABLE(TUMBLE(</span>
+              <span class="l key">  TABLE `my_events` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */,</span>
+              <span class="l">  DESCRIPTOR(`event_time`),</span>
+              <span class="l">  INTERVAL '10' SECOND))</span>
+            </div>
+            <div class="prose">
+              <p>Put this hint on every table your statement reads, right after the table's name and before its alias.
+                The statement then starts at the table's first row, so it also sees the rows written before it
+                started: up to 24 hours of them. The hint puts the starting point in the statement itself, whatever
+                the table's own <code>scan.startup.mode</code> says.</p>
+              <p>You start, stop and restart statements as you build. From the latest offset, a statement sees only
+                the rows that arrive after it starts: whatever was written before, or while it was stopped, it never
+                sees. A detector that learns from history has none to learn from.</p>
+              <p>The price: every run replays the history, so a statement you run again writes its rows again. Stop it
+                and empty your tables first: <a href="#reset">How to reset your progress</a>.</p>
+              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/queries/hints.html#dynamic-table-options" target="_blank" rel="noopener">Dynamic table options</a> · <a href="https://docs.confluent.io/cloud/current/flink/reference/statements/create-table.html#with-options" target="_blank" rel="noopener">scan.startup.mode and the other table options</a></p>
+            </div>
+          </section>
+
+          <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-prefix">
+            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-prefix">How to prefix your table names</h3></header>
+            <div class="sql">
+              <span class="l key">CREATE TABLE IF NOT EXISTS `team-<span class="uc">&lt;use-case&gt;</span>-my_results` (</span>
+              <span class="l cmt">  -- your columns</span>
+              <span class="l">);</span>
+              <span class="l"> </span>
+              <span class="l">INSERT INTO `team-<span class="uc">&lt;use-case&gt;</span>-my_results`</span>
+              <span class="l">SELECT ...</span>
+            </div>
+            <div class="prose">
+              <p>Start the name of every table you create with your team's prefix,
+                <code>team-<span class="uc">&lt;use-case&gt;</span>-</code>. Its topic takes the same name. The teams
+                share one environment and one Kafka cluster, so a name without the prefix can clash with another
+                team's.</p>
+              <p>The prefix is also what <code>uv run reset --prefix</code> empties: every table whose name starts with
+                it, in one go. A table without it has to be named, with <code>--topics</code>.</p>
+              <p>The name holds hyphens, so keep it in backticks wherever you use it. Name your models and agents the
+                same way: the environment holds one of each name.</p>
+            </div>
+          </section>
         </div>
       </section>
 
@@ -147,7 +198,7 @@
              hold the options and the syntax: the tip doesn't repeat them. No link where no page fits. -->
         <div class="hints">
           <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-create-agent">
-            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-create-agent">Create an agent</h3></header>
+            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-create-agent">How to CREATE AGENT</h3></header>
             <div class="sql">
               <span class="l">CREATE AGENT `my_agent`</span>
               <span class="l key">USING MODEL `llm_textgen_model`</span>
@@ -169,7 +220,7 @@
           </section>
 
           <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-own-model">
-            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-own-model">Use a different model</h3></header>
+            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-own-model">How to CREATE MODEL</h3></header>
             <div class="sql">
               <span class="l cmt">-- The models offered in your region, each as system.&lt;provider&gt;.&lt;model&gt;</span>
               <span class="l">SHOW MODELS;</span>
@@ -207,7 +258,7 @@
           </section>
 
           <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-json-answer">
-            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-json-answer">Make the agent answer in JSON</h3></header>
+            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-json-answer">How to ask for JSON in USING PROMPT</h3></header>
             <div class="sql">
               <span class="l">CREATE AGENT `my_agent`</span>
               <span class="l">USING MODEL `llm_textgen_model`</span>
@@ -240,16 +291,15 @@
             <div class="prose">
               <p>This prompt doesn't guarantee a correct answer. Different models may or may not respect this
                 structure: some put text around the JSON, or wrap it in a code fence. The next tip,
-                <a href="#h-call-parse">Call an agent with JSON and parse its answer</a>, pulls the JSON part out of
+                <a href="#h-call-parse">How to AI_RUN_AGENT and parse with JSON_VALUE</a>, pulls the JSON part out of
                 whatever comes back.</p>
               <p>The demo uses Claude Haiku 4.5 by default: it's the model behind <code>llm_textgen_model</code>. If
-                you want, you can create a model of your own, as in <a href="#h-own-model">Use a different
-                model</a>.</p>
+                you want, you can create a model of your own, as in <a href="#h-own-model">How to CREATE MODEL</a>.</p>
             </div>
           </section>
 
           <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-call-parse">
-            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-call-parse">Call an agent with JSON and parse its answer</h3></header>
+            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-call-parse">How to AI_RUN_AGENT and parse with JSON_VALUE</h3></header>
             <div class="sql">
               <span class="l">INSERT INTO `my_decisions`</span>
               <span class="l">SELECT</span>
@@ -281,7 +331,7 @@
               <p><code>JSON_OBJECT</code> turns columns into the one JSON object the prompt
                 describes. Here it is built once, in the innermost <code>SELECT</code>. How the three
                 <code>SELECT</code>s fit together is the next tip:
-                <a href="#h-nested-select">Read the nested SELECTs from the inside out</a>.</p>
+                <a href="#h-nested-select">How to read nested SELECTs</a>.</p>
               <p>Models sometimes wrap the answer in a <code>```json</code> code fence anyway. We can use the
                 <code>REPLACE</code> function to strip it.</p>
               <p><code>JSON_VALUE</code> gives null when the key is missing or the answer isn't JSON. This covers the
@@ -295,7 +345,7 @@
                lvl-out), the text's list in the same colours. Then the two alternatives, a row each: flat,
                its copies red; and a table per step, its three statements in the nested SELECTs' colours. -->
           <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-nested-select">
-            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-nested-select">Read the nested SELECTs from the inside out</h3></header>
+            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-nested-select">How to read nested SELECTs</h3></header>
             <div class="sql-stack">
               <span class="compare-label">Nested: each step once</span>
               <div class="sql">
@@ -424,7 +474,7 @@
           </section>
 
           <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-filter">
-            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-filter">Filter before you call the agent</h3></header>
+            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-filter">How to filter with WHERE before AI_RUN_AGENT</h3></header>
             <div class="compare">
               <div class="compare-col dont">
                 <span class="compare-label">Don't: filter after the call</span>
@@ -484,7 +534,7 @@
           </section>
 
           <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-own-table">
-            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-own-table">Create a table for your own results</h3></header>
+            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-own-table">How to CREATE TABLE</h3></header>
             <div class="sql">
               <span class="l">CREATE TABLE IF NOT EXISTS `my_results` (</span>
               <span class="l">  `event_time` TIMESTAMP(3),</span>
@@ -516,8 +566,8 @@
                 one partition. Kafka keeps rows in order only within a partition, so one bucket keeps the rows in the
                 order they were written. More buckets spread the rows over more partitions, each in order on its own. Partitions are the unit for parallelization in Kafka. More paritions allow for more parallelization.</p>
               <p class="hl-blue">The <strong>watermark</strong> lets the next statement window or join on <code>event_time</code>.
-                Keep it at 1 ms: <a href="#h-watermark">Put a 1 ms watermark on your event time</a> says why.</p>
-              <p>Start the name with your team's prefix, as your use-case page says.</p>
+                Keep it at 1 ms: <a href="#h-watermark">How to WATERMARK your event time</a> says why.</p>
+              <p>Start the name with your team's prefix: <a href="#h-prefix">How to prefix your table names</a>.</p>
               <p class="hl-violet">Use the <strong><code>append</code> changelog mode</strong>, as here, when every row is new. When a row replaces an earlier one with the same key, add a
                 <code>PRIMARY KEY (...) NOT ENFORCED</code>, distribute by that key and set
                 <code>'changelog.mode' = 'upsert'</code>, as the decisions tables do.</p>
@@ -526,138 +576,107 @@
           </section>
 
           <section class="hint panel frame" data-use-cases="checkout" aria-labelledby="h-two-tables">
-            <header class="hint-head"><span class="eyebrow">checkout</span><h3 id="h-two-tables">Send one stream to two tables</h3></header>
+            <header class="hint-head"><span class="eyebrow">checkout</span><h3 id="h-two-tables">How to EXECUTE STATEMENT SET</h3></header>
             <div class="sql">
-              <span class="l">EXECUTE STATEMENT SET</span>
-              <span class="l">BEGIN</span>
+              <span class="l key">EXECUTE STATEMENT SET</span>
+              <span class="l key">BEGIN</span>
               <span class="l">  INSERT INTO `my_refunds`</span>
               <span class="l">  SELECT `event_time`, `id`, `verdict`, `reason`</span>
               <span class="l">  FROM `my_verdicts`</span>
-              <span class="l key">  WHERE `verdict` = 'ACCEPT';</span>
+              <span class="l">  WHERE ...;</span>
               <span class="l"> </span>
               <span class="l">  INSERT INTO `my_review`</span>
               <span class="l">  SELECT `event_time`, `id`, `verdict`, `reason`</span>
               <span class="l">  FROM `my_verdicts`</span>
-              <span class="l key">  WHERE `verdict` IS DISTINCT FROM 'ACCEPT';</span>
-              <span class="l">END;</span>
+              <span class="l">  WHERE ...;</span>
+              <span class="l key">END;</span>
             </div>
             <div class="prose">
               <p>A statement set runs several INSERTs as one statement.</p>
-              <p>With two filters that are each other's opposite, every row lands in exactly one table.</p>
-              <p><code>= 'ACCEPT'</code> and <code>IS DISTINCT FROM 'ACCEPT'</code> are opposites.
-                <code>= 'ACCEPT'</code> and <code>&lt;&gt; 'ACCEPT'</code> aren't: a null verdict, from a failed call,
-                passes neither and vanishes. With <code>IS DISTINCT FROM</code> it goes where someone looks.</p>
+              <p>Each INSERT reads the same stream and picks its own rows with its own <code>WHERE</code>.</p>
               <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/queries/statement-set.html" target="_blank" rel="noopener">EXECUTE STATEMENT SET</a></p>
             </div>
           </section>
 
-          <section class="hint panel frame" data-use-cases="checkout" aria-labelledby="h-chain">
-            <header class="hint-head"><span class="eyebrow">checkout</span><h3 id="h-chain">Hand one agent's reasoning to the next</h3></header>
-            <div class="sql">
-              <span class="l cmt">-- The innermost SELECT and the call of the second agent's INSERT</span>
-              <span class="l">  FROM (</span>
-              <span class="l">    SELECT</span>
-              <span class="l">      `event_time`,</span>
-              <span class="l">      `id`,</span>
-              <span class="l">      JSON_OBJECT(</span>
-              <span class="l">        KEY 'id' VALUE `id`,</span>
-              <span class="l">        KEY 'details' VALUE `details`,</span>
-              <span class="l key">        KEY 'first_look' VALUE `reason`</span>
-              <span class="l">      ) AS `agent_input`</span>
-              <span class="l">    FROM `my_verdicts`</span>
-              <span class="l key">    WHERE `verdict` = 'ACCEPT'</span>
-              <span class="l">  ) v,</span>
-              <span class="l">  LATERAL TABLE(AI_RUN_AGENT('my_second_agent', v.`agent_input`)) AS a(`agent_status`, `agent_response`)</span>
+          <section class="hint panel frame records-hint" data-use-cases="web-gateway payments" aria-labelledby="h-live-now">
+            <header class="hint-head"><span class="eyebrow">web-gateway · payments</span><h3 id="h-live-now">How to keep the state at window_end</h3></header>
+            <div class="prose wide">
+              <p>Two 10 second windows from web-gateway (payments follow same approach).</p>
             </div>
-            <div class="prose">
-              <p><strong>Why.</strong> The first agent has already worked out why a row matters. With its reason in the
-                input, the second agent starts from that and only has to decide what to do. Give the reason a key of its
-                own, like <code>first_look</code>, not <code>reason</code>: that is a key of the second agent's own
-                answer, and an input that shares a key with the answer invites the model to hand it straight back.
-                Name the key in the second agent's prompt, say what it holds, and put it in that prompt's examples
-                too.</p>
-              <p>The filter sits under the call, so the second agent sees only the rows the first passed on.</p>
-              <p><strong>What you get.</strong> Two agents with a job each. The second is called only for the rows that
-                need it, and starts from what the first one found.</p>
+            <div class="sql-stack">
+              <span class="compare-label">Window 10:15:10 → 10:15:20 · 3.4.4 deploys at 10:15:13 and error count rises</span>
+              <div class="sql scroll">
+                <table class="records">
+                  <thead><tr><th>event_time</th><th class="num">traffic_count</th><th class="num">error_count</th><th>version</th><th>previous_version</th><th>last_change</th></tr></thead>
+                  <tbody>
+                    <tr><td>10:15:10.999</td><td class="num">50</td><td class="num">0</td><td>3.4.3</td><td>3.4.2</td><td>DEPLOY</td></tr>
+                    <tr><td>10:15:11.999</td><td class="num">50</td><td class="num">0</td><td>3.4.3</td><td>3.4.2</td><td>DEPLOY</td></tr>
+                    <tr><td>10:15:12.999</td><td class="num">50</td><td class="num">0</td><td>3.4.3</td><td>3.4.2</td><td>DEPLOY</td></tr>
+                    <tr class="change"><td>10:15:13.999</td><td class="num">50</td><td class="num">20</td><td>3.4.4</td><td>3.4.3</td><td>DEPLOY</td></tr>
+                    <tr><td>10:15:14.999</td><td class="num">50</td><td class="num">20</td><td>3.4.4</td><td>3.4.3</td><td>DEPLOY</td></tr>
+                    <tr><td>10:15:15.999</td><td class="num">50</td><td class="num">20</td><td>3.4.4</td><td>3.4.3</td><td>DEPLOY</td></tr>
+                    <tr><td>10:15:16.999</td><td class="num">50</td><td class="num">20</td><td>3.4.4</td><td>3.4.3</td><td>DEPLOY</td></tr>
+                    <tr><td>10:15:17.999</td><td class="num">50</td><td class="num">20</td><td>3.4.4</td><td>3.4.3</td><td>DEPLOY</td></tr>
+                    <tr><td>10:15:18.999</td><td class="num">50</td><td class="num">20</td><td>3.4.4</td><td>3.4.3</td><td>DEPLOY</td></tr>
+                    <tr><td>10:15:19.999</td><td class="num">50</td><td class="num">20</td><td>3.4.4</td><td>3.4.3</td><td>DEPLOY</td></tr>
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </section>
-
-          <section class="hint panel frame" data-use-cases="web-gateway payments" aria-labelledby="h-window-state">
-            <header class="hint-head"><span class="eyebrow">web-gateway · payments</span><h3 id="h-window-state">Take the state at the end of the window</h3></header>
-            <div class="sql">
-              <span class="l">INSERT INTO `my_windows`</span>
-              <span class="l">WITH joined AS (</span>
-              <span class="l">  SELECT</span>
-              <span class="l">    samples.`my_key`,</span>
-              <span class="l">    samples.`event_time`,</span>
-              <span class="l">    samples.`my_count`,</span>
-              <span class="l">    states.`my_state`</span>
-              <span class="l">  FROM `my_samples` AS samples</span>
-              <span class="l">  JOIN `my_states` FOR SYSTEM_TIME AS OF samples.`event_time` AS states</span>
-              <span class="l">    ON samples.`my_key` = states.`my_key`</span>
-              <span class="l">)</span>
-              <span class="l">SELECT</span>
-              <span class="l">  window_start,</span>
-              <span class="l">  window_end,</span>
-              <span class="l">  SUM(`my_count`) AS `my_count`,</span>
-              <span class="l key">  LAST_VALUE(`my_state`) AS `my_state`</span>
-              <span class="l">FROM TABLE(TUMBLE(TABLE joined, DESCRIPTOR(event_time), INTERVAL '10' SECOND))</span>
-              <span class="l">GROUP BY window_start, window_end, `my_key`;</span>
+            <div class="sql-stack">
+              <span class="compare-label">The window aggregation should emit</span>
+              <div class="sql">
+                <span class="l">window_end        10:15:20</span>
+                <span class="l">traffic_count     500</span>
+                <span class="l">error_count       140</span>
+                <span class="l">version           3.4.4</span>
+                <span class="l">previous_version  3.4.3</span>
+                <span class="l">last_change       DEPLOY</span>
+              </div>
+              <div class="prose">
+                <p><strong>The agent should respond:</strong> <code>ROLLBACK</code> to <code>3.4.3</code>.</p>
+                <p>140 of 500 requests failed, a breach, all of them after the deploy. The last row names the release that failed, and its <code>last_change</code> is <code>DEPLOY</code>: <code>previous_version</code> is the way back.</p>
+              </div>
             </div>
-            <div class="prose">
-              <p><strong>Why.</strong> A window turns many rows into one. Counts add up with <code>SUM</code>, but
-                a column that describes a state, such as which version was live, holds one value per row, and the
-                window has to pick one. <code>LAST_VALUE</code> takes it from the window's last row: the state when
-                the window closed. If the state changed during the window, you get the newer value.</p>
-              <p><code>LAST_VALUE</code> means last in the order rows reach the aggregation, not latest by event
-                time. The two are the same when the source is read in order, for example a topic with one partition
-                written by one producer. With several partitions, "last" can be any row near the end of the window.
-                It also skips nulls, each column on its own.</p>
-              <p>Group by <code>my_key</code> as well as the window, even when you filter down to one key. With only
-                the window in its <code>GROUP BY</code>, Confluent Cloud warns
-                <code>WINDOW_AGGREGATION_WITHOUT_KEY</code>.</p>
-              <p>A window's row comes out once the watermark passes its <code>window_end</code>, never sooner. A
-                temporal join holds each row until the watermarks of both its sides have passed it, so its time stands
-                still while the versioned table is quiet. That's why a versioned table whose state rarely changes sends
-                its rows again every few seconds, unchanged: it keeps the watermark moving. Every wait adds up before
-                the row reaches whoever reads it.</p>
-              <p><strong>What you get.</strong> One row per window, with its totals and the state at its end.
-                Whoever reads the row, an agent or a dashboard, acts on what is live now, not on a state that has
-                already been replaced.</p>
-              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/queries/window-aggregation.html" target="_blank" rel="noopener">Window aggregation</a> · <a href="https://docs.confluent.io/cloud/current/flink/reference/queries/joins.html#event-time-temporal-joins" target="_blank" rel="noopener">Event-time temporal joins</a></p>
+            <div class="sql-stack alt">
+              <span class="compare-label">Window 10:15:20 → 10:15:30 · the rollback lands at 10:15:27</span>
+              <div class="sql scroll">
+                <table class="records">
+                  <thead><tr><th>event_time</th><th class="num">traffic_count</th><th class="num">error_count</th><th>version</th><th>previous_version</th><th>last_change</th></tr></thead>
+                  <tbody>
+                    <tr><td>10:15:20.999</td><td class="num">50</td><td class="num">20</td><td>3.4.4</td><td>3.4.3</td><td>DEPLOY</td></tr>
+                    <tr><td>10:15:21.999</td><td class="num">50</td><td class="num">20</td><td>3.4.4</td><td>3.4.3</td><td>DEPLOY</td></tr>
+                    <tr><td>10:15:22.999</td><td class="num">50</td><td class="num">20</td><td>3.4.4</td><td>3.4.3</td><td>DEPLOY</td></tr>
+                    <tr><td>10:15:23.999</td><td class="num">50</td><td class="num">20</td><td>3.4.4</td><td>3.4.3</td><td>DEPLOY</td></tr>
+                    <tr><td>10:15:24.999</td><td class="num">50</td><td class="num">20</td><td>3.4.4</td><td>3.4.3</td><td>DEPLOY</td></tr>
+                    <tr><td>10:15:25.999</td><td class="num">50</td><td class="num">20</td><td>3.4.4</td><td>3.4.3</td><td>DEPLOY</td></tr>
+                    <tr><td>10:15:26.999</td><td class="num">50</td><td class="num">20</td><td>3.4.4</td><td>3.4.3</td><td>DEPLOY</td></tr>
+                    <tr class="change"><td>10:15:27.999</td><td class="num">50</td><td class="num">0</td><td>3.4.3</td><td>3.4.4</td><td>ROLLBACK</td></tr>
+                    <tr><td>10:15:28.999</td><td class="num">50</td><td class="num">0</td><td>3.4.3</td><td>3.4.4</td><td>ROLLBACK</td></tr>
+                    <tr><td>10:15:29.999</td><td class="num">50</td><td class="num">0</td><td>3.4.3</td><td>3.4.4</td><td>ROLLBACK</td></tr>
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </section>
-
-          <section class="hint panel frame" data-use-cases="web-gateway payments" aria-labelledby="h-arithmetic">
-            <header class="hint-head"><span class="eyebrow">web-gateway · payments</span><h3 id="h-arithmetic">Do the arithmetic before the call</h3></header>
-            <div class="sql">
-              <span class="l">SELECT</span>
-              <span class="l">  `window_end`,</span>
-              <span class="l">  JSON_OBJECT(</span>
-              <span class="l key">    KEY 'returned_pct' VALUE ROUND(CAST(`returned` AS DOUBLE) / NULLIF(`sold`, 0) * 100, 1),</span>
-              <span class="l key">    KEY 'seconds_since_price_change' VALUE TIMESTAMPDIFF(SECOND, `price_changed_at`, `window_end`),</span>
-              <span class="l">    KEY 'returned' VALUE `returned`,</span>
-              <span class="l">    KEY 'sold' VALUE `sold`</span>
-              <span class="l">  ) AS `agent_input`</span>
-              <span class="l">FROM `my_windows`;</span>
-            </div>
-            <div class="prose">
-              <p>Avoid doing calculations with the LLM.</p>
-              <p>Counts are <code>INT</code>s, and in Flink an <code>INT</code> divided by an <code>INT</code> is an
-                <code>INT</code>: 3 / 10 is 0. 
-                </p>
-                <p>
-                <code>CAST</code> one side to <code>DOUBLE</code> first.
-                <code>NULLIF(`sold`, 0)</code> turns a zero into a null, so a window that sold nothing gets a null share,
-                not a division by zero.</p>
-              <p><strong>What you get.</strong> The agent reads the numbers it needs, already right, and spends its
-                reasoning on the decision.</p>
-              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/functions/numeric-functions.html" target="_blank" rel="noopener">Numeric functions</a> · <a href="https://docs.confluent.io/cloud/current/flink/reference/functions/datetime-functions.html#timestampdiff" target="_blank" rel="noopener">TIMESTAMPDIFF</a></p>
+            <div class="sql-stack alt">
+              <span class="compare-label">The window aggregation should emit</span>
+              <div class="sql">
+                <span class="l">window_end        10:15:30</span>
+                <span class="l">traffic_count     500</span>
+                <span class="l">error_count       140</span>
+                <span class="l">version           3.4.3</span>
+                <span class="l">previous_version  3.4.4</span>
+                <span class="l">last_change       ROLLBACK</span>
+              </div>
+              <div class="prose">
+                <p><strong>The agent should respond:</strong> <code>OBSERVE</code>.</p>
+                <p>Seven rows still ran 3.4.4, so the window breaches again. But by the last row 3.4.4 is gone: <code>last_change</code> is <code>ROLLBACK</code>. A second rollback would go to <code>previous_version</code>, 3.4.4, the bad release.</p>
+              </div>
             </div>
           </section>
 
           <section class="hint panel frame" data-use-cases="payments" aria-labelledby="h-learn-normal">
-            <header class="hint-head"><span class="eyebrow">payments</span><h3 id="h-learn-normal">Learn what normal is</h3></header>
+            <header class="hint-head"><span class="eyebrow">payments</span><h3 id="h-learn-normal">How to ML_DETECT_ANOMALIES</h3></header>
             <div class="sql">
               <span class="l">WITH windowed AS (</span>
               <span class="l">  SELECT window_start, window_end, window_time, `shop_id`, COUNT(*) AS `orders`</span>
@@ -698,123 +717,6 @@
               <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/ai/builtin-functions/detect-anomalies.html#ml-detect-anomalies" target="_blank" rel="noopener">ML_DETECT_ANOMALIES, its parameters and output</a></p>
             </div>
           </section>
-
-          <section class="hint panel frame" data-use-cases="code-security" aria-labelledby="h-dedup">
-            <header class="hint-head"><span class="eyebrow">code-security</span><h3 id="h-dedup">Keep the first of each</h3></header>
-            <div class="sql">
-              <span class="l">INSERT INTO `my_first_orders`</span>
-              <span class="l">SELECT `event_time`, `event_id`, `order_id`, `details`</span>
-              <span class="l">FROM (</span>
-              <span class="l">  SELECT *,</span>
-              <span class="l">    ROW_NUMBER() OVER (</span>
-              <span class="l key">      PARTITION BY `order_id`</span>
-              <span class="l key">      ORDER BY `event_time` ASC</span>
-              <span class="l">    ) AS `rn`</span>
-              <span class="l">  FROM `my_orders`</span>
-              <span class="l">)</span>
-              <span class="l key">WHERE `rn` = 1;</span>
-            </div>
-            <div class="prose">
-              <p><strong>Why.</strong> The bookshop's app sends an order again when it retries, each time with a new
-                <code>event_id</code>. Every copy that reached an agent would be another call, and another answer for
-                the same order. <code>ROW_NUMBER</code> numbers each order's rows by time, and <code>rn = 1</code>
-                keeps the first. <code>PARTITION BY</code> says what makes two rows the same thing: here the order,
-                whatever its <code>event_id</code>. Pick those columns with care. Too few, and things that each need an
-                answer merge into one. Too many, and copies get through.</p>
-              <p>Order by the column the source's watermark is on, ascending, and read an append-only table. Confluent
-                Cloud then runs the deduplication insert-only: its result is append-only too, and fits a table like the
-                one in <a href="#h-own-table">Create a table for your own results</a>. The price is a short wait: a row
-                is written once the watermark passes its <code>event_time</code>, when a row with a later
-                <code>event_time</code> arrives. The statement remembers every order it has seen, for as long as it runs.</p>
-              <p><strong>What you get.</strong> Each order once, as its first copy, as soon as a later row comes in.</p>
-              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/queries/deduplication.html" target="_blank" rel="noopener">Deduplication queries</a></p>
-            </div>
-          </section>
-
-          <section class="hint panel frame" data-use-cases="code-security" aria-labelledby="h-tool">
-            <header class="hint-head"><span class="eyebrow">code-security</span><h3 id="h-tool">Give an agent a tool</h3></header>
-            <div class="sql">
-              <span class="l">CREATE CONNECTION `my_connection`</span>
-              <span class="l">WITH (</span>
-              <span class="l key">  'type' = 'a2a',</span>
-              <span class="l key">  'endpoint' = '&lt;the URL you were given&gt;',</span>
-              <span class="l">  'username' = 'workshop',</span>
-              <span class="l">  'password' = 'workshop'</span>
-              <span class="l">);</span>
-              <span class="l"> </span>
-              <span class="l">CREATE TOOL `my_tool`</span>
-              <span class="l key">USING CONNECTION `my_connection`</span>
-              <span class="l">WITH (</span>
-              <span class="l">  'type' = 'a2a',</span>
-              <span class="l">  'agent_card_path' = '/.well-known/agent-card.json',</span>
-              <span class="l">  'request_timeout' = '30',</span>
-              <span class="l key">  'max_retries' = '0'</span>
-              <span class="l">);</span>
-              <span class="l"> </span>
-              <span class="l">CREATE AGENT `my_refund_agent`</span>
-              <span class="l">USING MODEL `llm_textgen_model`</span>
-              <span class="l">USING PROMPT 'You are the returns desk of a bookshop. Each input is one JSON object, one return request: id, amount and details. Decide whether to accept it. Only once you have decided ACCEPT, call my_tool once with {"id":"&lt;id&gt;","amount":&lt;amount&gt;} and put its reply, unchanged, as refund in your answer. If the call fails, write {"refund_id":null,"error":"&lt;why&gt;"} as refund. Never make up a refund_id.'</span>
-              <span class="l key">USING TOOLS `my_tool`</span>
-              <span class="l">WITH (</span>
-              <span class="l">  'handle_exception' = 'continue',</span>
-              <span class="l">  'max_consecutive_failures' = '3',</span>
-              <span class="l key">  'max_iterations' = '3',</span>
-              <span class="l">  'request_timeout' = '60'</span>
-              <span class="l">);</span>
-            </div>
-            <div class="prose">
-              <p><strong>Why.</strong> A tool lets an agent act outside Confluent Cloud: here, a refund agent that
-                issues the refund and answers with its number. The A2A (agent to agent) connection says where that
-                agent runs, the tool makes it something an agent can call, and <code>USING TOOLS</code> hands it to
-                your agent. Flink wants a username and a password on an A2A connection, even when the other agent
-                checks neither.</p>
-              <p><code>max_retries</code> is 0 because a retry would do the work twice: two refunds for one return.
-                <code>max_iterations</code> lets the agent go round: decide, call the tool, read its reply, answer.</p>
-              <p>In the prompt, say when to call the tool (decide first, then call), with exactly which JSON, and what
-                to do with the reply: put it in the answer unchanged, so your INSERT can
-                <a href="#h-nested-json">read it out</a>. Say what to write when the call fails, and never to make up
-                what the tool didn't return.</p>
-              <p><code>CREATE CONNECTION</code> and <code>CREATE TOOL</code> have no <code>IF NOT EXISTS</code>, and the
-                environment holds one of each name, so one of you creates them, for the team. A new URL means
-                <code>DROP TOOL</code>, then <code>DROP CONNECTION</code>, then both again: <code>ALTER
-                CONNECTION</code> changes the credentials, never the endpoint.</p>
-              <p><strong>What you get.</strong> An agent that acts on its decision, and hands you back the proof.</p>
-              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/statements/create-tool.html#connection-tools" target="_blank" rel="noopener">CREATE TOOL, connection tools</a></p>
-            </div>
-          </section>
-
-          <section class="hint panel frame" data-use-cases="code-security" aria-labelledby="h-nested-json">
-            <header class="hint-head"><span class="eyebrow">code-security</span><h3 id="h-nested-json">Read a nested object out of the answer</h3></header>
-            <div class="sql">
-              <span class="l cmt">-- The outer SELECT of the INSERT in "Call an agent with JSON and parse its answer", for an answer like</span>
-              <span class="l cmt">-- {"verdict":"ACCEPT","reason":"...","refund":{"refund_id":"R-20931","issued_at":"2026-12-08T10:21:50.067Z"}}</span>
-              <span class="l">SELECT</span>
-              <span class="l">  `event_time`,</span>
-              <span class="l">  `id`,</span>
-              <span class="l">  UPPER(TRIM(JSON_VALUE(`answer`, '$.verdict'))),</span>
-              <span class="l">  TRIM(JSON_VALUE(`answer`, '$.reason')),</span>
-              <span class="l key">  JSON_VALUE(`answer`, '$.refund.refund_id'),</span>
-              <span class="l key">  TO_TIMESTAMP(JSON_VALUE(`answer`, '$.refund.issued_at'), 'yyyy-MM-dd''T''HH:mm:ss.SSS''Z'''),</span>
-              <span class="l">  `agent_input`,</span>
-              <span class="l">  `raw_response`</span>
-              <span class="l">FROM (</span>
-              <span class="l">  ...</span>
-              <span class="l">) r;</span>
-            </div>
-            <div class="prose">
-              <p><strong>Why.</strong> When an answer holds an object, such as a tool's reply the agent copied in whole,
-                a dot in the path reaches inside it: <code>$.refund.refund_id</code>. A path that isn't there reads as
-                null, and so does every path of an answer that doesn't parse. A null says something is missing, never
-                what: <code>raw_response</code> keeps the whole answer for that.</p>
-              <p><code>JSON_VALUE</code> returns a string, and <code>TO_TIMESTAMP</code> reads a time out of it. The
-                format quotes <code>T</code> and <code>Z</code> as letters to match, each quote doubled inside the SQL
-                string. The string is read as UTC, whatever time zone your statement runs in, so a time written with a
-                <code>Z</code> stays UTC, like <code>event_time</code>.</p>
-              <p><strong>What you get.</strong> The tool's reply in columns of their own, typed, next to the agent's
-                decision.</p>
-              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/functions/json-functions.html#json-value" target="_blank" rel="noopener">JSON_VALUE</a> · <a href="https://docs.confluent.io/cloud/current/flink/reference/functions/datetime-functions.html#to-timestamp" target="_blank" rel="noopener">TO_TIMESTAMP</a></p>
-            </div>
-          </section>
         </div>
       </section>
     </main>
@@ -825,10 +727,11 @@
     // always show; with none selected, every hint shows. The selection lives in the URL hash, so a
     // use-case page can link to hints.html#payments. A hash that names a hint or a section,
     // hints.html#h-filter, selects nothing and is left alone, so the browser scrolls to it (D-100).
-    // The scripts' commands name the selected use case, <use-case> with none (D-107).
+    // The scripts' commands and the prefix note name the selected use case, <use-case> with none
+    // (D-107, D-113).
     const buttons = [...document.querySelectorAll(".filter button")];
     const hints = [...document.querySelectorAll(".hint")];
-    const useCaseSlots = [...document.querySelectorAll(".scripts .uc")];
+    const useCaseSlots = [...document.querySelectorAll(".scripts .uc, .notes .uc")];
 
     // The filter pins under the header, whose height changes as it wraps: --top-h is the header's
     // height. An anchor scrolls to below the header and the filter both, with room for its panel's top

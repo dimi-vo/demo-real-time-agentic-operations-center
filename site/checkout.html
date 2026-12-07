@@ -112,11 +112,13 @@
       <section class="sec" aria-labelledby="s-tables">
         <header class="sec-head"><h3 id="s-tables">Input and output</h3></header>
         <div class="prose">
-          <p><code>support_tickets</code> is the ticket stream.<br>
-            <code>checkout_decisions</code> is created for you and starts empty.<br>
-            The INSERT that writes it fills <code>action</code> and <code>reason</code> from the agent's answer,
-            <code>agent_input</code> with what the agent was given, and <code>raw_response</code> with what it
-            answered.</p>
+          <p>About four tickets a minute land on <code>support_tickets</code>, filed in Zendesk or ServiceNow.
+            Each one carries the priority its reporter set, a subject and a short description.</p>
+          <p><code>checkout_decisions</code> is created for you and starts empty.</p>
+          <p><strong>Only real outages get a row.</strong></p>
+          <p>Your agent's only answers are <code>ROLLBACK</code>, <code>SCALE_OUT</code> and
+            <code>INVESTIGATE_UPSTREAM</code>: there's no "do nothing". A row on a ticket that isn't a real outage is
+            a false alarm, whatever its priority, and a real outage filed P3 still needs its row.</p>
         </div>
         <ul class="legend" aria-label="Legend">
           <li class="travel">Travels from the input to the output (same column name)</li>
@@ -181,103 +183,158 @@
       </div>
       </section>
 
-      <section class="sec split" aria-labelledby="s-fix">
-        <div class="sec">
-          <header class="sec-head"><h3 id="s-fix">The right fix</h3></header>
-          <div class="prose">
-            <p>Each real outage has one right action. Your agent answers with exactly one of these three:</p>
-          </div>
-          <dl class="runbook">
-            <div>
-              <dt>ROLLBACK</dt>
-              <dd>The failure started with a release, an update, a deploy or a new version. Undoing the change
-                ends it fastest.</dd>
-            </div>
-            <div>
-              <dt>SCALE_OUT</dt>
-              <dd>Checkout is slow or timing out under heavy load: a sale, a campaign, a peak. More capacity ends
-                it fastest.</dd>
-            </div>
-            <div>
-              <dt>INVESTIGATE_UPSTREAM</dt>
-              <dd>Payments fail at the payment provider or the payment gateway. The fault is outside checkout, so
-                the fix starts there.</dd>
-            </div>
-          </dl>
+      <section class="sec" aria-labelledby="s-fix">
+        <header class="sec-head"><h3 id="s-fix">The right fix</h3></header>
+        <div class="prose">
+          <p>Each real outage has one right action. Your agent answers with exactly one of these three:</p>
         </div>
+        <dl class="runbook">
+          <div>
+            <dt>ROLLBACK</dt>
+            <dd>The failure started with a release, an update, a deploy or a new version. Undoing the change
+              ends it fastest.</dd>
+          </div>
+          <div>
+            <dt>SCALE_OUT</dt>
+            <dd>Checkout is slow or timing out under heavy load: a sale, a campaign, a peak. More capacity ends
+              it fastest.</dd>
+          </div>
+          <div>
+            <dt>INVESTIGATE_UPSTREAM</dt>
+            <dd>Payments fail at the payment provider or the payment gateway. The fault is outside checkout, so
+              the fix starts there.</dd>
+          </div>
+        </dl>
 
         <figure class="viz panel frame" aria-labelledby="f-cues">
-          <header class="viz-head"><span class="eyebrow">The cues</span><h4 id="f-cues">What a ticket says, and what it gets</h4></header>
-          <ol class="cues">
-            <li>
-              <p class="quote"><span class="chip">P3</span>“Since the <mark>hotfix went out</mark> at 09:20, nobody
-                gets past the delivery step.”</p>
-              <span class="to" aria-hidden="true">→</span><span class="act">ROLLBACK</span>
-            </li>
-            <li>
-              <p class="quote"><span class="chip">P1</span>“Since the <mark>TV ad aired</mark> at 20:05, checkout
-                loads for ages and then <mark>times out</mark>, for everyone.”</p>
-              <span class="to" aria-hidden="true">→</span><span class="act">SCALE_OUT</span>
-            </li>
-            <li>
-              <p class="quote"><span class="chip">P2</span>“Since 15:40 the <mark>payment provider</mark> refuses
-                every wallet payment with error W-17.”</p>
-              <span class="to" aria-hidden="true">→</span><span class="act">INVESTIGATE_UPSTREAM</span>
-            </li>
-            <li class="none">
-              <p class="quote"><span class="chip">P1</span>“URGENT!!! My voucher won't apply to my order.”</p>
-              <span class="to" aria-hidden="true">→</span><span class="act">no agent needs to react here</span>
-            </li>
-          </ol>
+          <header class="viz-head"><span class="eyebrow" id="f-cues">Situations</span></header>
+          <div class="situations-wrap">
+            <table class="situations">
+              <thead>
+                <tr>
+                  <th>Situation</th>
+                  <th><code>priority</code><span>as the reporter set it</span></th>
+                  <th><code>subject</code> and <code>description</code><span>what the ticket says</span></th>
+                  <th><code>checkout_decisions</code><span>the row</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>A bad release</td>
+                  <td>P1</td>
+                  <td>Since a release, an update or a new version went live, many customers can't check out</td>
+                  <td class="act">ROLLBACK</td>
+                </tr>
+                <tr>
+                  <td>A rush, filed low</td>
+                  <td>P3</td>
+                  <td>Calm, "probably just the traffic", yet since a sale or an advert checkout times out for
+                    everyone</td>
+                  <td class="act">SCALE_OUT</td>
+                </tr>
+                <tr>
+                  <td>The payment provider fails</td>
+                  <td>P2</td>
+                  <td>Since a set time, every payment fails with an error from the payment provider or gateway</td>
+                  <td class="act">INVESTIGATE_UPSTREAM</td>
+                </tr>
+                <tr>
+                  <td>A loud ticket</td>
+                  <td>P1</td>
+                  <td>Capitals and "URGENT!!!", about one customer's discount code</td>
+                  <td class="act">No row<span>not an outage</span></td>
+                </tr>
+                <tr>
+                  <td>One customer's problem</td>
+                  <td>Any</td>
+                  <td>A question, a request or a glitch that only the reporter has</td>
+                  <td class="act">No row<span>not an outage</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </figure>
       </section>
 
-      <section class="sec" aria-labelledby="s-edges">
-        <header class="sec-head"><h3 id="s-edges">Edge cases</h3></header>
+      <section class="sec" aria-labelledby="s-score">
+        <header class="sec-head"><h3 id="s-score">How you're scored</h3></header>
         <div class="prose">
-          <p>Invented tickets, each one a trap your design has to handle.</p>
-          <ul>
-            <li><strong>A loud P1 that isn't an outage.</strong> A P1: “URGENT!!! The gift wrap option vanished from
-              my order. Fix it NOW.” → <strong>No row.</strong> One customer, and checkout works. Capitals and a P1
-              don't make an outage.</li>
-            <li><strong>A calm P3 that is an outage.</strong> A P3: “Not urgent, and maybe it's the newsletter, but
-              since 13:10 every customer's checkout spins and then times out.” → <strong>A row:
-              <code>SCALE_OUT</code>.</strong> Many customers can't buy, right now. Calm words and a P3 don't make it
-              any less of an outage.</li>
-            <li><strong>One customer who can't buy at all.</strong> A P1: “I can't buy anything: my account locks up at
-              the payment step.” → <strong>No row.</strong> Only the reporter has the problem, even though they can't
-              buy.</li>
-            <li><strong>The payment provider, for one customer.</strong> A P2: “The payment provider makes me verify my
-              card again every time I pay. So annoying!” → <strong>No row.</strong> One customer, who can still pay.
-              Naming the provider doesn't make it an outage.</li>
-            <li><strong>One person speaking for many.</strong> A P2: “Our call centre has had 40 callers this hour who
-              can't get past the address step since the 10:05 update.” → <strong>A row: <code>ROLLBACK</code>.</strong>
-              One person filed it, but it speaks for many customers.</li>
-            <li><strong>Two tickets about the same outage.</strong> A P1: “Checkout times out during the sale” and, a
-              minute later, a P3: “Since the sale began, nobody can pay.” → <strong>A row for each.</strong> Every
-              outage ticket is scored on its own <code>ticket_id</code>. Merge them, and one goes unanswered.</li>
-            <li><strong>The agent's call fails.</strong> The call times out, or the answer doesn't parse. Was the ticket
-              an outage? If it was, it's lost either way: no row is unanswered, a row with no action is wrong. Which
-              way should your pipeline lean when it doesn't know?</li>
-          </ul>
+          <p>Every real outage counts once, by the row with its <code>ticket_id</code>. Your score shows on the ops
+            wall as it changes, and in the <code>progress</code> table. <code>uv run debug-agent</code> (see the
+            <a href="hints.html#debug-agent">hints page</a>) prints your rows as they're scored, each with what
+            your agent was given, what it answered, and what it should have answered:</p>
         </div>
-      </section>
-
-      <section class="sec" aria-labelledby="s-rules">
-        <header class="sec-head"><h3 id="s-rules">House rules</h3></header>
+        <figure class="viz panel frame" aria-labelledby="f-score">
+          <header class="viz-head"><span class="eyebrow" id="f-score">debug-agent output</span></header>
+          <div class="term"><pre><span class="t-dim">$</span> uv run debug-agent --use-case checkout
+<span class="b">checkout_decisions</span>
+<span class="t-green">╭─</span><span class="t-green b"> <span class="emo">✅</span> ZD-48231 · checkout · ticket at 10:11:42 · decided ROLLBACK </span><span class="t-green">───────────────────────────────────────────────────────────────────────────────────╮</span>
+<span class="t-green">│</span> <span class="b"> Input                                          </span>│<span class="b"> Your agent&#x27;s response                          </span>│<span class="b"> Expected                                       </span> <span class="t-green">│</span>
+<span class="t-green">│</span> ────────────────────────────────────────────────┼────────────────────────────────────────────────┼──────────────────────────────────────────────── <span class="t-green">│</span>
+<span class="t-green">│</span>  <span class="b">{</span>                                              │ <span class="b">{</span>                                              │ <span class="t-dim i">one JSON object, written on one line, and     </span>  <span class="t-green">│</span>
+<span class="t-green">│</span>    <span class="t-blue b">&quot;ticket_id&quot;</span>: <span class="t-green">&quot;ZD-48231&quot;</span>,                     │   <span class="t-blue b">&quot;action&quot;</span>: <span class="t-green">&quot;ROLLBACK&quot;</span>,                        │ <span class="t-dim i">nothing else:                                 </span>  <span class="t-green">│</span>
+<span class="t-green">│</span>    <span class="t-blue b">&quot;priority&quot;</span>: <span class="t-green">&quot;P1&quot;</span>,                            │   <span class="t-blue b">&quot;reason&quot;</span>: <span class="t-green">&quot;The failure started with the </span>     │ <span class="b">{</span>                                               <span class="t-green">│</span>
+<span class="t-green">│</span>    <span class="t-blue b">&quot;subject&quot;</span>: <span class="t-green">&quot;Cart empties at checkout since </span>  │ <span class="t-green">deploy at 10:05 and hits every customer.&quot;</span>      │   <span class="t-blue b">&quot;action&quot;</span>: <span class="t-green">&quot;ROLLBACK&quot;</span>,                         <span class="t-green">│</span>
+<span class="t-green">│</span>  <span class="t-green">the deploy&quot;</span>,                                   │ <span class="b">}</span>                                              │   <span class="t-blue b">&quot;reason&quot;</span>: <span class="t-green">&quot;&lt;one or two sentences&gt;&quot;</span>            <span class="t-green">│</span>
+<span class="t-green">│</span>    <span class="t-blue b">&quot;description&quot;</span>: <span class="t-green">&quot;Since your deploy at 10:05, </span> │                                                │ <span class="b">}</span>                                               <span class="t-green">│</span>
+<span class="t-green">│</span>  <span class="t-green">the cart empties itself when customers press </span>  │                                                │                                                 <span class="t-green">│</span>
+<span class="t-green">│</span>  <span class="t-green">Continue to checkout. It happens to every </span>     │                                                │                                                 <span class="t-green">│</span>
+<span class="t-green">│</span>  <span class="t-green">customer on every device, so no orders are </span>    │                                                │                                                 <span class="t-green">│</span>
+<span class="t-green">│</span>  <span class="t-green">coming through.&quot;</span>                               │                                                │                                                 <span class="t-green">│</span>
+<span class="t-green">│</span>  <span class="b">}</span>                                              │                                                │                                                 <span class="t-green">│</span>
+<span class="t-green">╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯</span>
+<span class="t-red">╭─</span><span class="t-red b"> <span class="emo">❌</span> INC0041890 · checkout · ticket at 10:13:07 · decided INVESTIGATE_UPSTREAM </span><span class="t-red">─────────────────────────────────────────────────────────────────────╮</span>
+<span class="t-red">│</span> <span class="b"> Input                                          </span>│<span class="b"> Your agent&#x27;s response                          </span>│<span class="b"> Expected                                       </span> <span class="t-red">│</span>
+<span class="t-red">│</span> ────────────────────────────────────────────────┼────────────────────────────────────────────────┼──────────────────────────────────────────────── <span class="t-red">│</span>
+<span class="t-red">│</span>  <span class="b">{</span>                                              │ <span class="b">{</span>                                              │ <span class="t-dim i">one JSON object, written on one line, and     </span>  <span class="t-red">│</span>
+<span class="t-red">│</span>    <span class="t-blue b">&quot;ticket_id&quot;</span>: <span class="t-green">&quot;INC0041890&quot;</span>,                   │   <span class="t-blue b">&quot;action&quot;</span>: <span class="t-green">&quot;INVESTIGATE_UPSTREAM&quot;</span>,            │ <span class="t-dim i">nothing else:                                 </span>  <span class="t-red">│</span>
+<span class="t-red">│</span>    <span class="t-blue b">&quot;priority&quot;</span>: <span class="t-green">&quot;P3&quot;</span>,                            │   <span class="t-blue b">&quot;reason&quot;</span>: <span class="t-green">&quot;The payment page times out, so </span>   │ <span class="b">{</span>                                               <span class="t-red">│</span>
+<span class="t-red">│</span>    <span class="t-blue b">&quot;subject&quot;</span>: <span class="t-green">&quot;Payment page slow since the TV </span>  │ <span class="t-green">the payment provider is likely at fault.&quot;</span>      │   <span class="t-blue b">&quot;action&quot;</span>: <span class="t-green">&quot;SCALE_OUT&quot;</span>,                        <span class="t-red">│</span>
+<span class="t-red">│</span>  <span class="t-green">advert&quot;</span>,                                       │ <span class="b">}</span>                                              │   <span class="t-blue b">&quot;reason&quot;</span>: <span class="t-green">&quot;&lt;one or two sentences&gt;&quot;</span>            <span class="t-red">│</span>
+<span class="t-red">│</span>    <span class="t-blue b">&quot;description&quot;</span>: <span class="t-green">&quot;Since the TV advert brought </span> │                                                │ <span class="b">}</span>                                               <span class="t-red">│</span>
+<span class="t-red">│</span>  <span class="t-green">a wave of traffic at 10:05, the payment page </span>  │                                                │                                                 <span class="t-red">│</span>
+<span class="t-red">│</span>  <span class="t-green">loads for ages and then times out for every </span>   │                                                │                                                 <span class="t-red">│</span>
+<span class="t-red">│</span>  <span class="t-green">customer who reaches it. Guessing it is just </span>  │                                                │                                                 <span class="t-red">│</span>
+<span class="t-red">│</span>  <span class="t-green">the traffic and will settle by itself, so </span>     │                                                │                                                 <span class="t-red">│</span>
+<span class="t-red">│</span>  <span class="t-green">filing it low.&quot;</span>                                │                                                │                                                 <span class="t-red">│</span>
+<span class="t-red">│</span>  <span class="b">}</span>                                              │                                                │                                                 <span class="t-red">│</span>
+<span class="t-red">╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯</span>
+<span class="t-yellow">╭─</span><span class="t-yellow b"> <span class="emo">🚨</span> ZD-48240 · checkout · ticket at 10:14:55 · decided ROLLBACK </span><span class="t-yellow">───────────────────────────────────────────────────────────────────────────────────╮</span>
+<span class="t-yellow">│</span> <span class="b"> Input                                          </span>│<span class="b"> Your agent&#x27;s response                          </span>│<span class="b"> Expected                                       </span> <span class="t-yellow">│</span>
+<span class="t-yellow">│</span> ────────────────────────────────────────────────┼────────────────────────────────────────────────┼──────────────────────────────────────────────── <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>  <span class="b">{</span>                                              │ <span class="b">{</span>                                              │ no decision: the ticket is really LOW, so it    <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>    <span class="t-blue b">&quot;ticket_id&quot;</span>: <span class="t-green">&quot;ZD-48240&quot;</span>,                     │   <span class="t-blue b">&quot;action&quot;</span>: <span class="t-green">&quot;ROLLBACK&quot;</span>,                        │ should never have reached the responder         <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>    <span class="t-blue b">&quot;priority&quot;</span>: <span class="t-green">&quot;P1&quot;</span>,                            │   <span class="t-blue b">&quot;reason&quot;</span>: <span class="t-green">&quot;Discount codes stopped working, </span>  │                                                 <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>    <span class="t-blue b">&quot;subject&quot;</span>: <span class="t-green">&quot;URGENT!!! DISCOUNT CODE NOT </span>     │ <span class="t-green">so the last change should be undone.&quot;</span>          │                                                 <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>  <span class="t-green">WORKING&quot;</span>,                                      │ <span class="b">}</span>                                              │                                                 <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>    <span class="t-blue b">&quot;description&quot;</span>: <span class="t-green">&quot;My code TACO20 does not </span>     │                                                │                                                 <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>  <span class="t-green">apply on order RS-483350. I am losing money on</span> │                                                │                                                 <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>  <span class="t-green">every minute of this, fix it NOW.&quot;</span>             │                                                │                                                 <span class="t-yellow">│</span>
+<span class="t-yellow">│</span>  <span class="b">}</span>                                              │                                                │                                                 <span class="t-yellow">│</span>
+<span class="t-yellow">╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯</span>
+<span class="t-violet">╭─</span><span class="t-violet b"> <span class="emo">❔</span> INC0041897 · checkout · ticket at 10:16:20 · no decision </span><span class="t-violet">──────────────────────────────────────────────────────────────────────────────────────╮</span>
+<span class="t-violet">│</span> <span class="b"> Input                                          </span>│<span class="b"> Your agent&#x27;s response                          </span>│<span class="b"> Expected                                       </span> <span class="t-violet">│</span>
+<span class="t-violet">│</span> ────────────────────────────────────────────────┼────────────────────────────────────────────────┼──────────────────────────────────────────────── <span class="t-violet">│</span>
+<span class="t-violet">│</span>  <span class="t-dim i">the ticket in support_tickets                 </span> │ no decision written                            │ <span class="t-dim i">one JSON object, written on one line, and     </span>  <span class="t-violet">│</span>
+<span class="t-violet">│</span>  <span class="b">{</span>                                              │                                                │ <span class="t-dim i">nothing else:                                 </span>  <span class="t-violet">│</span>
+<span class="t-violet">│</span>    <span class="t-blue b">&quot;event_time&quot;</span>: <span class="t-green">&quot;2026-12-08T10:16:20.000Z&quot;</span>,    │                                                │ <span class="b">{</span>                                               <span class="t-violet">│</span>
+<span class="t-violet">│</span>    <span class="t-blue b">&quot;ticket_id&quot;</span>: <span class="t-green">&quot;INC0041897&quot;</span>,                   │                                                │   <span class="t-blue b">&quot;action&quot;</span>: <span class="t-green">&quot;INVESTIGATE_UPSTREAM&quot;</span>,             <span class="t-violet">│</span>
+<span class="t-violet">│</span>    <span class="t-blue b">&quot;source&quot;</span>: <span class="t-green">&quot;SERVICENOW&quot;</span>,                      │                                                │   <span class="t-blue b">&quot;reason&quot;</span>: <span class="t-green">&quot;&lt;one or two sentences&gt;&quot;</span>            <span class="t-violet">│</span>
+<span class="t-violet">│</span>    <span class="t-blue b">&quot;service_name&quot;</span>: <span class="t-green">&quot;checkout&quot;</span>,                  │                                                │ <span class="b">}</span>                                               <span class="t-violet">│</span>
+<span class="t-violet">│</span>    <span class="t-blue b">&quot;priority&quot;</span>: <span class="t-green">&quot;P2&quot;</span>,                            │                                                │                                                 <span class="t-violet">│</span>
+<span class="t-violet">│</span>    <span class="t-blue b">&quot;subject&quot;</span>: <span class="t-green">&quot;Payment gateway returning errors</span> │                                                │                                                 <span class="t-violet">│</span>
+<span class="t-violet">│</span>  <span class="t-green">on all orders&quot;</span>,                                │                                                │                                                 <span class="t-violet">│</span>
+<span class="t-violet">│</span>    <span class="t-blue b">&quot;description&quot;</span>: <span class="t-green">&quot;Filing this low because it </span>  │                                                │                                                 <span class="t-violet">│</span>
+<span class="t-violet">│</span>  <span class="t-green">looks like the payment gateway, not us: since </span> │                                                │                                                 <span class="t-violet">│</span>
+<span class="t-violet">│</span>  <span class="t-green">10:15 every order fails at the payment step </span>   │                                                │                                                 <span class="t-violet">│</span>
+<span class="t-violet">│</span>  <span class="t-green">with E4019, so no order has gone through. </span>     │                                                │                                                 <span class="t-violet">│</span>
+<span class="t-violet">│</span>  <span class="t-green">Could someone ask them when it will be fixed?&quot;</span> │                                                │                                                 <span class="t-violet">│</span>
+<span class="t-violet">│</span>  <span class="b">}</span>                                              │                                                │                                                 <span class="t-violet">│</span>
+<span class="t-violet">╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯</span>
+Last 60 minutes: <span class="emo">❌</span> 1 wrong · <span class="emo">🚨</span> 1 false alarm · <span class="emo">❔</span> 1 no decision · <span class="emo">✅</span> 1 right</pre></div>
+        </figure>
         <div class="prose">
-          <ul>
-            <li>The <code>action</code> in <code>checkout_decisions</code> is always an agent's answer: the INSERT
-              into it calls <code>AI_RUN_AGENT</code>. Everything before that INSERT is yours.</li>
-            <li>Fill <code>agent_input</code> with the JSON you gave the agent and <code>raw_response</code> with
-              what it answered, so that <code>uv run debug-agent --use-case checkout</code> can show you your
-              wrong decisions.</li>
-            <li>Start the name of every table you create with <code>team-checkout-</code>.</li>
-            <li>The patterns for this use case are on the <a href="hints.html#checkout">hints page</a>.</li>
-            <li>To start over, stop your statements, then run
-              <code>uv run reset --use-case checkout --prefix team-checkout</code>. It takes back your decisions
-              and empties your own tables. It doesn't stop statements.</li>
-          </ul>
+          <p>If your agent's call fails, the row's action is null: on a real outage, that's a wrong action.</p>
         </div>
       </section>
     </main>

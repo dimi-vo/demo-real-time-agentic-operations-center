@@ -110,6 +110,8 @@ a { color: inherit; }
 .top h1 a { display: flex; align-items: center; gap: 12px; text-decoration: none; }
 .top h1 .name { font-size: 27px; font-weight: 700; letter-spacing: 0.01em; line-height: 1; }
 .top h1 .dash { color: var(--accent); }
+/* A taco after the name, the brand's mark */
+.top h1 .taco { margin-left: 0.2em; }
 .top h1 .rule { width: 1px; align-self: stretch; background: var(--line-strong); }
 .top h1 .expansion {
   font-family: var(--mono); font-size: 10px; font-weight: 500; line-height: 1.4;
@@ -300,6 +302,19 @@ a { color: inherit; }
 .sql-stack .sql + .compare-label { margin-top: 6px; }
 /* An alternative's statement and its text, a row of their own under the main one */
 .tips .hint > .alt { margin-top: 14px; }
+/* The live-now tip: records, not a statement. An intro across both columns, then per window the rows
+   that reach it at the left and the row it writes at the right. A dashed rule marks the row the
+   version changes on; the last row and the state the window takes from it share the green highlight.
+   Below 1280 px a column is too narrow for the records, so the tip stacks: the rows, then the row
+   the window writes. Narrower still, the records scroll sideways rather than wrap. */
+.tips .hint > .wide { grid-column: 1 / -1; }
+@media (max-width: 1280px) { .tips .hint.records-hint { grid-template-columns: minmax(0, 1fr); } }
+.sql.scroll { overflow-x: auto; }
+.records { border-collapse: collapse; width: 100%; font-size: 11px; }
+.records th { text-align: left; font-weight: 500; color: var(--text-2); padding: 0 12px 4px 6px; white-space: nowrap; }
+.records td { padding: 1px 12px 1px 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.records .num { text-align: right; }
+.records tr.change td { border-top: 1px dashed var(--text-2); }
 .lvl-in { --lvl: var(--blue); }
 .lvl-mid { --lvl: var(--accent); }
 .lvl-out { --lvl: var(--green); }
@@ -387,7 +402,7 @@ a { color: inherit; }
 .d-out { fill: var(--outage); stroke: var(--surface); stroke-width: 2; }
 
 /* The runbook: an action in an amber box, then what points to it */
-.runbook { margin: 0; display: flex; flex-direction: column; gap: 16px; }
+.runbook { margin: 0; max-width: 80ch; display: flex; flex-direction: column; gap: 16px; }
 .runbook div { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .runbook dt, .act { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--text); }
 .runbook dt {
@@ -396,37 +411,37 @@ a { color: inherit; }
 }
 .runbook dd { margin: 0; line-height: 1.6; color: var(--text); }
 
-/* Invented tickets and the action each one's words point to */
-.cues { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
-.cues li {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto 22ch; gap: 12px; align-items: center;
-  padding: 10px 12px; background: var(--bg); border: 1px solid var(--hairline); border-radius: 4px;
-}
-.cues .quote { margin: 0; font-size: 13px; line-height: 1.5; }
-.cues mark { background: none; color: inherit; text-decoration: underline 1.5px var(--green); text-underline-offset: 3px; }
-.cues .to { font-family: var(--mono); color: var(--corner); }
-.cues .none .quote, .cues .none .act { color: var(--text-3); font-weight: 500; }
-.chip {
-  display: inline-block; margin-right: 6px; padding: 0 5px; border: 1px solid var(--line); border-radius: 3px;
-  font-family: var(--mono); font-size: 10.5px; color: var(--text-2); vertical-align: 1px;
-}
-@media (max-width: 640px) {
-  .cues li { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-  .cues .to { display: none; }
-}
-
 /* An outside agent's contract: what it takes and what it answers, one JSON line each */
 .contract { display: flex; flex-direction: column; gap: 8px; }
 .contract-label { font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-2); }
 .contract .sql { padding: 10px 12px; background: var(--bg); border: 1px solid var(--hairline); border-radius: 4px; font-size: 11.5px; }
 .contract .sql + .contract-label { margin-top: 6px; }
 
-/* The score's four outcomes, with debug-agent's icons */
-.outcomes { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
-.outcomes li { padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; line-height: 1.5; }
-.outcomes strong { font-size: 13px; }
-.outcomes span { font-size: 13px; color: var(--text-2); }
-
-.outcomes code, .runbook code {
+.runbook code {
   font-family: var(--mono); font-size: 0.9em; padding: 1px 4px; border-radius: 3px; background: var(--raised);
 }
+
+/* A use case's situations: one per row, a column per input and the decisions row it should get */
+.situations-wrap { overflow-x: auto; }
+.situations { width: 100%; min-width: 760px; border-collapse: collapse; font-size: 13px; line-height: 1.5; }
+.situations th { text-align: left; vertical-align: bottom; padding: 0 14px 8px 0; font-weight: 500; font-size: 12px; color: var(--text-2); }
+.situations th span, .situations .act span { display: block; font-family: inherit; font-size: 11px; font-weight: 400; color: var(--text-3); }
+.situations td { vertical-align: top; padding: 10px 14px 10px 0; border-top: 1px solid var(--hairline); color: var(--text); }
+.situations td:first-child { font-weight: 600; }
+.situations .act { font-family: var(--mono); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.situations .act span { font-family: var(--mono); }
+
+/* debug-agent's output, as the terminal prints it: rich's colours mapped onto the theme's tokens */
+.term { overflow-x: auto; }
+.term pre { margin: 0; font-family: var(--mono); font-size: 10.5px; line-height: 1.25; color: var(--text); }
+.term .emo { display: inline-block; width: 2ch; text-align: center; }
+.term .b { font-weight: 600; }
+.term .i { font-style: italic; }
+.term .t-red { color: var(--crit); }
+.term .t-green { color: var(--green); }
+.term .t-yellow { color: var(--accent); }
+.term .t-blue { color: var(--blue); }
+.term .t-violet { color: var(--violet); }
+.term .t-teal { color: var(--teal); }
+.term .t-grey { color: var(--text-3); }
+.term .t-dim { color: var(--text-2); }
