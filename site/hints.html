@@ -271,9 +271,10 @@
                 <code>SELECT</code>s fit together is the next tip:
                 <a href="#h-nested-select">Read the nested SELECTs from the inside out</a>.</p>
               <p>Models sometimes wrap the answer in a <code>```json</code> code fence anyway. We can use the
-                <code>REPLACE</code> function to strip it. <code>JSON_VALUE</code> gives null when the key is missing or
-                the answer isn't JSON. This covers the case where a call to the agent fails. <code>raw_response</code>
-                keeps the answer as it came. This can help you if you need to debug.</p>
+                <code>REPLACE</code> function to strip it.</p>
+              <p><code>JSON_VALUE</code> gives null when the key is missing or the answer isn't JSON. This covers the
+                case where a call to the agent fails. <code>raw_response</code> keeps the answer as it came. This can
+                help you if you need to debug.</p>
               <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/functions/model-inference-functions.html#ai-run-agent" target="_blank" rel="noopener">AI_RUN_AGENT</a> · <a href="https://docs.confluent.io/cloud/current/flink/reference/functions/json-functions.html" target="_blank" rel="noopener">JSON functions</a></p>
             </div>
           </section>
@@ -491,18 +492,16 @@
               <span class="l">);</span>
             </div>
             <div class="prose">
-              <p><strong>Why.</strong> A table you create is a Kafka topic: one statement writes it and the next reads
-                it. Flink commits what it writes about once a minute, and a reader that waits for commits sees each row
-                up to a minute late. So every table between two statements reads uncommitted. Delete cleanup with a
-                retention lets <code>uv run reset --prefix</code> empty the topic. One bucket keeps the rows in the
-                order they were written, and the watermark lets the next statement window or join on
-                <code>event_time</code>. Start the name with your team's prefix, as your use-case page says.</p>
+              <p>A table you create is a Kafka topic.</p>
+              <p>Flink commits what it writes about once a minute, and a reader that waits for commits sees each row up
+                to a minute late. So every table between two statements reads uncommitted.</p>
+              <p>Delete cleanup with a retention lets <code>uv run reset --prefix</code> empty the topic.</p>
+              <p>One bucket keeps the rows in the order they were written, and the watermark lets the next statement
+                window or join on <code>event_time</code>.</p>
+              <p>Start the name with your team's prefix, as your use-case page says.</p>
               <p>Append, as here, when every row is new. When a row replaces an earlier one with the same key, add a
                 <code>PRIMARY KEY (...) NOT ENFORCED</code>, distribute by that key and set
-                <code>'changelog.mode' = 'upsert'</code>, as the decisions tables do. <code>IF NOT EXISTS</code> never
-                changes a table that exists: to change one, drop it first.</p>
-              <p><strong>What you get.</strong> A table the next statement reads as soon as a row is written, and that
-                you can empty to start over.</p>
+                <code>'changelog.mode' = 'upsert'</code>, as the decisions tables do.</p>
               <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/statements/create-table.html#with-options" target="_blank" rel="noopener">CREATE TABLE and its WITH options</a></p>
             </div>
           </section>
