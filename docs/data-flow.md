@@ -34,6 +34,19 @@ A2A, handing off to a dependency agent, a test agent and a review agent, and a p
 its ends do: under **All**, or with web-gateway and Code security incidents both picked. A second click closes it. The page keeps the 117 units the
 deployment needs under the frame even with it closed, so the button never resizes the drawing.
 
+The last button, **View: Presentation**, pressed when the page opens, hides the solution (D-116,
+D-117): every Flink statement, every
+Streaming Agent and every topic between the inputs and the decisions, and the captions on their
+edges, give way to one box, **Your pipeline · Flink statements and Streaming Agents**. Each input
+topic's arrow runs into the box's left side, and an arrow out of its right side into each use
+case's decisions table, in their rows; the A2A edge leaves the box's bottom. The use cases keep
+their outlines, under the box, but lose their subtitles, which name the approach ("ARIMA anomaly
+detection"). ops-sim, the loop, the ground truth, the score, the ops wall, the patch agent and the
+LangGraph view stay as they are, and the focus works as before. The legend swaps agent and the
+two Flink shapes for the box and "Flink statement", the progress statement. A second click, or
+**P**, shows the solution again; **P** toggles it either way, on the diagram's own page and over the
+wall.
+
 The ops wall reads every topic but `web_gateway_logs`, `web_gateway_log_windows`, `cve_findings`, `ticket_triage` and `ticket_backlog`, so it has no edges. `evaluate` scores the agents' outputs against
 `answer_key`.
 

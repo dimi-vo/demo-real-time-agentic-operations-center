@@ -7215,3 +7215,39 @@ under All. The script marks hidden elements `data-off`; the per-use-case CSS rul
 the pick undone, the drawing is as with no pick, pixel for pixel. The pick is not stored.
 **Impact.** `docs/data-flow.html` (regenerated), `docs/data-flow.md`; the gitignored generator.
 Amends D-106 and D-114.
+
+### D-116 · DECISION · The data-flow diagram has a presentation view with the pipeline as a box
+**What.** The diagram draws the reference pipeline, so presenting the architecture with it gives
+the solution away: which topics merge, where and how, and when each agent is called. The user
+wanted a presentation mode that keeps the arrows from the input topics to the output topics but
+shows a big black box instead of the nodes in between.
+**Choice.** Asked for by the user on 2026-12-07. A button after the LangGraph one, **View:
+Presentation**, hides every intermediate topic, Flink statement, Streaming Agent and edge caption
+(each wrapped in a `pm-off` group) and shows a `pm-on` group instead: a box between the inputs'
+column and the decision tables', from above the logs row to below the code security row, titled
+"Your pipeline" with "Flink statements and Streaming Agents" under it. Each input runs into its
+left side in its row, its right side runs into each decisions table in its row, and the A2A edge
+leaves its bottom. The box sits over the use cases' outlines, so each shows its inputs on the left
+and its decisions on the right; the outlines' subtitles go, since "error-rate threshold" and
+"ARIMA anomaly detection" name the approach, and no participant page uses them. The legend shows
+the box and "Flink statement" (the progress statement, the platform's) instead of agent and the
+two Flink shapes. ops-sim, the loop, ground truth, the score, the ops wall, the patch agent and the
+LangGraph view are unchanged; the focus still works (the box belongs to every use case). Not
+stored, like the focus. Hover text is unchanged: the decision tables' still name their agents.
+**Impact.** `docs/data-flow.html` (regenerated), `docs/data-flow.md`; the gitignored generator.
+The full view is as before, pixel for pixel.
+
+### D-117 · DECISION · The data-flow diagram opens in its presentation view, and P toggles it
+**What.** The user wanted the presentation view (D-116) on by default, and the letter P to toggle
+it while the diagram is open.
+**Choice.** Asked for by the user on 2026-12-07. The page opens with the view on (`data-pm` on the
+SVG, the button pressed); the full drawing is a click or a P away. P toggles it, Shift+P too, but
+not with Cmd, Ctrl or Alt, which stay the browser's; a held key toggles once. The button's tooltip
+says "Presentation (P)". Over the wall (D-075), keys go to the wall until a click in the diagram, so
+the wall passes P on to the diagram while the dialog is open: it dispatches the keydown into the
+iframe's document, and the diagram's own handler toggles. After a click in the diagram, its window
+takes P itself and the wall never sees it, so P never toggles twice. The wall has no other use for
+P. Still not stored: every open of the page starts in the presentation view, but the wall keeps
+its iframe, so a view picked there lasts until the wall reloads.
+**Impact.** `docs/data-flow.html` (regenerated), `docs/data-flow.md`, the gitignored generator;
+`scripts/opswall/static/opswall.js` (the P pass-through). Amends D-116.

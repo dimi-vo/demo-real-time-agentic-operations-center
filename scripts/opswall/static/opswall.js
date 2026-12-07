@@ -2353,6 +2353,13 @@ document.addEventListener("keydown", e => {
   e.preventDefault();  // Firefox's Quick Find
   openDiagram();
 });
+// P toggles the diagram's presentation view (D-117). After a click in the diagram, keys go to its
+// window, which takes P itself; before one, they come here, so P is passed on to it.
+document.addEventListener("keydown", e => {
+  if (!diagram.open || e.key.toLowerCase() !== "p" || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+  const doc = diagram.querySelector("iframe")?.contentDocument;
+  doc?.dispatchEvent(new doc.defaultView.KeyboardEvent("keydown", { key: e.key }));
+});
 document.getElementById("diagram-close").addEventListener("click", () => diagram.close());
 diagram.addEventListener("close", () => {
   document.documentElement.classList.remove("diagram-open");
