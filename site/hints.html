@@ -108,20 +108,21 @@
         <header class="sec-head"><h3 id="h-notes">Important notes</h3></header>
         <div class="hints">
           <section class="hint panel frame" data-use-cases="all" aria-labelledby="h-watermark">
-            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-watermark">Put a 5-second watermark on your event time</h3></header>
+            <header class="hint-head"><span class="eyebrow">All use cases</span><h3 id="h-watermark">Put a 1 ms watermark on your event time</h3></header>
             <div class="sql">
               <span class="l">CREATE TABLE IF NOT EXISTS `my_results` (</span>
               <span class="l">  `event_time` TIMESTAMP(3),</span>
               <span class="l cmt">  -- your other columns</span>
-              <span class="l key">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND</span>
+              <span class="l key">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND</span>
               <span class="l">)</span>
             </div>
             <div class="prose">
-              <p>If your table has an event time column, the moment each row happened, put the watermark on that
+              <p>If you create a table that carries event_time and if you plan to do windowed aggregations or streaming joins with that table has an event time column, the moment each row happened, put the watermark on that
                 column. Every table here with an <code>event_time</code> column has one. Without it, the next statement
                 can't window or join on that time.</p>
-              <p>Make it 5 seconds, as above. A row more than 5 seconds behind the newest one is late, and a window or
-                join on that time drops it.</p>
+              <p>Make it 1 ms, <code>INTERVAL '0.001' SECOND</code>, as above. A row that ties the newest timestamp
+                still counts. An older row is late, and a window or join on that time drops it. Keep the interval:
+                with <code>AS `event_time`</code> alone, a row that only ties the newest timestamp is already late.</p>
               <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/statements/create-table.html#watermark-clause" target="_blank" rel="noopener">The WATERMARK clause</a> · <a href="https://docs.confluent.io/cloud/current/flink/concepts/timely-stream-processing.html#event-time-and-watermarks" target="_blank" rel="noopener">Event time and watermarks</a></p>
             </div>
           </section>
@@ -480,9 +481,9 @@
               <span class="l">  `verdict` STRING,</span>
               <span class="l">  `reason` STRING,</span>
               <span class="l">  `raw_response` STRING,</span>
-              <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND</span>
+              <span class="l hl-blue">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND</span>
               <span class="l">)</span>
-              <span class="l">DISTRIBUTED INTO 1 BUCKETS</span>
+              <span class="l hl-green">DISTRIBUTED INTO 1 BUCKETS</span>
               <span class="l">WITH (</span>
               <span class="l">  'changelog.mode' = 'append',</span>
               <span class="l key">  'kafka.cleanup-policy' = 'delete',</span>
@@ -492,17 +493,20 @@
               <span class="l">);</span>
             </div>
             <div class="prose">
-              <p>A table you create is a Kafka topic.</p>
-              <p>Flink commits what it writes about once a minute, and a reader that waits for commits sees each row up
-                to a minute late. So every table between two statements reads uncommitted.</p>
-              <p>Delete cleanup with a retention lets <code>uv run reset --prefix</code> empty the topic.</p>
-              <p>One bucket keeps the rows in the order they were written, and the watermark lets the next statement
-                window or join on <code>event_time</code>.</p>
+              <p>A table in Flink is also a Kafka topic, and vice versa.</p>
+              <p class="hl-amber">Flink commits what it writes about once a minute, and a reader that waits for commits sees each row up
+                to a minute late. So every table between two statements reads uncommitted. This is configured with the <strong><code>kafka.consumer.isolation-level</code></strong> property.</p>
+              <p class="hl-amber">Use the default <strong><code>delete</code> cleanup policy</strong>. This is needed to allow <code>uv run reset --prefix</code> to empty the topic.</p>
+              <p class="hl-green">A <strong>bucket</strong> is a Kafka partition: <code>DISTRIBUTED INTO 1 BUCKETS</code> gives the topic
+                one partition. Kafka keeps rows in order only within a partition, so one bucket keeps the rows in the
+                order they were written. More buckets spread the rows over more partitions, each in order on its own. Partitions are the unit for parallelization in Kafka. More paritions allow for more parallelization.</p>
+              <p class="hl-blue">The <strong>watermark</strong> lets the next statement window or join on <code>event_time</code>.
+                Keep it at 1 ms: <a href="#h-watermark">Put a 1 ms watermark on your event time</a> says why.</p>
               <p>Start the name with your team's prefix, as your use-case page says.</p>
               <p>Append, as here, when every row is new. When a row replaces an earlier one with the same key, add a
                 <code>PRIMARY KEY (...) NOT ENFORCED</code>, distribute by that key and set
                 <code>'changelog.mode' = 'upsert'</code>, as the decisions tables do.</p>
-              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/statements/create-table.html#with-options" target="_blank" rel="noopener">CREATE TABLE and its WITH options</a></p>
+              <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/statements/create-table.html#with-options" target="_blank" rel="noopener">CREATE TABLE and its WITH options</a> · <a href="https://docs.confluent.io/cloud/current/flink/reference/statements/create-table.html#distributed-by-clause" target="_blank" rel="noopener">DISTRIBUTED BY and buckets</a> · <a href="https://docs.confluent.io/cloud/current/flink/reference/statements/create-table.html#watermark-clause" target="_blank" rel="noopener">The WATERMARK clause</a></p>
             </div>
           </section>
 
@@ -523,16 +527,11 @@
               <span class="l">END;</span>
             </div>
             <div class="prose">
-              <p><strong>Why.</strong> A statement set runs several INSERTs as one statement. With two filters that are
-                each other's opposite, every row lands in exactly one table. <code>= 'ACCEPT'</code> and
-                <code>IS DISTINCT FROM 'ACCEPT'</code> are opposites. <code>= 'ACCEPT'</code> and
-                <code>&lt;&gt; 'ACCEPT'</code> aren't: a null verdict, from a failed call, passes neither and vanishes.
-                With <code>IS DISTINCT FROM</code> it goes where someone looks.</p>
-              <p>Don't call an agent inside a statement set. Each INSERT in the set runs its own
-                <code>LATERAL TABLE</code>, so every row costs one agent call per INSERT, and the calls can answer
-                differently. Call the agent once, into a table like <code>my_verdicts</code>, and split that.</p>
-              <p><strong>What you get.</strong> One stream in two tables, each row in exactly one of them, for one
-                agent call per row.</p>
+              <p>A statement set runs several INSERTs as one statement.</p>
+              <p>With two filters that are each other's opposite, every row lands in exactly one table.</p>
+              <p><code>= 'ACCEPT'</code> and <code>IS DISTINCT FROM 'ACCEPT'</code> are opposites.
+                <code>= 'ACCEPT'</code> and <code>&lt;&gt; 'ACCEPT'</code> aren't: a null verdict, from a failed call,
+                passes neither and vanishes. With <code>IS DISTINCT FROM</code> it goes where someone looks.</p>
               <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/queries/statement-set.html" target="_blank" rel="noopener">EXECUTE STATEMENT SET</a></p>
             </div>
           </section>
@@ -628,11 +627,12 @@
               <span class="l">FROM `my_windows`;</span>
             </div>
             <div class="prose">
-              <p><strong>Why.</strong> A model is unreliable at arithmetic. Asked for the share of two counts, or the
-                seconds between two timestamps, it can get them wrong and still sound sure. Work them out in SQL and
-                hand the agent the result, under a name that says what it is.</p>
+              <p>Avoid doing calculations with the LLM.</p>
               <p>Counts are <code>INT</code>s, and in Flink an <code>INT</code> divided by an <code>INT</code> is an
-                <code>INT</code>: 3 / 10 is 0. <code>CAST</code> one side to <code>DOUBLE</code> first.
+                <code>INT</code>: 3 / 10 is 0. 
+                </p>
+                <p>
+                <code>CAST</code> one side to <code>DOUBLE</code> first.
                 <code>NULLIF(`sold`, 0)</code> turns a zero into a null, so a window that sold nothing gets a null share,
                 not a division by zero.</p>
               <p><strong>What you get.</strong> The agent reads the numbers it needs, already right, and spends its
@@ -709,9 +709,9 @@
               <p>Order by the column the source's watermark is on, ascending, and read an append-only table. Confluent
                 Cloud then runs the deduplication insert-only: its result is append-only too, and fits a table like the
                 one in <a href="#h-own-table">Create a table for your own results</a>. The price is a short wait: a row
-                is written once the watermark passes its <code>event_time</code>, when a row at least 5 seconds later
-                arrives. The statement remembers every order it has seen, for as long as it runs.</p>
-              <p><strong>What you get.</strong> Each order once, as its first copy, a few seconds after it came in.</p>
+                is written once the watermark passes its <code>event_time</code>, when a row with a later
+                <code>event_time</code> arrives. The statement remembers every order it has seen, for as long as it runs.</p>
+              <p><strong>What you get.</strong> Each order once, as its first copy, as soon as a later row comes in.</p>
               <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/queries/deduplication.html" target="_blank" rel="noopener">Deduplication queries</a></p>
             </div>
           </section>

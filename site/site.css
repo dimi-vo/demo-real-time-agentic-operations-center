@@ -65,12 +65,15 @@
   --calm: #A9AFB8;
 }
 *, *::before, *::after { box-sizing: inherit; }
-html { background: var(--bg); }
+/* --gutter, the page's side margin, is the body's padding; the pinned header bleeds into it. An anchor
+   scrolls to below the pinned header: scroll-padding-top is the header's height and a little air. */
+html { background: var(--bg); scroll-padding-top: calc(96px + env(safe-area-inset-top, 0px)); }
+@media (max-width: 560px) { html { scroll-padding-top: calc(140px + env(safe-area-inset-top, 0px)); } }
 body {
+  --gutter: clamp(16px, 3vw, 40px);
   margin: 0; color: var(--text);
   min-height: 100vh;
-  padding: calc(28px + env(safe-area-inset-top, 0px)) clamp(16px, 3vw, 40px)
-    calc(56px + env(safe-area-inset-bottom, 0px));
+  padding: 14px var(--gutter) calc(56px + env(safe-area-inset-bottom, 0px));
   background-color: var(--bg);
   background-image: radial-gradient(var(--dots) 1px, transparent 1px);
   background-size: 24px 24px;
@@ -81,10 +84,15 @@ a { color: inherit; }
 
 .page, .stack { display: flex; flex-direction: column; gap: 28px; }
 
-/* The header, as the wall's */
+/* The header, as the wall's, pinned to the top as the page scrolls. It runs the full width, out into
+   the gutters, on the page's colour so nothing shows through, and above the panels' corner marks. The
+   other half of the 28px above it is the body's padding, which scrolls away. */
 .top {
   display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
-  padding-bottom: 20px; border-bottom: 1px solid var(--hairline);
+  position: sticky; top: 0; z-index: 10;
+  margin-inline: calc(-1 * var(--gutter));
+  padding: calc(14px + env(safe-area-inset-top, 0px)) var(--gutter) 20px;
+  background: var(--bg); border-bottom: 1px solid var(--hairline);
 }
 .top .logo { width: 28px; height: 28px; flex: none; }
 /* The heading, the wall's lockup (D-105): the name, R-TACO, set big, its hyphen amber; a rule; and
@@ -273,6 +281,18 @@ a { color: inherit; }
   background: color-mix(in srgb, var(--lvl) 11%, transparent); box-shadow: inset 2px 0 0 var(--lvl);
   margin-left: -6px; padding-left: calc(4ch + 6px);
 }
+/* A hint's colour-matched highlights (the own-table tip): a SQL line and the paragraph that explains
+   it share a colour. The line is tinted and barred as a nested-SELECT level; the paragraph is barred
+   and its strong terms take the colour. Amber matches the page's .key lines. */
+.hl-blue { --lvl: var(--blue); }
+.hl-green { --lvl: var(--green); }
+.hl-amber { --lvl: var(--accent); }
+.sql .hl-blue, .sql .hl-green {
+  background: color-mix(in srgb, var(--lvl) 11%, transparent); box-shadow: inset 2px 0 0 var(--lvl);
+  margin-left: -6px; padding-left: calc(4ch + 6px);
+}
+.prose p.hl-blue, .prose p.hl-green, .prose p.hl-amber { padding-left: 12px; box-shadow: inset 2px 0 0 var(--lvl); }
+.prose p.hl-blue strong, .prose p.hl-green strong, .prose p.hl-amber strong { color: var(--lvl); font-weight: 600; }
 .prose .levels { margin: 0; padding: 0; list-style: decimal inside; display: flex; flex-direction: column; gap: 8px; }
 .levels li { padding: 2px 0 2px 12px; box-shadow: inset 2px 0 0 var(--lvl); }
 .levels li::marker, .levels strong { color: var(--lvl); font-weight: 600; }
