@@ -115,7 +115,7 @@
               <span class="l">  `fixed_version` STRING <span class="cmt">COMMENT 'The first version without the vulnerability'</span>,</span>
               <span class="l">  <span class="travel">`cvss_score`</span> DOUBLE <span class="cmt">COMMENT 'CVSS score, 0.0 to 10.0 with one decimal; critical at 9.0 or more'</span>,</span>
               <span class="l">  `finding` STRING <span class="cmt">COMMENT 'What the scanner said: where the package sits and whether the vulnerable code is used'</span>,</span>
-              <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND</span>
+              <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND</span>
               <span class="l">)</span>
               <span class="l">DISTRIBUTED INTO 1 BUCKETS</span>
               <span class="l">WITH (</span>
@@ -146,7 +146,7 @@
             <span class="l">  `patch_finished_at` TIMESTAMP(3) <span class="cmt">COMMENT 'When the patch agent finished, from its reply; null unless parsed'</span>,</span>
             <span class="l">  `agent_input` STRING <span class="cmt">COMMENT 'The JSON object the agent was given, as the INSERT passed it to AI_RUN_AGENT'</span>,</span>
             <span class="l">  `raw_response` STRING <span class="cmt">COMMENT 'The full agent answer, kept for debugging when parsing returns null'</span>,</span>
-            <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND,</span>
+            <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND,</span>
             <span class="l">  PRIMARY KEY (`event_time`, `finding_id`) NOT ENFORCED</span>
             <span class="l">)</span>
             <span class="l">DISTRIBUTED BY (`event_time`, `finding_id`) INTO 1 BUCKETS</span>

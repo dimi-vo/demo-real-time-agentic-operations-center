@@ -7037,6 +7037,44 @@ that explains both.
 no script change.
 Amends D-100 (the hints page).
 
+### D-108 · DECISION · Every event_time watermark trails by 1 ms
+**What.** The hints page gained an Important notes section: a table that carries an event time
+puts its watermark on it. Its interval was 5 s on ten tables, 1 s on `service_metrics` and
+`web_gateway_logs` and 1 ms on `service_deployments`. The user wanted one value for every table,
+simple to explain.
+**Options.** (a) Keep 5 s and tell web-gateway and payments 1 s; (b) `AS event_time` with no
+interval; (c) Confluent Cloud's default (180 ms on `$rowtime`, only without a WATERMARK clause);
+(d) 100 ms, with `service_deployments` kept at 1 ms; (e) 1 ms everywhere.
+**Choice.** (e), with the user on 2026-12-07: `INTERVAL '0.001' SECOND` on every table with an
+`event_time` watermark, Flink's ascending-timestamps strategy. The note says 1 ms and why not
+`AS event_time` alone.
+**Why.**
+- **(b) makes ties late.** Flink's strictly ascending strategy only lets a row larger than the
+  newest timestamp through. ops-sim stamps every service's sample with the same time each second,
+  every service's heartbeat with the same tick, and about 3 % of tickets and 9 % of scan reports
+  share their second with another. 1 ms lets a tie through.
+- **Ops-sim's topics are never out of order.** One producer writes each topic's one partition
+  tick by tick, so 1 ms makes no row late; a longer interval only adds wait.
+- **No event-time operator reads an agent's output.** The agent-written tables (`ticket_verdicts`,
+  the four decision tables) are read by filters, agent calls, the progress INSERT's regular and
+  anti joins, and Python. So nothing there can drop a late decision, whatever the interval.
+- **`service_deployments` needs exactly 1 ms, so one value means 1 ms.** Its heartbeat is stamped
+  on the tick at a window's end; only 10.000 s − 1 ms reaches the window's last millisecond. 2 ms,
+  100 ms or 180 ms make each window wait for the next heartbeat, 15 s instead of 10 s
+  (`_first_tick_reaching`, D-064's test). `service_metrics` (stamped tick + 999 ms) and
+  `web_gateway_logs` (+ 250 ms) reach it on the tick too.
+- **The dedup waits less.** Lab 6.1 writes a first report once a report with a later
+  `event_time` arrives, about 5 s at 12 reports a minute, down from about 10 s.
+**Impact.** The `WATERMARK` lines of the five source tables and the seven checkout and
+code-security tables in `sql/` and `terraform/modules/workshop_stack/statements.tf`, their
+comments, `all-sql-statements.txt` (those lines only); the DDL copies on `site/` and the dedup
+hint's wait; `workshop_stack.tftest.hcl` and `tests/test_schema_vs_ddl.py`,
+`tests/test_sql_pipeline.py` (the dedup header says about 5 s). Rolling out: the tables are
+`CREATE TABLE IF NOT EXISTS`, so drop them and apply again.
+**Pending (live check):** detection still at ~10 s on the wall; lab 6.1's findings reach the agent
+sooner.
+Amends D-064 and D-088.
+
 ### D-110 · FIX · Ctrl-C stops ops-sim between ticks, and a lost record says so
 **What.** A checkout false alarm on 2026-12-07 was a right decision: ZD-53598, a P2 from the
 really-HIGH SCALE_OUT template, decided SCALE_OUT, but `answer_key` had no record for it. It was

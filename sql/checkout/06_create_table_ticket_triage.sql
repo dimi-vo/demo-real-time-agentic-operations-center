@@ -21,7 +21,7 @@
 -- passes on to the responder; raw_response, the full answer. Nothing here says what the ticket
 -- really is: a truly HIGH one is in answer_key (D-076), which no agent reads.
 --
--- The same options as ticket_verdicts, 5 s watermark included. Read-uncommitted matters here
+-- The same options as ticket_verdicts, 1 ms watermark included. Read-uncommitted matters here
 -- too: a committed reader would see each verdict up to a minute late, and the responder would
 -- wait that long (D-063). Delete cleanup (not compaction) with 24h is what lets
 -- `uv run reset` and `uv run reset-all` empty the topic with delete-records. One bucket keeps
@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS `ticket_triage` (
   `severity` STRING COMMENT 'The classifier verdict: HIGH, or an invalid verdict (anything but HIGH or LOW, null included); lab 5.2 routes LOW to ticket_backlog',
   `reason` STRING COMMENT 'The classifier explanation, one or two sentences; lab 5.3 passes it to the responder',
   `raw_response` STRING COMMENT 'The full classifier answer, kept for debugging when parsing returns null',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
 WITH (

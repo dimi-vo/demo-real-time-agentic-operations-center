@@ -156,7 +156,7 @@
               <span class="l">  `traffic_count` INT <span class="cmt">COMMENT 'Requests served in that second'</span>,</span>
               <span class="l">  `latency_ms` DOUBLE <span class="cmt">COMMENT 'Mean latency of the requests in that second, in milliseconds; set even when traffic_count is 0'</span>,</span>
               <span class="l">  `error_count` INT <span class="cmt">COMMENT 'Failed requests in that second'</span>,</span>
-              <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '1' SECOND</span>
+              <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND</span>
               <span class="l">)</span>
               <span class="l">DISTRIBUTED INTO 1 BUCKETS</span>
               <span class="l">WITH (</span>

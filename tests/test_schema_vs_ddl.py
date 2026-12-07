@@ -198,7 +198,7 @@ def test_the_cve_table_has_the_specs_columns_in_order():
 
 @pytest.mark.parametrize("table", ["cve_scans", "answer_key"])
 def test_the_cve_and_answer_key_tables_take_support_tickets_options(table):
-    # The same WITH options, bucket and 5 s watermark as support_tickets; no key columns. The
+    # The same WITH options, bucket and 1 ms watermark as support_tickets; no key columns. The
     # answer key keeps the options of the three answer keys it replaced (D-076).
     def tail(name):
         sql = _sql(f"source_{name}.sql")
@@ -318,7 +318,7 @@ def test_p1_tickets_is_gone():
 
 @pytest.mark.parametrize("table", [*VERDICT_TABLES, "checkout_decisions"])
 def test_the_ticket_output_tables_take_support_tickets_options(table):
-    # The same WITH options, bucket and 5 s watermark as support_tickets: append-only and
+    # The same WITH options, bucket and 1 ms watermark as support_tickets: append-only and
     # read-uncommitted, so neither the router nor the responder waits about a minute for a commit
     # (D-063), and neither does the wall for a verdict or a ticket decision (D-073). checkout_decisions
     # adds its key (D-076), and nothing else.
@@ -444,7 +444,7 @@ def test_the_decision_names_its_two_values_and_may_be_null():
 def test_the_cve_output_tables_take_support_tickets_options(table):
     # The WITH block of the ticket tables, which is support_tickets': append-only, read-uncommitted
     # so the security agent never waits about a minute for a commit (D-063), delete cleanup,
-    # 24 h, one bucket, and a 5 s watermark on event_time. code_security_decisions adds its key
+    # 24 h, one bucket, and a 1 ms watermark on event_time. code_security_decisions adds its key
     # (D-076), and nothing else.
     def tail(name):
         sql = _sql(name)

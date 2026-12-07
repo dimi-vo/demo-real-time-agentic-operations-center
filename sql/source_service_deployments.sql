@@ -14,7 +14,8 @@
 -- the heartbeat stamps every service with the same tick, and a row stamped at the
 -- watermark itself would be late), so the heartbeat on a window's end tick lets that
 -- window close at once. A longer delay makes every window wait for the next heartbeat:
--- with 5 s, detection waited 5 s more (D-064). The Kafka message key is Avro-encoded against the registered
+-- with 5 s, detection waited 5 s more (D-064). Since D-108 every other event_time table trails
+-- by 1 ms too. The Kafka message key is Avro-encoded against the registered
 -- service_deployments-key subject, mirroring the reference race_standings.
 --
 -- DELETE RETENTION, NOT COMPACTION (DECISIONS.md D-006): the temporal join and the

@@ -7,7 +7,7 @@
 -- statement keeps each finding once, column for column. Lab 6.4 reads it: the security agent
 -- gets one call per critical finding. ops-wall reads it too. (D-050, D-070, D-088)
 --
--- The same nine columns and options as cve_scans and cve_findings, 5 s watermark included, so
+-- The same nine columns and options as cve_scans and cve_findings, 1 ms watermark included, so
 -- the filter is a plain WHERE on cvss_score and nothing else changes on the way. A finding
 -- scored under 9.0 in here is a filter leak. A critical score is not always a real risk: the
 -- finding sentence says where the package sits, and the security agent decides from that.
@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS `critical_cves` (
   `fixed_version` STRING COMMENT 'The first version without the vulnerability',
   `cvss_score` DOUBLE COMMENT 'CVSS score, always 9.0 or more: lab 6.1 copies only the critical findings, so a lower score here is a filter leak',
   `finding` STRING COMMENT 'What the scanner said: where the package sits and whether the vulnerable code is used',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
 WITH (

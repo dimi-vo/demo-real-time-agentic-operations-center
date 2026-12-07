@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS `support_tickets` (
   `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it',
   `subject` STRING COMMENT 'The ticket subject line',
   `description` STRING COMMENT 'The ticket text: one to three sentences in English',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
 WITH (

@@ -21,8 +21,8 @@
 -- service_error_rate does since D-099. There is no Kafka message key: a log line has no field
 -- to key on, so the generator produces each record with no key (opsgen/kafka_io.py).
 --
--- The watermark trails event_time by 1 s, as service_metrics' does: one producer writes the
--- topic's one partition in order, so no line arrives late, and the tick at a window's end
+-- The watermark trails event_time by 1 ms, as service_metrics' does: one producer writes
+-- the topic's one partition in order, so no line arrives late, and the tick at a window's end
 -- carries the watermark past it, so lab 4.3's 10-second TUMBLE over this table (the log-windows
 -- INSERT) closes on that tick.
 --
@@ -32,7 +32,7 @@
 CREATE TABLE IF NOT EXISTS `web_gateway_logs` (
   `event_time` TIMESTAMP(3) COMMENT 'When web-gateway emitted this log line (inside the second it describes); also the Kafka record timestamp',
   `message` STRING COMMENT 'The raw log line, its level in the text: INFO for a 2xx/3xx request, ERROR with an exception from the gateway code during a bad release',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '1' SECOND
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
 WITH (

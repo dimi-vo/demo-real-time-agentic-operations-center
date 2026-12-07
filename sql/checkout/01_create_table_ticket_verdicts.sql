@@ -23,7 +23,7 @@
 -- which no agent reads. A ticket here twice means a lane's filter leaks, so both classifiers judged
 -- it, or an INSERT ran twice.
 --
--- The same options as support_tickets, 5 s watermark included. Read-uncommitted matters here:
+-- The same options as support_tickets, 1 ms watermark included. Read-uncommitted matters here:
 -- Flink commits its sink transactions about once a minute, so a committed reader of this
 -- table would see each verdict up to a minute late, and the router, and the responder after
 -- it, would wait that long (D-063). Delete cleanup (not compaction) with 24h is what lets
@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS `ticket_verdicts` (
   `severity` STRING COMMENT 'The classifier verdict: HIGH or LOW; anything else, null included, is an invalid verdict, which lab 5.2 routes to ticket_triage',
   `reason` STRING COMMENT 'The classifier explanation, one or two sentences; lab 5.3 passes it to the responder',
   `raw_response` STRING COMMENT 'The full classifier answer, kept for debugging when parsing returns null',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
 WITH (

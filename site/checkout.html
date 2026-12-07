@@ -130,7 +130,7 @@
               <span class="l">  `priority` STRING <span class="cmt">COMMENT 'P1, P2 or P3, as the reporter set it'</span>,</span>
               <span class="l">  <span class="travel">`subject`</span> STRING <span class="cmt">COMMENT 'The ticket subject line'</span>,</span>
               <span class="l">  `description` STRING <span class="cmt">COMMENT 'The ticket text: one to three sentences in English'</span>,</span>
-              <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND</span>
+              <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND</span>
               <span class="l">)</span>
               <span class="l">DISTRIBUTED INTO 1 BUCKETS</span>
               <span class="l">WITH (</span>
@@ -157,7 +157,7 @@
             <span class="l">  `reason` STRING <span class="cmt">COMMENT 'The agent explanation, one or two sentences'</span>,</span>
             <span class="l">  `agent_input` STRING <span class="cmt">COMMENT 'The JSON object the agent was given, as the INSERT passed it to AI_RUN_AGENT'</span>,</span>
             <span class="l">  `raw_response` STRING <span class="cmt">COMMENT 'The full agent answer, kept for debugging when parsing returns null'</span>,</span>
-            <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND,</span>
+            <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND,</span>
             <span class="l">  PRIMARY KEY (`event_time`, `ticket_id`) NOT ENFORCED</span>
             <span class="l">)</span>
             <span class="l">DISTRIBUTED BY (`event_time`, `ticket_id`) INTO 1 BUCKETS</span>

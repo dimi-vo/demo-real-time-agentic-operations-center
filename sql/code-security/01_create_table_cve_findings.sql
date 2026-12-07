@@ -8,7 +8,7 @@
 -- times. Lab 6.1's second statement reads it and copies the critical findings into
 -- critical_cves. (D-050, D-088)
 --
--- The same nine columns and options as cve_scans and critical_cves, 5 s watermark included,
+-- The same nine columns and options as cve_scans and critical_cves, 1 ms watermark included,
 -- so a finding moves as it came in and the filter after it is a plain WHERE on cvss_score.
 -- Append-only works because Confluent Cloud runs a keep-the-first deduplication on a time
 -- attribute insert-only, so lab 6.1 writes no retraction. Two rows with the same repository,
@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS `cve_findings` (
   `fixed_version` STRING COMMENT 'The first version without the vulnerability',
   `cvss_score` DOUBLE COMMENT 'CVSS score, 0.0 to 10.0 with one decimal; critical at 9.0 or more, which lab 6.1 copies to critical_cves',
   `finding` STRING COMMENT 'What the scanner said: where the package sits and whether the vulnerable code is used',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
 WITH (

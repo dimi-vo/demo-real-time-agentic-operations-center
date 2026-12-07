@@ -18,8 +18,8 @@
 -- the append-only `cve_findings`, because all three of its conditions hold: cve_scans is
 -- append-only, the rows are ordered ASC by a time attribute (event_time, which carries
 -- cve_scans' watermark), and mini-batch is off. Insert-only has a price: Flink writes each
--- first report only once the watermark passes its event_time, when a report at least 5 s
--- later arrives, about 10 s at 12 reports a minute. The outer SELECT names the nine columns,
+-- first report only once the watermark passes its event_time, when a report with a later
+-- event_time arrives, about 5 s at 12 reports a minute. The outer SELECT names the nine columns,
 -- which leaves `rn` out.
 -- It remembers every finding it has seen, for as long as it runs (no state time-to-live). The
 -- findings are few, and a forgotten one would let its next report through as a new finding.

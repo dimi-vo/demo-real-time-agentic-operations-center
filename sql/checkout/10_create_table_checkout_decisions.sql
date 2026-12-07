@@ -44,7 +44,7 @@
 -- `uv run evaluate` find every column in the value as before; a tombstone has no value, so
 -- only a reader that acts on one decodes the key.
 --
--- Otherwise the options of ticket_triage, 5 s watermark included. Read-uncommitted matters
+-- Otherwise the options of ticket_triage, 1 ms watermark included. Read-uncommitted matters
 -- here too: a committed reader would see each decision up to a minute late (D-063), and the
 -- wall, which reads a record's Kafka timestamp as the moment the responder's run ended, would
 -- draw it that much later. Delete cleanup (not compaction) with 24h stays, as on
@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS `checkout_decisions` (
   `reason` STRING COMMENT 'The agent explanation, one or two sentences',
   `agent_input` STRING COMMENT 'The JSON object the agent was given, as the INSERT passed it to AI_RUN_AGENT',
   `raw_response` STRING COMMENT 'The full agent answer, kept for debugging when parsing returns null',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND,
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND,
   PRIMARY KEY (`event_time`, `ticket_id`) NOT ENFORCED
 )
 DISTRIBUTED BY (`event_time`, `ticket_id`) INTO 1 BUCKETS

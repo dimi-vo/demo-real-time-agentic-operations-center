@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS `cve_scans` (
   `fixed_version` STRING COMMENT 'The first version without the vulnerability',
   `cvss_score` DOUBLE COMMENT 'CVSS score, 0.0 to 10.0 with one decimal; critical at 9.0 or more',
   `finding` STRING COMMENT 'What the scanner said: where the package sits and whether the vulnerable code is used',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
 WITH (

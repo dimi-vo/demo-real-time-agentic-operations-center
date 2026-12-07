@@ -513,7 +513,7 @@ def test_lab_6_1_opens_section_6_and_says_why_it_deduplicates():
     for point in (
         "(repository, cve_id, package), never cve_id alone",  # the key (spec decision 19)
         "insert-only",
-        "about 10 s",  # the watermark wait (spec decision 15)
+        "about 5 s",  # the watermark wait (spec decision 15; 1 ms since D-108)
         "no state time-to-live",
         "Run the two statements in order, one at a time",
         "`uv run reset`, then both statements again",  # the plain reset: --use-case deletes none (D-090)

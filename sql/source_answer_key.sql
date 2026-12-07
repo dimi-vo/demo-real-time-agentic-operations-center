@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS `answer_key` (
   `started_at` TIMESTAMP(3) COMMENT 'Incidents: when degradation began (for a bad deploy, the same tick as the deploy); tickets and findings: their event_time',
   `deadline` TIMESTAMP(3) COMMENT 'Incidents only: started_at plus the incident cap (35 s), fixed even if an agent ends it early; NULL otherwise',
   `ended_at` TIMESTAMP(3) COMMENT 'NULL on the first record of an anomaly; set on the end record of an incident',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
 WITH (

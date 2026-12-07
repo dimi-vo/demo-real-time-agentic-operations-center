@@ -26,7 +26,7 @@
 -- which no agent reads. A ticket here twice means a lane's filter leaks, so both classifiers judged
 -- it, or an INSERT ran twice.
 --
--- The same options as support_tickets, 5 s watermark included. Read-uncommitted matters here:
+-- The same options as support_tickets, 1 ms watermark included. Read-uncommitted matters here:
 -- Flink commits its sink transactions about once a minute, so a committed reader of this
 -- table would see each verdict up to a minute late, and the router, and the responder after
 -- it, would wait that long (D-063). Delete cleanup (not compaction) with 24h is what lets
@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS `ticket_verdicts` (
   `severity` STRING COMMENT 'The classifier verdict: HIGH or LOW; anything else, null included, is an invalid verdict, which lab 5.2 routes to ticket_triage',
   `reason` STRING COMMENT 'The classifier explanation, one or two sentences; lab 5.3 passes it to the responder',
   `raw_response` STRING COMMENT 'The full classifier answer, kept for debugging when parsing returns null',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
 WITH (
@@ -351,7 +351,7 @@ FROM (
 -- passes on to the responder; raw_response, the full answer. Nothing here says what the ticket
 -- really is: a truly HIGH one is in answer_key (D-076), which no agent reads.
 --
--- The same options as ticket_verdicts, 5 s watermark included. Read-uncommitted matters here
+-- The same options as ticket_verdicts, 1 ms watermark included. Read-uncommitted matters here
 -- too: a committed reader would see each verdict up to a minute late, and the responder would
 -- wait that long (D-063). Delete cleanup (not compaction) with 24h is what lets
 -- `uv run reset` and `uv run reset-all` empty the topic with delete-records. One bucket keeps
@@ -369,7 +369,7 @@ CREATE TABLE IF NOT EXISTS `ticket_triage` (
   `severity` STRING COMMENT 'The classifier verdict: HIGH, or an invalid verdict (anything but HIGH or LOW, null included); lab 5.2 routes LOW to ticket_backlog',
   `reason` STRING COMMENT 'The classifier explanation, one or two sentences; lab 5.3 passes it to the responder',
   `raw_response` STRING COMMENT 'The full classifier answer, kept for debugging when parsing returns null',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
 WITH (
@@ -401,7 +401,7 @@ WITH (
 -- truly HIGH one is in answer_key (D-076), so a truly HIGH ticket in this table is an outage a
 -- classifier missed.
 --
--- The same options as ticket_verdicts, 5 s watermark included. Read-uncommitted, as on every
+-- The same options as ticket_verdicts, 1 ms watermark included. Read-uncommitted, as on every
 -- ticket table, so a reader sees each verdict without waiting about a minute for a Flink commit
 -- (D-063). Delete cleanup (not compaction) with 24h is what lets `uv run reset` and
 -- `uv run reset-all` empty the topic with delete-records. One bucket keeps the order. IF NOT
@@ -418,7 +418,7 @@ CREATE TABLE IF NOT EXISTS `ticket_backlog` (
   `severity` STRING NOT NULL COMMENT 'The classifier verdict: always LOW, since lab 5.2 routes only the LOW verdicts here',
   `reason` STRING COMMENT 'The classifier explanation, one or two sentences',
   `raw_response` STRING COMMENT 'The full classifier answer, kept for debugging when parsing returns null',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
 WITH (
@@ -598,7 +598,7 @@ WITH (
 -- `uv run evaluate` find every column in the value as before; a tombstone has no value, so
 -- only a reader that acts on one decodes the key.
 --
--- Otherwise the options of ticket_triage, 5 s watermark included. Read-uncommitted matters
+-- Otherwise the options of ticket_triage, 1 ms watermark included. Read-uncommitted matters
 -- here too: a committed reader would see each decision up to a minute late (D-063), and the
 -- wall, which reads a record's Kafka timestamp as the moment the responder's run ended, would
 -- draw it that much later. Delete cleanup (not compaction) with 24h stays, as on
@@ -618,7 +618,7 @@ CREATE TABLE IF NOT EXISTS `checkout_decisions` (
   `reason` STRING COMMENT 'The agent explanation, one or two sentences',
   `agent_input` STRING COMMENT 'The JSON object the agent was given, as the INSERT passed it to AI_RUN_AGENT',
   `raw_response` STRING COMMENT 'The full agent answer, kept for debugging when parsing returns null',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND,
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND,
   PRIMARY KEY (`event_time`, `ticket_id`) NOT ENFORCED
 )
 DISTRIBUTED BY (`event_time`, `ticket_id`) INTO 1 BUCKETS
@@ -737,7 +737,7 @@ FROM (
 -- times. Lab 6.1's second statement reads it and copies the critical findings into
 -- critical_cves. (D-050, D-088)
 --
--- The same nine columns and options as cve_scans and critical_cves, 5 s watermark included,
+-- The same nine columns and options as cve_scans and critical_cves, 1 ms watermark included,
 -- so a finding moves as it came in and the filter after it is a plain WHERE on cvss_score.
 -- Append-only works because Confluent Cloud runs a keep-the-first deduplication on a time
 -- attribute insert-only, so lab 6.1 writes no retraction. Two rows with the same repository,
@@ -762,7 +762,7 @@ CREATE TABLE IF NOT EXISTS `cve_findings` (
   `fixed_version` STRING COMMENT 'The first version without the vulnerability',
   `cvss_score` DOUBLE COMMENT 'CVSS score, 0.0 to 10.0 with one decimal; critical at 9.0 or more, which lab 6.1 copies to critical_cves',
   `finding` STRING COMMENT 'What the scanner said: where the package sits and whether the vulnerable code is used',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
 WITH (
@@ -797,8 +797,8 @@ WITH (
 -- the append-only `cve_findings`, because all three of its conditions hold: cve_scans is
 -- append-only, the rows are ordered ASC by a time attribute (event_time, which carries
 -- cve_scans' watermark), and mini-batch is off. Insert-only has a price: Flink writes each
--- first report only once the watermark passes its event_time, when a report at least 5 s
--- later arrives, about 10 s at 12 reports a minute. The outer SELECT names the nine columns,
+-- first report only once the watermark passes its event_time, when a report with a later
+-- event_time arrives, about 5 s at 12 reports a minute. The outer SELECT names the nine columns,
 -- which leaves `rn` out.
 -- It remembers every finding it has seen, for as long as it runs (no state time-to-live). The
 -- findings are few, and a forgotten one would let its next report through as a new finding.
@@ -837,7 +837,7 @@ WHERE `rn` = 1;
 -- statement keeps each finding once, column for column. Lab 6.4 reads it: the security agent
 -- gets one call per critical finding. ops-wall reads it too. (D-050, D-070, D-088)
 --
--- The same nine columns and options as cve_scans and cve_findings, 5 s watermark included, so
+-- The same nine columns and options as cve_scans and cve_findings, 1 ms watermark included, so
 -- the filter is a plain WHERE on cvss_score and nothing else changes on the way. A finding
 -- scored under 9.0 in here is a filter leak. A critical score is not always a real risk: the
 -- finding sentence says where the package sits, and the security agent decides from that.
@@ -859,7 +859,7 @@ CREATE TABLE IF NOT EXISTS `critical_cves` (
   `fixed_version` STRING COMMENT 'The first version without the vulnerability',
   `cvss_score` DOUBLE COMMENT 'CVSS score, always 9.0 or more: lab 6.1 copies only the critical findings, so a lower score here is a filter leak',
   `finding` STRING COMMENT 'What the scanner said: where the package sits and whether the vulnerable code is used',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
 WITH (
@@ -1086,7 +1086,7 @@ WITH (
 -- Real-Time Context Engine find every column in the value as before; a tombstone has no
 -- value, so only a reader that acts on one decodes the key.
 --
--- Otherwise the options of critical_cves, 5 s watermark included. Read-uncommitted matters
+-- Otherwise the options of critical_cves, 1 ms watermark included. Read-uncommitted matters
 -- here too: a committed reader would see each decision up to a minute late (D-063), and the
 -- wall would draw it that much later. Delete cleanup (not compaction) with 24h stays, as on
 -- service_deployments: the upsert comes from the changelog mode and the key, not from
@@ -1110,7 +1110,7 @@ CREATE TABLE IF NOT EXISTS `code_security_decisions` (
   `patch_finished_at` TIMESTAMP(3) COMMENT 'When the patch agent finished, from its reply; null unless parsed',
   `agent_input` STRING COMMENT 'The JSON object the agent was given, as the INSERT passed it to AI_RUN_AGENT',
   `raw_response` STRING COMMENT 'The full agent answer, kept for debugging when parsing returns null',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND,
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND,
   PRIMARY KEY (`event_time`, `finding_id`) NOT ENFORCED
 )
 DISTRIBUTED BY (`event_time`, `finding_id`) INTO 1 BUCKETS
@@ -1946,7 +1946,7 @@ CREATE TABLE IF NOT EXISTS `answer_key` (
   `started_at` TIMESTAMP(3) COMMENT 'Incidents: when degradation began (for a bad deploy, the same tick as the deploy); tickets and findings: their event_time',
   `deadline` TIMESTAMP(3) COMMENT 'Incidents only: started_at plus the incident cap (35 s), fixed even if an agent ends it early; NULL otherwise',
   `ended_at` TIMESTAMP(3) COMMENT 'NULL on the first record of an anomaly; set on the end record of an incident',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
 WITH (
@@ -2002,7 +2002,7 @@ CREATE TABLE IF NOT EXISTS `cve_scans` (
   `fixed_version` STRING COMMENT 'The first version without the vulnerability',
   `cvss_score` DOUBLE COMMENT 'CVSS score, 0.0 to 10.0 with one decimal; critical at 9.0 or more',
   `finding` STRING COMMENT 'What the scanner said: where the package sits and whether the vulnerable code is used',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
 WITH (
@@ -2033,7 +2033,8 @@ WITH (
 -- the heartbeat stamps every service with the same tick, and a row stamped at the
 -- watermark itself would be late), so the heartbeat on a window's end tick lets that
 -- window close at once. A longer delay makes every window wait for the next heartbeat:
--- with 5 s, detection waited 5 s more (D-064). The Kafka message key is Avro-encoded against the registered
+-- with 5 s, detection waited 5 s more (D-064). Since D-108 every other event_time table trails
+-- by 1 ms too. The Kafka message key is Avro-encoded against the registered
 -- service_deployments-key subject, mirroring the reference race_standings.
 --
 -- DELETE RETENTION, NOT COMPACTION (DECISIONS.md D-006): the temporal join and the
@@ -2088,8 +2089,8 @@ WITH (
 -- the raw service name string (no registered key schema), mirroring the reference
 -- car_telemetry.
 --
--- The watermark trails event_time by 1 s: one producer writes the topic's one partition
--- in order, so no sample arrives late, and the tick at a window's end carries the
+-- The watermark trails event_time by 1 ms (D-108): one producer writes the topic's one
+-- partition in order, so no sample arrives late, and the tick at a window's end carries the
 -- watermark past it. With service_deployments' watermark, a window closes on that tick:
 -- detection waits for the window and nothing more (D-064).
 --
@@ -2102,7 +2103,7 @@ CREATE TABLE IF NOT EXISTS `service_metrics` (
   `traffic_count` INT COMMENT 'Requests served in that second',
   `latency_ms` DOUBLE COMMENT 'Mean latency of the requests in that second, in milliseconds; set even when traffic_count is 0',
   `error_count` INT COMMENT 'Failed requests in that second',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '1' SECOND
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
 WITH (
@@ -2150,7 +2151,7 @@ CREATE TABLE IF NOT EXISTS `support_tickets` (
   `priority` STRING COMMENT 'P1, P2 or P3, as the reporter set it',
   `subject` STRING COMMENT 'The ticket subject line',
   `description` STRING COMMENT 'The ticket text: one to three sentences in English',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
 WITH (
@@ -2188,8 +2189,8 @@ WITH (
 -- service_error_rate does since D-099. There is no Kafka message key: a log line has no field
 -- to key on, so the generator produces each record with no key (opsgen/kafka_io.py).
 --
--- The watermark trails event_time by 1 s, as service_metrics' does: one producer writes the
--- topic's one partition in order, so no line arrives late, and the tick at a window's end
+-- The watermark trails event_time by 1 ms, as service_metrics' does: one producer writes
+-- the topic's one partition in order, so no line arrives late, and the tick at a window's end
 -- carries the watermark past it, so lab 4.3's 10-second TUMBLE over this table (the log-windows
 -- INSERT) closes on that tick.
 --
@@ -2199,7 +2200,7 @@ WITH (
 CREATE TABLE IF NOT EXISTS `web_gateway_logs` (
   `event_time` TIMESTAMP(3) COMMENT 'When web-gateway emitted this log line (inside the second it describes); also the Kafka record timestamp',
   `message` STRING COMMENT 'The raw log line, its level in the text: INFO for a 2xx/3xx request, ERROR with an exception from the gateway code during a bad release',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '1' SECOND
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
 WITH (

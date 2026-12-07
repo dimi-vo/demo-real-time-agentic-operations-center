@@ -15,7 +15,7 @@
 -- truly HIGH one is in answer_key (D-076), so a truly HIGH ticket in this table is an outage a
 -- classifier missed.
 --
--- The same options as ticket_verdicts, 5 s watermark included. Read-uncommitted, as on every
+-- The same options as ticket_verdicts, 1 ms watermark included. Read-uncommitted, as on every
 -- ticket table, so a reader sees each verdict without waiting about a minute for a Flink commit
 -- (D-063). Delete cleanup (not compaction) with 24h is what lets `uv run reset` and
 -- `uv run reset-all` empty the topic with delete-records. One bucket keeps the order. IF NOT
@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS `ticket_backlog` (
   `severity` STRING NOT NULL COMMENT 'The classifier verdict: always LOW, since lab 5.2 routes only the LOW verdicts here',
   `reason` STRING COMMENT 'The classifier explanation, one or two sentences',
   `raw_response` STRING COMMENT 'The full classifier answer, kept for debugging when parsing returns null',
-  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '5' SECOND
+  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND
 )
 DISTRIBUTED INTO 1 BUCKETS
 WITH (

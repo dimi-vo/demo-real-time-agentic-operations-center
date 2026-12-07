@@ -131,11 +131,20 @@
         <div class="prose">
           <p><code>service_metrics</code> holds a sample a second for each of web-gateway and payments.
             <code>web_gateway_logs</code> holds web-gateway's own log lines, two a second, the level in the text.
-            <code>service_deployments</code> holds each service's live version and the one before it.
+            <code>service_deployments</code> holds each service's live version, the one before it, and
+            <code>last_change</code>: what put that version there, <code>DEPLOY</code> for a release or
+            <code>ROLLBACK</code> for a rollback.
             <code>web_gateway_decisions</code> is created for you and starts empty. The INSERT that writes it fills
             <code>window_end</code> with the end of the 10-second window the decision is about, <code>action</code>,
             <code>target</code> and <code>reason</code> from the agent's answer, <code>agent_input</code> with what
             the agent was given, and <code>raw_response</code> with what it answered.</p>
+          <p><strong>Keep track of the last change.</strong> Nothing remembers your agent's answers. Each call
+            starts fresh, so the agent that said <code>ROLLBACK</code> a window ago doesn't know it did. The platform
+            records it instead: when it carries out a rollback, yours or on-call's, it writes a new
+            <code>service_deployments</code> row whose <code>last_change</code> is <code>ROLLBACK</code>. Give your
+            agent each breach's <code>last_change</code> and <code>previous_version</code> as they were at the end of
+            its window. Without them, the window your rollback lands in looks like a fresh bad release. The
+            <a href="hints.html#h-window-state">hints page</a> shows how to take a state at the end of a window.</p>
         </div>
         <ul class="legend" aria-label="Legend">
           <li class="prog">Used to calculate progress</li>
@@ -152,7 +161,7 @@
               <span class="l">  `traffic_count` INT <span class="cmt">COMMENT 'Requests served in that second'</span>,</span>
               <span class="l">  `latency_ms` DOUBLE <span class="cmt">COMMENT 'Mean latency of the requests in that second, in milliseconds; set even when traffic_count is 0'</span>,</span>
               <span class="l">  `error_count` INT <span class="cmt">COMMENT 'Failed requests in that second'</span>,</span>
-              <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '1' SECOND</span>
+              <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND</span>
               <span class="l">)</span>
               <span class="l">DISTRIBUTED INTO 1 BUCKETS</span>
               <span class="l">WITH (</span>
@@ -171,7 +180,7 @@
               <span class="l">CREATE TABLE IF NOT EXISTS `web_gateway_logs` (</span>
               <span class="l">  `event_time` TIMESTAMP(3) <span class="cmt">COMMENT 'When web-gateway emitted this log line (inside the second it describes); also the Kafka record timestamp'</span>,</span>
               <span class="l">  `message` STRING <span class="cmt">COMMENT 'The raw log line, its level in the text: INFO for a 2xx/3xx request, ERROR with an exception from the gateway code during a bad release'</span>,</span>
-              <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '1' SECOND</span>
+              <span class="l">  WATERMARK FOR `event_time` AS `event_time` - INTERVAL '0.001' SECOND</span>
               <span class="l">)</span>
               <span class="l">DISTRIBUTED INTO 1 BUCKETS</span>
               <span class="l">WITH (</span>
@@ -351,7 +360,8 @@
               breach.</li>
             <li><strong>The window your rollback lands in.</strong> Your <code>ROLLBACK</code> lands late in the next
               window, so that window still breaches. → <strong>No second <code>ROLLBACK</code>.</strong> Its last
-              change is your rollback, and undoing it brings the bad release back.</li>
+              change, in <code>service_deployments</code>, is your rollback, and undoing it brings the bad release
+              back.</li>
             <li><strong>Nothing to return to.</strong> web-gateway breaches while it still runs the version it
               started with. → <strong>A row: <code>OBSERVE</code>.</strong> There's no version before it.</li>
             <li><strong>The agent's call fails.</strong> On a bad release's first window, the call fails and the
@@ -371,8 +381,9 @@
                 failed requests and latency.</li>
               <li><code>web_gateway_logs</code>: web-gateway's own log lines, two a second, each one raw text with
                 its level in it, <code>INFO</code> or <code>ERROR</code>.</li>
-              <li><code>service_deployments</code>: each service's live version and the one before it, updated on
-                every release and rollback, and sent again unchanged every few seconds.</li>
+              <li><code>service_deployments</code>: each service's live version, the one before it and its last
+                change, <code>DEPLOY</code> or <code>ROLLBACK</code>. Updated on every release and rollback, yours
+                included, and sent again unchanged every few seconds.</li>
               <li><code>web_gateway_decisions</code>: created for you, empty until you write to it.</li>
               <li><code>llm_textgen_model</code>: the model your agents use, in <code>USING MODEL</code>. There's
                 no model to create.</li>
