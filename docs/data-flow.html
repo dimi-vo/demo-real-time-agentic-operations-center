@@ -39,6 +39,11 @@ svg { width: 100vw; height: 100vh; display: block; }
 .edge { fill: none; stroke: var(--edge); stroke-width: 1.25; }
 .edge.loop { stroke: var(--amber); }
 .edge.a2a { stroke: var(--external); }
+.edge.rtce { stroke: var(--external); stroke-dasharray: 6 4; }
+.lg-agent { fill: var(--surface); stroke: var(--external); stroke-width: 1.25; }
+.t-rtce { font-weight: 600; fill: var(--text-soft); }
+/* The LangGraph view (D-114): its drawing, or the plain patch agent's. */
+svg:not([data-lg]) .lg-on, svg[data-lg] .lg-off { display: none; }
 text { font-family: var(--sans); }
 .t-name { font-family: var(--mono); font-size: 13px; font-weight: 500; fill: var(--text); }
 .t-act { font-family: var(--mono); font-size: 10px; fill: var(--text-2); }
@@ -55,6 +60,7 @@ text { font-family: var(--sans); }
 /* The focus row (D-106), in the wall's segmented-control look (its Dark | Light). */
 .focus { display: flex; align-items: center; gap: 10px; height: 30px; font-family: var(--sans); }
 .focus-label { font-size: 12px; color: var(--text-2); }
+.focus-gap { margin-left: 14px; }
 .focus-choice { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .focus-choice button { display: inline-flex; align-items: center; gap: 7px; font: inherit; font-size: 12.5px;
   font-weight: 500; color: var(--text-2); background: none; border: 0; padding: 4px 11px; cursor: pointer; }
@@ -63,15 +69,12 @@ text { font-family: var(--sans); }
   color: var(--text); background: var(--raised); }
 .focus-choice button:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .focus-choice .sw { width: 8px; height: 8px; border-radius: 2px; flex: none; }
-/* A focus on one use case hides every element tagged for none but the others. */
-svg[data-focus="wg"] [data-uc]:not([data-uc~="wg"]) { display: none; }
-svg[data-focus="pay"] [data-uc]:not([data-uc~="pay"]) { display: none; }
-svg[data-focus="chk"] [data-uc]:not([data-uc~="chk"]) { display: none; }
-svg[data-focus="sec"] [data-uc]:not([data-uc~="sec"]) { display: none; }
+/* The focus (D-115) marks every element tagged for none of the picked use cases. */
+[data-off] { display: none; }
 </style>
 </head>
 <body>
-<svg viewBox="0 0 2240 1214" preserveAspectRatio="xMidYMid meet" role="figure"
+<svg viewBox="0 0 2240 1331" preserveAspectRatio="xMidYMid meet" role="figure"
   aria-label="Data flow of the workshop: ops-sim's topics through Flink and the agents, by use case">
 
 <defs>
@@ -110,11 +113,21 @@ svg[data-focus="sec"] [data-uc]:not([data-uc~="sec"]) { display: none; }
 <rect x="196" y="622" width="8" height="8" rx="2" style="fill:var(--uc-chk)"/>
 <text x="210" y="630.5"><tspan class="t-uc">checkout</tspan><tspan class="t-ucsub"> · support tickets</tspan></text>
 </g>
+<g class="lg-off">
 <g data-uc="sec">
 <path d="M190,821L1854,821Q1868,821 1868,835L1868,919Q1868,933 1854,933L1181.0,933Q1167.0,933 1167.0,947L1167.0,1120Q1167.0,1134 1153.0,1134L869.0,1134Q855.0,1134 855.0,1120L855.0,947Q855.0,933 841.0,933L190,933Q176,933 176,919L176,835Q176,821 190,821Z" style="fill:var(--uc-sec);stroke:var(--uc-sec)" fill-opacity="0.035" stroke-width="1.25" stroke-dasharray="7 5"/>
 <rect x="190" y="811" width="283" height="20" rx="4" style="fill:var(--surface)"/>
 <rect x="196" y="817" width="8" height="8" rx="2" style="fill:var(--uc-sec)"/>
 <text x="210" y="825.5"><tspan class="t-uc">Code security incidents</tspan><tspan class="t-ucsub"> · critical CVEs</tspan></text>
+</g>
+</g>
+<g class="lg-on">
+<g data-uc="sec">
+<path d="M190,821L1854,821Q1868,821 1868,835L1868,919Q1868,933 1854,933L1405,933Q1391,933 1391,947L1391,1237Q1391,1251 1377,1251L645,1251Q631,1251 631,1237L631,947Q631,933 617,933L190,933Q176,933 176,919L176,835Q176,821 190,821Z" style="fill:var(--uc-sec);stroke:var(--uc-sec)" fill-opacity="0.035" stroke-width="1.25" stroke-dasharray="7 5"/>
+<rect x="190" y="811" width="283" height="20" rx="4" style="fill:var(--surface)"/>
+<rect x="196" y="817" width="8" height="8" rx="2" style="fill:var(--uc-sec)"/>
+<text x="210" y="825.5"><tspan class="t-uc">Code security incidents</tspan><tspan class="t-ucsub"> · critical CVEs</tspan></text>
+</g>
 </g>
 <rect x="176" y="955" width="264" height="70" rx="8" fill="none" style="stroke:var(--line)"/>
 <rect x="186" y="946" width="228" height="18" style="fill:var(--surface)"/>
@@ -190,8 +203,26 @@ svg[data-focus="sec"] [data-uc]:not([data-uc~="sec"]) { display: none; }
 <path class="edge" d="M691,877L726,877" marker-end="url(#arrow)"/>
 <path class="edge" d="M862,877L906,877" marker-end="url(#arrow)"/>
 <path class="edge" d="M1116,877L1652,877" marker-end="url(#arrow)"/>
+<g class="lg-off">
 <path class="edge a2a" d="M1011.0,904L1011.0,1060" marker-start="url(#arrow-ext-start)" marker-end="url(#arrow-ext)"/>
 <text class="t-cap" x="1021.0" y="986.0">A2A</text>
+</g>
+<g class="lg-on">
+<path class="edge a2a" d="M1011.0,904L1011.0,1085" marker-start="url(#arrow-ext-start)" marker-end="url(#arrow-ext)"/>
+<text class="t-cap" x="1021.0" y="997.5">A2A</text>
+</g>
+<g class="lg-on">
+<path class="edge a2a" d="M961.0,1135L961.0,1145.0Q961.0,1153.0 953.0,1153.0L779.0,1153.0Q771.0,1153.0 771.0,1161.0L771.0,1171" marker-start="url(#arrow-ext-start)" marker-end="url(#arrow-ext)"/>
+<path class="edge a2a" d="M1011.0,1135L1011.0,1153.0Q1011.0,1153.0 1011.0,1153.0L1011.0,1153.0Q1011.0,1153.0 1011.0,1153.0L1011.0,1171" marker-start="url(#arrow-ext-start)" marker-end="url(#arrow-ext)"/>
+<path class="edge a2a" d="M1061.0,1135L1061.0,1145.0Q1061.0,1153.0 1069.0,1153.0L1243.0,1153.0Q1251.0,1153.0 1251.0,1161.0L1251.0,1171" marker-start="url(#arrow-ext-start)" marker-end="url(#arrow-ext)"/>
+<g data-uc="wg">
+<path class="edge rtce" d="M651,1153.0L159,1153.0Q149,1153.0 149,1143.0L149,260Q149,250 159,250L282.0,250Q292.0,250 292.0,240L292.0,216" marker-end="url(#arrow-ext)"/>
+<g><title>The LangGraph deployment's agents read web_gateway_logs through the Real-Time Context Engine, which serves the topic over MCP.</title>
+<text class="t-cap t-rtce" x="308.0" y="1145.0" text-anchor="middle">Real-Time Context Engine · MCP</text>
+<text class="t-cap" x="308.0" y="1171.0" text-anchor="middle">reads the latest log lines</text>
+</g>
+</g>
+</g>
 </g>
 <g data-uc="wg">
 <path class="edge" d="M1840,286L1870,286Q1880,286 1880,296L1880,588Q1880,598 1890,598L1912,598" marker-end="url(#arrow)"/>
@@ -205,7 +236,12 @@ svg[data-focus="sec"] [data-uc]:not([data-uc~="sec"]) { display: none; }
 <g data-uc="sec">
 <path class="edge" d="M1840,877L1870,877Q1880,877 1880,867L1880,608Q1880,598 1890,598L1912,598" marker-end="url(#arrow)"/>
 </g>
+<g class="lg-off">
 <path class="edge" d="M388.0,993L550,993Q560,993 560,1003L560,1144Q560,1154 570,1154L1920,1154Q1930,1154 1930,1144L1930,616" marker-end="url(#arrow)"/>
+</g>
+<g class="lg-on">
+<path class="edge" d="M388.0,993L550,993Q560,993 560,1003L560,1261Q560,1271 570,1271L1920,1271Q1930,1271 1930,1261L1930,616" marker-end="url(#arrow)"/>
+</g>
 <path class="edge" d="M1948,598L1990,598" marker-end="url(#arrow)"/>
 <path class="edge" d="M308.0,1025L308.0,1060" marker-end="url(#arrow)"/>
 <g data-uc="wg">
@@ -453,11 +489,47 @@ svg[data-focus="sec"] [data-uc]:not([data-uc~="sec"]) { display: none; }
 <rect x="2000" y="571.0" width="37.0" height="14" rx="7" style="fill:var(--surface);stroke:var(--hover)" stroke-width="1"/><text class="t-tag" x="2005" y="581.0">topic</text>
 </g>
 <g data-uc="sec">
+<g class="lg-off">
 <g><title>patch agent: External agent (uv run patch-agent), outside Confluent Cloud, called by the security agent over A2A.</title>
 <rect class="external" x="881.0" y="1060.0" width="260" height="54" rx="10"/>
 <text class="t-name" x="1011.0" y="1086" text-anchor="middle">patch agent</text>
 <text class="t-act" x="1011.0" y="1102" text-anchor="middle">patches the CVE, replies with the commit</text>
 <rect x="891.0" y="1053.0" width="118.0" height="14" rx="7" style="fill:var(--surface);stroke:var(--external)" stroke-width="1"/><text class="t-tag" x="896.0" y="1063.0">external agent · A2A</text>
+</g>
+</g>
+</g>
+<g data-uc="sec">
+<g class="lg-on">
+<g><title>LangGraph deployment: the patch agent and the agents it hands off to, deployed together, outside Confluent Cloud. Its agents read web_gateway_logs through the Real-Time Context Engine (MCP).</title>
+<rect class="external" x="651" y="1060" width="720" height="179" rx="14"/>
+<rect x="661" y="1050" width="210" height="20" rx="4" style="fill:var(--surface)"/>
+<rect x="667" y="1056" width="8" height="8" rx="2" style="fill:var(--external)"/>
+<text x="681" y="1064.5"><tspan class="t-uc">LangGraph</tspan><tspan class="t-ucsub"> · a graph of agents</tspan></text>
+</g>
+<g><title>patch agent: the supervisor of the LangGraph graph (uv run patch-agent), the agent the security agent calls over A2A. Hands the patch to the other agents, and replies with the commit.</title>
+<rect class="lg-agent" x="881.0" y="1085.0" width="260" height="50" rx="9"/>
+<text class="t-name" x="1011.0" y="1109" text-anchor="middle">patch agent</text>
+<text class="t-act" x="1011.0" y="1124" text-anchor="middle">supervisor · replies with the commit</text>
+<rect x="891.0" y="1078.0" width="96.4" height="14" rx="7" style="fill:var(--surface);stroke:var(--external)" stroke-width="1"/><text class="t-tag" x="896.0" y="1088.0">supervisor · A2A</text>
+</g>
+<g><title>dependency agent: an agent in the LangGraph deployment: bumps the vulnerable package to a fixed version.</title>
+<rect class="lg-agent" x="671.0" y="1171.0" width="200" height="50" rx="9"/>
+<text class="t-name" x="771.0" y="1195" text-anchor="middle">dependency agent</text>
+<text class="t-act" x="771.0" y="1210" text-anchor="middle">bumps the package</text>
+<rect x="681.0" y="1164.0" width="37.0" height="14" rx="7" style="fill:var(--surface);stroke:var(--external)" stroke-width="1"/><text class="t-tag" x="686.0" y="1174.0">agent</text>
+</g>
+<g><title>test agent: an agent in the LangGraph deployment: runs the repository&#x27;s tests against the bump.</title>
+<rect class="lg-agent" x="911.0" y="1171.0" width="200" height="50" rx="9"/>
+<text class="t-name" x="1011.0" y="1195" text-anchor="middle">test agent</text>
+<text class="t-act" x="1011.0" y="1210" text-anchor="middle">runs the tests</text>
+<rect x="921.0" y="1164.0" width="37.0" height="14" rx="7" style="fill:var(--surface);stroke:var(--external)" stroke-width="1"/><text class="t-tag" x="926.0" y="1174.0">agent</text>
+</g>
+<g><title>review agent: an agent in the LangGraph deployment: reviews the change before the supervisor commits it.</title>
+<rect class="lg-agent" x="1151.0" y="1171.0" width="200" height="50" rx="9"/>
+<text class="t-name" x="1251.0" y="1195" text-anchor="middle">review agent</text>
+<text class="t-act" x="1251.0" y="1210" text-anchor="middle">reviews the diff</text>
+<rect x="1161.0" y="1164.0" width="37.0" height="14" rx="7" style="fill:var(--surface);stroke:var(--external)" stroke-width="1"/><text class="t-tag" x="1166.0" y="1174.0">agent</text>
+</g>
 </g>
 </g>
 <g><title>ops wall · evaluate: The ops wall shows every topic live, and progress in its score table; evaluate scores the agents&#x27; answers against answer_key.</title>
@@ -469,7 +541,7 @@ svg[data-focus="sec"] [data-uc]:not([data-uc~="sec"]) { display: none; }
 </g>
 <text class="t-h1" x="24" y="46">R-Taco · data flow</text>
 <text class="t-sub" x="24" y="70">From ops-sim's streams through Flink and the agents, and back.</text>
-<foreignObject x="24" y="86" width="900" height="30"><div xmlns="http://www.w3.org/1999/xhtml" class="focus"><span class="focus-label" id="focus-label">Focus</span><span class="focus-choice" role="group" aria-labelledby="focus-label"><button type="button" data-focus-choice="all" aria-pressed="true">All</button><button type="button" data-focus-choice="wg" aria-pressed="false"><span class="sw" style="background:var(--uc-wg)"></span>web-gateway</button><button type="button" data-focus-choice="pay" aria-pressed="false"><span class="sw" style="background:var(--uc-pay)"></span>payments</button><button type="button" data-focus-choice="chk" aria-pressed="false"><span class="sw" style="background:var(--uc-chk)"></span>checkout</button><button type="button" data-focus-choice="sec" aria-pressed="false"><span class="sw" style="background:var(--uc-sec)"></span>Code security incidents</button></span></div></foreignObject>
+<foreignObject x="24" y="86" width="900" height="30"><div xmlns="http://www.w3.org/1999/xhtml" class="focus"><span class="focus-label" id="focus-label">Focus</span><span class="focus-choice" role="group" aria-labelledby="focus-label"><button type="button" data-focus-choice="all" aria-pressed="true">All</button><button type="button" data-focus-choice="wg" aria-pressed="false"><span class="sw" style="background:var(--uc-wg)"></span>web-gateway</button><button type="button" data-focus-choice="pay" aria-pressed="false"><span class="sw" style="background:var(--uc-pay)"></span>payments</button><button type="button" data-focus-choice="chk" aria-pressed="false"><span class="sw" style="background:var(--uc-chk)"></span>checkout</button><button type="button" data-focus-choice="sec" aria-pressed="false"><span class="sw" style="background:var(--uc-sec)"></span>Code security incidents</button></span><span class="focus-label focus-gap" id="lg-label">Patch agent</span><span class="focus-choice" role="group" aria-labelledby="lg-label"><button type="button" data-lg-toggle aria-pressed="false"><span class="sw" style="background:var(--external)"></span>LangGraph</button></span></div></foreignObject>
 <g transform="translate(760,52)"><rect x="0" y="-10" width="32" height="20" rx="6" class="topic"/></g>
 <text class="t-legend" x="800" y="56.5">topic</text>
 <g transform="translate(852,52)"><rect x="0" y="-10" width="32" height="20" rx="6" class="agent"/></g>
@@ -490,14 +562,35 @@ svg[data-focus="sec"] [data-uc]:not([data-uc~="sec"]) { display: none; }
 <script>(() => {
   const svg = document.querySelector("svg");
   const buttons = document.querySelectorAll("[data-focus-choice]");
-  function focusOn(key) {
-    if (key === "all") delete svg.dataset.focus; else svg.dataset.focus = key;
-    for (const b of buttons) b.setAttribute("aria-pressed", String(b.dataset.focusChoice === key));
+  const picked = new Set();
+  function apply() {
+    for (const el of svg.querySelectorAll("[data-uc]")) {
+      const show = !picked.size || el.dataset.uc.split(" ").some(k => picked.has(k));
+      el.toggleAttribute("data-off", !show);
+    }
+    for (const b of buttons) {
+      const key = b.dataset.focusChoice;
+      b.setAttribute("aria-pressed", String(key === "all" ? !picked.size : picked.has(key)));
+    }
   }
   for (const b of buttons) {
-    const key = () => (b.getAttribute("aria-pressed") === "true" ? "all" : b.dataset.focusChoice);
-    b.addEventListener("click", () => focusOn(key()));
+    b.addEventListener("click", () => {
+      const key = b.dataset.focusChoice;
+      if (key === "all") picked.clear();
+      else if (picked.has(key)) picked.delete(key);
+      else picked.add(key);
+      apply();
+    });
   }
+})();</script>
+<script>(() => {
+  const svg = document.querySelector("svg");
+  const button = document.querySelector("[data-lg-toggle]");
+  button.addEventListener("click", () => {
+    const on = button.getAttribute("aria-pressed") !== "true";
+    if (on) svg.dataset.lg = ""; else delete svg.dataset.lg;
+    button.setAttribute("aria-pressed", String(on));
+  });
 })();</script>
 </body>
 </html>

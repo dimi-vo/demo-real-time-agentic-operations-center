@@ -11,6 +11,8 @@ the source of truth for `docs/data-flow.html`, the drawing, which
 | Neutral rounded box, name in mono, `topic` tag | A Kafka topic (a Flink table) on Confluent Cloud |
 | Amber rounded box, `agent` tag, actions underneath | A Streaming Agent on Confluent Cloud (`CREATE AGENT`), with the actions it can answer |
 | Purple dashed box, `external agent · A2A` tag | An agent outside Confluent Cloud, called over A2A |
+| Purple dashed container, `LangGraph` tab, solid purple boxes inside | With **LangGraph** pressed: the patch agent's LangGraph deployment, a graph of agents (D-114) |
+| Purple dashed edge | The Real-Time Context Engine: the LangGraph deployment reads a topic over MCP |
 | Grey outlined box, `app` tag | A process outside Confluent Cloud: ops-sim, the ops wall, `evaluate` |
 | ○ outline circle | A Flink statement that joins topics (and windows and detects, or counts, as its caption says) |
 | ◇ outline diamond | A Flink statement that filters one topic into another, or routes one topic into two by a column (out of its top and bottom corners, with what goes each way captioned on its right) |
@@ -20,9 +22,17 @@ the source of truth for `docs/data-flow.html`, the drawing, which
 | Faint solid frame | Confluent Cloud: everything inside it runs there |
 
 The drawing follows the wall's theme, dark or light (D-101, D-106). A row of buttons under its
-subtitle, **Focus: All · web-gateway · payments · checkout · Code security incidents**, shows one
-use case alone: what belongs only to the others is hidden. ops-sim, the ground truth, the score and
-the ops wall belong to every use case, so they stay.
+subtitle, **Focus: All · web-gateway · payments · checkout · Code security incidents**, picks the
+use cases shown: each use case's button toggles it, several at once, and what belongs to none of
+the picked ones is hidden (D-115). With none picked, or after **All**, every use case shows.
+ops-sim, the ground truth, the score and the ops wall belong to every use case, so they stay.
+
+A button after the focus row, **Patch agent: LangGraph**, opens the patch agent into its LangGraph
+deployment (D-114): the patch agent as the supervisor, the one the security agent still calls over
+A2A, handing off to a dependency agent, a test agent and a review agent, and a purple dashed edge,
+**Real-Time Context Engine · MCP**, from the deployment to `web_gateway_logs`. It shows only when both
+its ends do: under **All**, or with web-gateway and Code security incidents both picked. A second click closes it. The drawing grows 117 units while
+it shows.
 
 The ops wall reads every topic but `web_gateway_logs`, `web_gateway_log_windows`, `cve_findings`, `ticket_triage` and `ticket_backlog`, so it has no edges. `evaluate` scores the agents' outputs against
 `answer_key`.
@@ -193,6 +203,12 @@ ops-sim ─┤ │ service_deployments ┄┄ (band shared by web-gateway and pa
   of the P1 lane, so the checkout container is a plain rectangle.
 - The patch agent sits below the frame, under the security agent. The code security container
   dips through the frame's bottom edge to wrap it, passing beside the ground-truth strip.
+- With **LangGraph** pressed, the patch agent's box becomes the LangGraph deployment, under the
+  frame from below the A2A edge: the supervisor on top, its three agents in a row under it. The code
+  security container's dip widens to wrap it. The Real-Time Context Engine's edge leaves the
+  deployment's left side, runs under the ops wall (captioned there), up between the ops-sim bus and
+  the frame, and into `web_gateway_logs` from below.
+  `answer_key`'s bus runs 117 units lower, under the deployment.
 - ops wall · evaluate sits below the frame, under the ground-truth strip.
 - The score group sits bottom right, under `checkout_decisions`: the progress statement, then
   `progress` in the decision tables' column. `code_security_decisions` comes into the statement
