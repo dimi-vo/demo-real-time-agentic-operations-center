@@ -104,7 +104,7 @@ a { color: inherit; }
   background: var(--bg); border-bottom: 1px solid var(--hairline);
 }
 .top .logo { width: 28px; height: 28px; flex: none; }
-/* The heading, the wall's lockup (D-105): the name, R-TACO, set big, its hyphen amber; a rule; and
+/* The heading, the wall's lockup (D-105): the name, REAL-TACO, set big, its hyphen amber; a rule; and
    what it stands for as a two-line caption in spaced capitals, the initials brighter. */
 .top h1 { margin: 0; }
 .top h1 a { display: flex; align-items: center; gap: 12px; text-decoration: none; }

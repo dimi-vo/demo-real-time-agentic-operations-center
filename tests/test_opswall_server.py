@@ -60,7 +60,7 @@ def test_data_flow_serves_the_diagram_with_no_cache_on_the_presenters_wall():
     assert r.headers["content-type"].startswith("text/html")
     assert "no-store" in r.headers["cache-control"]
     assert r.text == DATA_FLOW.read_text(encoding="utf-8")
-    assert "R-Taco · data flow" in r.text
+    assert "Real-Taco · data flow" in r.text
 
 
 @pytest.mark.parametrize("demo", [False, True])
