@@ -39,8 +39,8 @@
   --dots: #171A1F;        /* the page's dot grid */
   --outage: #E76624;      /* the charts' real outages and breaches */
   --calm: #626A75;        /* ... and the rest */
-  --pill: #F5B544;        /* the header's Hints pill, the bright amber in both themes */
-  --on-pill: #15171B;
+  --pill: #F5B544;        /* the header's Hints link, the bright amber in both themes */
+  --on-pill: #15171B;     /* the text on a filled pill: a selected filter pill */
   /* A colour per use case, its header link and its hints filter pill; bright in both themes, as --pill */
   --uc-web-gateway: #8FB8FF;
   --uc-payments: #5AD08A;
@@ -116,22 +116,24 @@ a { color: inherit; }
   letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-3);
 }
 .top h1 .acro { color: var(--text); font-weight: 700; }
-/* The header's links, at the right: a pill per use case in its colour, then the Hints pill in amber,
-   as the wall's Exercises link. Every page shows all five, its own too, ringed. The pills keep their
-   bright colours in both themes, their text dark; a hover moves them toward the text colour. */
+/* The header's links, at the right: a pill per use case in its colour, then the Hints pill in amber.
+   Every page shows all five, its own too, ringed. A pill is a tint of its colour, its text the text
+   colour leaning toward it, so it reads in both themes; a hover deepens the tint. */
 .uc-web-gateway { --uc: var(--uc-web-gateway); }
 .uc-payments { --uc: var(--uc-payments); }
 .uc-checkout { --uc: var(--uc-checkout); }
 .uc-code-security { --uc: var(--uc-code-security); }
 .top .nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }
 .top .nav-link {
+  --c: var(--uc, var(--pill));
   padding: 4px 12px; border-radius: 999px;
   font-size: 13px; font-weight: 600; text-decoration: none;
-  color: var(--on-pill); background: var(--uc, var(--pill));
+  color: color-mix(in srgb, var(--c) 35%, var(--text));
+  background: color-mix(in srgb, var(--c) 18%, transparent);
 }
-.top .nav-link:hover { background: color-mix(in srgb, var(--uc, var(--pill)) 85%, var(--text)); }
-.top .nav-link:focus-visible { outline: 2px solid var(--uc, var(--pill)); outline-offset: 2px; }
-.top .nav-link[aria-current="page"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--uc, var(--pill)); }
+.top .nav-link:hover { background: color-mix(in srgb, var(--c) 30%, transparent); }
+.top .nav-link:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
+.top .nav-link[aria-current="page"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--c); }
 /* The theme's control, Dark | Light, as the wall's: the theme on show pressed. At the right, after the
    header's links. */
 .top .theme-choice { margin-left: auto; }
