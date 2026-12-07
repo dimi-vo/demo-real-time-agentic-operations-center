@@ -19,6 +19,11 @@ the source of truth for `docs/data-flow.html`, the drawing, which
 | Faint solid outline, label on its edge | A group that is not a use case: the ground truth, and the score |
 | Faint solid frame | Confluent Cloud: everything inside it runs there |
 
+The drawing follows the wall's theme, dark or light (D-101, D-106). A row of buttons under its
+subtitle, **Focus: All · web-gateway · payments · checkout · Code security incidents**, shows one
+use case alone: what belongs only to the others is hidden. ops-sim, the ground truth, the score and
+the ops wall belong to every use case, so they stay.
+
 The ops wall reads every topic but `web_gateway_logs`, `web_gateway_log_windows`, `cve_findings`, `ticket_triage` and `ticket_backlog`, so it has no edges. `evaluate` scores the agents' outputs against
 `answer_key`.
 

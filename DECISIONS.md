@@ -6976,3 +6976,28 @@ Operations", in Geist Mono capitals spaced 0.16 em, `--text-3`, the initials in 
 **Impact.** `scripts/opswall/static/index.html`, `opswall.css`; `site/*.html`, `site/site.css`.
 No Terraform.
 Amends D-103.
+
+### D-106 · DECISION · The data-flow diagram follows the wall's theme, and focuses one use case
+**What.** D-101 left `docs/data-flow.html` dark, since its generator wrote hex into SVG
+attributes. On a light wall, the diagram opened dark over it. The user asked for the diagram to
+follow the theme, and for one button per use case that shows that use case alone.
+**Choice.** Asked for by the user on 2026-12-06:
+- **Theme.** `.scratch/data-flow/build.py` writes the palette as CSS custom properties, the wall's
+  tokens in both themes (`:root` and `:root[data-theme="light"]`), and the SVG takes every colour from
+  the stylesheet or a `style` attribute. An inline script picks the theme as `theme.js` does: the
+  wall's `opswall.theme` from localStorage (the same origin at `/data-flow`), else the system's. A
+  pick made while the diagram is loaded reaches it as a storage event. The diagram has no
+  Dark | Light control of its own. In light, the edges take `#868D97`, a step darker than the wall's
+  corner grey, so they keep dark's contrast. The use-case outlines are darkened to 4.5:1 on white
+  (`#1475de`, `#088a1c`, `#dc2a74`, `#14809e`), as D-101 did the wall's hues.
+- **Focus.** A row under the subtitle: **Focus** with All, web-gateway, payments, checkout and Code
+  security incidents, each with its outline's swatch, in the wall's segmented-control look. A use
+  case's button hides everything that belongs only to the others; a second click, or All, shows
+  them again. The focus is kept while the page is loaded, not stored. Each element is tagged
+  `data-uc` (two keys for `service_deployments` and `service_metrics`, which web-gateway and payments
+  share). ops-sim, the ground truth, the score and the ops wall are untagged and always shown. The
+  ops-sim bus is now one path per input, so it ends at the last input still shown. The drawing
+  moved 44 units down to make room for the row. Hiding keeps every position as it is: no re-layout.
+**Impact.** `docs/data-flow.html` (regenerated), `docs/data-flow.md`; the gitignored generator.
+No Terraform; no wall code.
+Amends D-101.
