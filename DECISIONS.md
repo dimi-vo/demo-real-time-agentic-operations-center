@@ -7251,3 +7251,31 @@ P. Still not stored: every open of the page starts in the presentation view, but
 its iframe, so a view picked there lasts until the wall reloads.
 **Impact.** `docs/data-flow.html` (regenerated), `docs/data-flow.md`, the gitignored generator;
 `scripts/opswall/static/opswall.js` (the P pass-through). Amends D-116.
+
+### D-118 · DECISION · The data-flow diagram draws one node per operation
+**What.** A circle stood for a whole statement: web-gateway's error rate was one circle captioned
+"temporal join · 10 s window · error rate ≥ 25 %", and the filters and the join on window_end
+inside the agents' INSERTs were edge captions or not drawn at all. The user wanted one node per
+operation, one after the other, with a legend for each kind, and the rest of the diagram the same.
+**Choice.** Asked for by the user on 2026-12-07, read off the statements in
+`all-sql-statements.txt`. A circle computes, a diamond keeps rows; a glyph inside says which:
+⋈ with a clock a temporal join, ⋈ a join, three boxes a tumbling window, Σ an aggregation, a spike a
+detection (the 25 % threshold or ARIMA), a plain diamond a filter, 1 a dedup, a fork a route. Each
+caption gives the specifics ("10 s window", "error rate ≥ 25 %", "HIGH only"); the hover says which
+statement the operation is in. The nodes:
+- web-gateway: the logs' window (LISTAGG); temporal join → window → threshold; then, in the
+  release agent's INSERT, the join on window_end with the log windows and the HIGH-only filter.
+- payments: temporal join → window → ARIMA; the anomalies-only filter in the agent's INSERT.
+- checkout: the two priority filters in the classifiers' INSERTs, the route, and the HIGH-only
+  filter in the responder's INSERT.
+- code security: as before, the dedup with its glyph.
+- the score: the progress statement's joins, then its counts per use case; `progress` narrows to
+  130 to make room.
+The temporal join's WHERE on the service, and the progress statement's UNION ALL, stay in the
+hover text, not nodes. The rows' columns moved right to fit (the section 4 agents to 1120, the
+checkout lane's columns by up to 40); code security's row did not move. The legend has two rows,
+the second the eight operations; the presentation view's second row has only the score's join and
+aggregate. The presentation view is otherwise unchanged.
+**Impact.** `docs/data-flow.html` (regenerated), `docs/data-flow.md`; the gitignored generator.
+Amends D-102 (the join on window_end is a node, not a caption) and D-089 (the priority filters are
+nodes).

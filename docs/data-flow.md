@@ -14,9 +14,8 @@ the source of truth for `docs/data-flow.html`, the drawing, which
 | Purple dashed container, `LangGraph` tab, solid purple boxes inside | With **LangGraph** pressed: the patch agent's LangGraph deployment, a graph of agents (D-114) |
 | Purple dashed edge | The Real-Time Context Engine: the LangGraph deployment reads a topic over MCP |
 | Grey outlined box, `app` tag | A process outside Confluent Cloud: ops-sim, the ops wall, `evaluate` |
-| ○ outline circle | A Flink statement that joins topics (and windows and detects, or counts, as its caption says) |
-| ◇ outline diamond | A Flink statement that filters one topic into another, or routes one topic into two by a column (out of its top and bottom corners, with what goes each way captioned on its right) |
-| Caption on an edge | A filter inside the next statement's INSERT, not a statement of its own |
+| ○ outline circle with a glyph | One operation of a Flink statement that computes (D-118): ⋈ with a clock a temporal join, ⋈ a join, three boxes a tumbling window, Σ an aggregation, a spike a detection (a threshold or ARIMA); its caption gives the specifics |
+| ◇ outline diamond, maybe with a glyph | One operation that keeps some rows: plain a filter, 1 a dedup (the first of each key), a fork a route (one topic into two by a column, out of its top and bottom corners, with what goes each way captioned on its right) |
 | Coloured dashed outline | A use case; it wraps everything that belongs to it, and two outlines overlap where a topic belongs to both |
 | Faint solid outline, label on its edge | A group that is not a use case: the ground truth, and the score |
 | Faint solid frame | Confluent Cloud: everything inside it runs there |
@@ -68,18 +67,19 @@ The ops wall reads every topic but `web_gateway_logs`, `web_gateway_log_windows`
 ### web-gateway · error-rate threshold
 
 ```
-web_gateway_logs ─→ ○ 10 s window · LISTAGG ─→ web_gateway_log_windows
+web_gateway_logs ─→ ○ window: 10 s · LISTAGG ─→ web_gateway_log_windows
 service_metrics ─┐
-                 ├─ ○ temporal join · 10 s window · error rate ≥ 25 % ─→ service_error_rate
+                 ├─ ○ temporal join ─→ ○ window: 10 s ─→ ○ detect: error rate ≥ 25 % ─→ service_error_rate
 service_deployments ┘
 web_gateway_log_windows ─┐
-                         ├─ (join on window_end) ─→ release_agent [ROLLBACK · OBSERVE] ─→ web_gateway_decisions
+                         ├─ ○ join on window_end ─→ ◇ HIGH only ─→ release_agent [ROLLBACK · OBSERVE] ─→ web_gateway_decisions
 service_error_rate ──────┘
 ```
 
-Only flagged windows reach the agent; that filter is part of the agent's INSERT and isn't drawn.
-The join on `window_end`, which hands the agent each breach's log lines, is part of that INSERT
-too, so the drawing shows it as a caption on the edge. The agent rolls back only when the logs
+One node per operation (D-118). The temporal join, the window and the threshold are one statement,
+`service_error_rate`'s. The join on `window_end`, which hands the agent each breach's log lines,
+and the filter that lets only flagged windows through are both in the agent's INSERT, before
+`AI_RUN_AGENT`. The agent rolls back only when the logs
 show exceptions after a deploy: a network fault breaches the same way, but its logs are all INFO
 (D-102).
 
@@ -87,27 +87,27 @@ show exceptions after a deploy: a network fault breaches the same way, but its l
 
 ```
 service_metrics ─┐
-                 ├─ ○ temporal join · 10 s window · ARIMA ─→ service_health
+                 ├─ ○ temporal join ─→ ○ window: 10 s ─→ ○ detect: ARIMA on latency, traffic ─→ service_health
 service_deployments ┘
-service_health ─→ health_agent [ROLLBACK · INVESTIGATE_UPSTREAM · OBSERVE] ─→ payments_decisions
+service_health ─→ ◇ anomalies only ─→ health_agent [ROLLBACK · INVESTIGATE_UPSTREAM · OBSERVE] ─→ payments_decisions
 ```
 
-Only anomalous windows reach the agent (not drawn, as above).
+The same three steps as web-gateway's, one statement, `service_health`'s, with ARIMA
+(`ML_DETECT_ANOMALIES`) for the threshold. The filter is in the agent's INSERT.
 
 ### checkout · support tickets
 
 ```
-support_tickets ─┬─ (priority = P1) ─→ p1_ticket_classifier [HIGH · LOW] ─────┐
-                 └─ (priority ≠ P1) ─→ non_p1_ticket_classifier [HIGH · LOW] ─┴─→ ticket_verdicts
+support_tickets ─┬─ ◇ priority = P1 ─→ p1_ticket_classifier [HIGH · LOW] ─────┐
+                 └─ ◇ priority ≠ P1 ─→ non_p1_ticket_classifier [HIGH · LOW] ─┴─→ ticket_verdicts
 ticket_verdicts ─→ ◇ route by severity ─┬─ HIGH · invalid ─→ ticket_triage
                                         └─ LOW ────────────→ ticket_backlog
-ticket_triage ─→ ticket_responder [ROLLBACK · SCALE_OUT · INVESTIGATE_UPSTREAM] ─→ checkout_decisions
+ticket_triage ─→ ◇ HIGH only ─→ ticket_responder [ROLLBACK · SCALE_OUT · INVESTIGATE_UPSTREAM] ─→ checkout_decisions
 ```
 
 Two lanes, one per SLA (D-089). Each classifier reads `support_tickets` itself: the P1 one with
 `priority = P1`, the non-P1 one with `priority ≠ P1`. Each filter is a WHERE inside the
-classifier's own INSERT, so the drawing shows it as a caption on the edge rather than as a
-diamond. Each classifier runs as its own Flink statement, so the P1s never wait behind the busier
+classifier's own INSERT, drawn as a diamond of its own (D-118). Each classifier runs as its own Flink statement, so the P1s never wait behind the busier
 P2/P3 stream. Reporters over-prioritise in one lane and file real outages too low in the other.
 There is no `p1_tickets` any more.
 
@@ -118,14 +118,14 @@ HIGH or LOW, null for a failed call (D-097). The split happens after the agents 
 their INSERTs, for two reasons: an INSERT has exactly one target, and a statement set that
 repeated the agent call would run it once per INSERT. This way each ticket costs one model call.
 
-Only HIGH verdicts reach the responder (not drawn), whatever the ticket's priority.
+Only HIGH verdicts reach the responder, whatever the ticket's priority: a filter in its INSERT.
 `checkout_decisions` is the responder's own table (D-073, D-091): each row is the ticket's time,
 id, source and subject, then the decision. ops-sim never reads it.
 
 ### Code security incidents · critical CVEs
 
 ```
-cve_scans ─→ ◇ first report per (repository, cve_id, package) ─→ cve_findings
+cve_scans ─→ ◇ dedup: first report per (repository, cve_id, package) ─→ cve_findings
 cve_findings ─→ ◇ CVSS ≥ 9.0 ─→ critical_cves
 critical_cves ─→ security_agent [PATCH · DISMISS] ─→ code_security_decisions
 security_agent ⇄ A2A ⇄ patch agent (external)
@@ -142,7 +142,7 @@ another.
 ```
 answer_key ───────────────┐
 web_gateway_decisions ────┤
-payments_decisions ───────┼─ ○ regular joins · counts per use case ─→ progress
+payments_decisions ───────┼─ ○ joins ─→ ○ aggregate: counts per use case ─→ progress
 checkout_decisions ───────┤
 code_security_decisions ──┘
 ```
@@ -200,8 +200,15 @@ ops-sim ─┤ │ service_deployments ┄┄ (band shared by web-gateway and pa
   `service_deployments` and `service_metrics`.
 - web-gateway has two rows (D-102): its logs on top (`web_gateway_logs`, the window circle,
   `web_gateway_log_windows`), its error rate under them. The log windows' edge comes down into the
-  release agent beside `service_error_rate`'s, captioned "join on window_end". Everything below
+  top of the join on window_end, which `service_error_rate` enters from the left. Everything below
   the logs row sits 90 px lower than before, and the frame is 90 px taller.
+- One node per operation (D-118), in columns where rows share them: web-gateway's and payments'
+  temporal joins, windows and detections one above the other (the logs' window too), their topics,
+  then the agents' filters, then the agents. Each node's caption sits under it, but the checkout
+  priority filters', above, since the non-P1 lane has the outline right under it. The score's join
+  has its caption right of the answer key's edge, which comes in from below.
+- The legend has two rows: the boxes and lines, then the eight operations. The presentation view
+  keeps the first (with the box for agent) and only the score's join and aggregate in the second.
 - Each section 4 decisions table sits on the right in its use case's row:
   `web_gateway_decisions` at web-gateway's height, `payments_decisions` at payments'. The
   web-gateway container is a plain rectangle, as payments' is.
