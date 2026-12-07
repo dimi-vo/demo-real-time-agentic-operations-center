@@ -13,6 +13,13 @@
     <header class="top">
       <img class="logo" src="confluent-mark.svg" alt="Confluent" />
       <h1><a href="index.html" aria-label="R-Taco: Real Time Agentic Center of Operations"><span class="name">R<span class="dash">-</span>TACO</span><span class="rule"></span><span class="expansion"><span class="acro">R</span>eal <span class="acro">T</span>ime <span class="acro">A</span>gentic<br><span class="acro">C</span>enter of <span class="acro">O</span>perations</span></a></h1>
+      <nav class="nav" aria-label="Pages">
+        <a class="nav-link uc-web-gateway" href="web-gateway.html">web-gateway</a>
+        <a class="nav-link uc-payments" href="payments.html">payments</a>
+        <a class="nav-link uc-checkout" href="checkout.html">checkout</a>
+        <a class="nav-link uc-code-security" href="code-security.html">code-security</a>
+        <a class="nav-link" href="hints.html" aria-current="page">Hints</a>
+      </nav>
       <span class="theme-choice" role="group" aria-label="Theme">
         <button type="button" data-theme-choice="dark" aria-pressed="true">Dark</button>
         <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
@@ -25,15 +32,18 @@
         <h2>Hints</h2>
         <p class="intro">Patterns for the Flink statements you write during the hackathon. The names are
           placeholders: put in your own tables, columns and agents.</p>
-        <div class="filter" role="group" aria-labelledby="filter-label">
-          <span class="filter-label" id="filter-label">Use case</span>
-          <span class="seg">
-            <button type="button" data-use-case="web-gateway" aria-pressed="false">web-gateway</button>
-            <button type="button" data-use-case="payments" aria-pressed="false">payments</button>
-            <button type="button" data-use-case="checkout" aria-pressed="false">checkout</button>
-            <button type="button" data-use-case="code-security" aria-pressed="false">code-security</button>
-          </span>
-        </div>
+      </div>
+
+      <!-- The filter, pinned under the header as the page scrolls: a child of <main>, not of the page
+           head, so it stays pinned all the way down. -->
+      <div class="filter" role="group" aria-labelledby="filter-label">
+        <span class="filter-label" id="filter-label">Use case</span>
+        <span class="pills">
+          <button type="button" class="uc-web-gateway" data-use-case="web-gateway" aria-pressed="false">web-gateway</button>
+          <button type="button" class="uc-payments" data-use-case="payments" aria-pressed="false">payments</button>
+          <button type="button" class="uc-checkout" data-use-case="checkout" aria-pressed="false">checkout</button>
+          <button type="button" class="uc-code-security" data-use-case="code-security" aria-pressed="false">code-security</button>
+        </span>
       </div>
 
       <!-- Tools at your disposal (D-107): before the hints, and never filtered out, both cards tagged "all".
@@ -117,8 +127,9 @@
               <span class="l">)</span>
             </div>
             <div class="prose">
-              <p>If you create a table that carries event_time and if you plan to do windowed aggregations or streaming joins with that table has an event time column, the moment each row happened, put the watermark on that
-                column. Every table here with an <code>event_time</code> column has one. Without it, the next statement
+              <p>If you create a table with an event time column, the moment each row happened, and a later statement
+                windows it or joins it on that time (an interval or temporal join), put the watermark on that column.
+                Every table here with an <code>event_time</code> column has one. Without it, the next statement
                 can't window or join on that time.</p>
               <p>Make it 1 ms, <code>INTERVAL '0.001' SECOND</code>, as above. A row that ties the newest timestamp
                 still counts. An older row is late, and a window or join on that time drops it. Keep the interval:
@@ -485,25 +496,29 @@
               <span class="l">)</span>
               <span class="l hl-green">DISTRIBUTED INTO 1 BUCKETS</span>
               <span class="l">WITH (</span>
-              <span class="l">  'changelog.mode' = 'append',</span>
+              <span class="l hl-violet">  'changelog.mode' = 'append',</span>
               <span class="l key">  'kafka.cleanup-policy' = 'delete',</span>
               <span class="l key">  'kafka.consumer.isolation-level' = 'read-uncommitted',</span>
               <span class="l key">  'kafka.retention.time' = '24 h',</span>
-              <span class="l">  'scan.startup.mode' = 'earliest-offset'</span>
+              <span class="l hl-teal">  'scan.startup.mode' = 'earliest-offset'</span>
               <span class="l">);</span>
             </div>
             <div class="prose">
               <p>A table in Flink is also a Kafka topic, and vice versa.</p>
               <p class="hl-amber">Flink commits what it writes about once a minute, and a reader that waits for commits sees each row up
-                to a minute late. So every table between two statements reads uncommitted. This is configured with the <strong><code>kafka.consumer.isolation-level</code></strong> property.</p>
-              <p class="hl-amber">Use the default <strong><code>delete</code> cleanup policy</strong>. This is needed to allow <code>uv run reset --prefix</code> to empty the topic.</p>
+                to a minute late. So every table between two statements reads uncommitted. This is configured with the <strong><code>kafka.consumer.isolation-level</code></strong> property.<br>
+                Use the default <strong><code>delete</code> cleanup policy</strong>. This is needed to allow <code>uv run reset --prefix</code> to empty the topic.</p>
+              <p class="hl-teal">A statement that reads this table starts at its first row, the <strong>earliest offset</strong>,
+                so it also sees the rows written before it started. You often start the statement that writes a table
+                before the one that reads it, and you stop and restart a statement as you fix it. From the latest
+                offset, the reader would see only the rows that arrive after it starts, and miss the rest.</p>
               <p class="hl-green">A <strong>bucket</strong> is a Kafka partition: <code>DISTRIBUTED INTO 1 BUCKETS</code> gives the topic
                 one partition. Kafka keeps rows in order only within a partition, so one bucket keeps the rows in the
                 order they were written. More buckets spread the rows over more partitions, each in order on its own. Partitions are the unit for parallelization in Kafka. More paritions allow for more parallelization.</p>
               <p class="hl-blue">The <strong>watermark</strong> lets the next statement window or join on <code>event_time</code>.
                 Keep it at 1 ms: <a href="#h-watermark">Put a 1 ms watermark on your event time</a> says why.</p>
               <p>Start the name with your team's prefix, as your use-case page says.</p>
-              <p>Append, as here, when every row is new. When a row replaces an earlier one with the same key, add a
+              <p class="hl-violet">Use the <strong><code>append</code> changelog mode</strong>, as here, when every row is new. When a row replaces an earlier one with the same key, add a
                 <code>PRIMARY KEY (...) NOT ENFORCED</code>, distribute by that key and set
                 <code>'changelog.mode' = 'upsert'</code>, as the decisions tables do.</p>
               <p class="docs"><span class="docs-label">Docs</span><a href="https://docs.confluent.io/cloud/current/flink/reference/statements/create-table.html#with-options" target="_blank" rel="noopener">CREATE TABLE and its WITH options</a> · <a href="https://docs.confluent.io/cloud/current/flink/reference/statements/create-table.html#distributed-by-clause" target="_blank" rel="noopener">DISTRIBUTED BY and buckets</a> · <a href="https://docs.confluent.io/cloud/current/flink/reference/statements/create-table.html#watermark-clause" target="_blank" rel="noopener">The WATERMARK clause</a></p>
@@ -814,6 +829,22 @@
     const buttons = [...document.querySelectorAll(".filter button")];
     const hints = [...document.querySelectorAll(".hint")];
     const useCaseSlots = [...document.querySelectorAll(".scripts .uc")];
+
+    // The filter pins under the header, whose height changes as it wraps: --top-h is the header's
+    // height. An anchor scrolls to below the header and the filter both, with room for its panel's top
+    // (the id is on the h3, about 52px into the panel). Measured now, before the browser scrolls to the
+    // URL's hint, and again whenever either one's size changes.
+    const root = document.documentElement;
+    const header = document.querySelector(".top");
+    const filter = document.querySelector(".filter");
+    function pin() {
+      root.style.setProperty("--top-h", `${header.offsetHeight}px`);
+      root.style.scrollPaddingTop = `${header.offsetHeight + filter.offsetHeight + 52}px`;
+    }
+    pin();
+    const resized = new ResizeObserver(pin);
+    resized.observe(header);
+    resized.observe(filter);
 
     function select(useCase) {
       for (const b of buttons) b.setAttribute("aria-pressed", String(b.dataset.useCase === useCase));

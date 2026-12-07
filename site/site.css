@@ -32,6 +32,8 @@
   --accent: #F5B544;      /* the output columns the progress statement reads */
   --blue: #8FB8FF;        /* the columns that travel from the input to the output */
   --green: #5AD08A;
+  --violet: #C4A1FF;      /* the own-table tip's changelog line */
+  --teal: #5CCFD6;        /* ... and its startup-mode line */
   --crit: #FF6B6B;        /* the "Don't" side of a hint's comparison, as the wall's critical red */
   --corner: #5C626C;      /* the "+" corner marks */
   --dots: #171A1F;        /* the page's dot grid */
@@ -39,6 +41,11 @@
   --calm: #626A75;        /* ... and the rest */
   --pill: #F5B544;        /* the header's Hints pill, the bright amber in both themes */
   --on-pill: #15171B;
+  /* A colour per use case, its header link and its hints filter pill; bright in both themes, as --pill */
+  --uc-web-gateway: #8FB8FF;
+  --uc-payments: #5AD08A;
+  --uc-checkout: #FF8FC7;
+  --uc-code-security: #C4A1FF;
   --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
 
   font-family: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -59,6 +66,8 @@
   --accent: #A86200;
   --blue: #2563D0;
   --green: #18814A;
+  --violet: #7C4DDB;
+  --teal: #0E7C86;
   --crit: #D23434;
   --corner: #A1A7B0;
   --dots: #D9DCE1;
@@ -107,19 +116,26 @@ a { color: inherit; }
   letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-3);
 }
 .top h1 .acro { color: var(--text); font-weight: 700; }
-/* The header's link to the hints, at the right: an amber pill, as the wall's Exercises link. The pill
-   keeps the bright amber in both themes, its text dark; a hover moves it toward the text colour. */
+/* The header's links, at the right: a pill per use case in its colour, then the Hints pill in amber,
+   as the wall's Exercises link. Every page shows all five, its own too, ringed. The pills keep their
+   bright colours in both themes, their text dark; a hover moves them toward the text colour. */
+.uc-web-gateway { --uc: var(--uc-web-gateway); }
+.uc-payments { --uc: var(--uc-payments); }
+.uc-checkout { --uc: var(--uc-checkout); }
+.uc-code-security { --uc: var(--uc-code-security); }
+.top .nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }
 .top .nav-link {
-  margin-left: auto; padding: 4px 12px; border-radius: 999px;
+  padding: 4px 12px; border-radius: 999px;
   font-size: 13px; font-weight: 600; text-decoration: none;
-  color: var(--on-pill); background: var(--pill);
+  color: var(--on-pill); background: var(--uc, var(--pill));
 }
-.top .nav-link:hover { background: color-mix(in srgb, var(--pill) 85%, var(--text)); }
-.top .nav-link:focus-visible { outline: 2px solid var(--pill); outline-offset: 2px; }
+.top .nav-link:hover { background: color-mix(in srgb, var(--uc, var(--pill)) 85%, var(--text)); }
+.top .nav-link:focus-visible { outline: 2px solid var(--uc, var(--pill)); outline-offset: 2px; }
+.top .nav-link[aria-current="page"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--uc, var(--pill)); }
 /* The theme's control, Dark | Light, as the wall's: the theme on show pressed. At the right, after the
-   Hints link where there is one. */
+   header's links. */
 .top .theme-choice { margin-left: auto; }
-.top .nav-link + .theme-choice { margin-left: 6px; }
+.top .nav + .theme-choice { margin-left: 6px; }
 .theme-choice { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .theme-choice button {
   font: inherit; font-size: 12px; font-weight: 500; color: var(--text-2);
@@ -203,19 +219,28 @@ a { color: inherit; }
   margin-left: -6px; padding-left: calc(4ch + 6px);
 }
 
-/* The hints page: the use-case filter, as the wall's text-size control, then a panel per hint */
+/* The hints page: the use-case filter, then a panel per hint. The filter is a pill per use case in
+   its colour, tinted, filled once selected. It pins under the header as the page scrolls, a band
+   across the full width as the header's: --top-h is the header's height, which the page's script
+   measures, as the header wraps on a narrow screen. The negative top margin pulls it up to the intro. */
 .intro { margin: 0; max-width: 80ch; line-height: 1.6; color: var(--text-2); }
-.filter { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 6px; }
-.filter-label { font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-3); }
-.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
-.seg button {
-  font: inherit; font-size: 12px; font-weight: 500; color: var(--text-2);
-  background: none; border: 0; padding: 4px 11px; cursor: pointer;
+.filter {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  position: sticky; top: var(--top-h, 64px); z-index: 9;
+  margin: -18px calc(-1 * var(--gutter)) 0; padding: 10px var(--gutter);
+  background: var(--bg); border-bottom: 1px solid var(--hairline);
 }
-.seg button + button { border-left: 1px solid var(--line); }
-.seg button:hover { color: var(--text); background: var(--raised); }
-.seg button:focus-visible { outline: 1px solid var(--green); outline-offset: -1px; }
-.seg button[aria-pressed="true"] { color: var(--green); background: color-mix(in srgb, var(--green) 12%, transparent); }
+.filter-label { font-family: var(--mono); font-size: 12px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-3); }
+.pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.pills button {
+  font: inherit; font-size: 14px; font-weight: 600; color: var(--text);
+  padding: 5px 14px; border-radius: 999px; cursor: pointer;
+  background: color-mix(in srgb, var(--uc) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--uc) 55%, transparent);
+}
+.pills button:hover { background: color-mix(in srgb, var(--uc) 28%, transparent); }
+.pills button:focus-visible { outline: 2px solid var(--uc); outline-offset: 2px; }
+.pills button[aria-pressed="true"] { color: var(--on-pill); background: var(--uc); border-color: var(--uc); }
 
 .hints { display: flex; flex-direction: column; gap: 28px; }
 .hint { display: flex; flex-direction: column; gap: 14px; padding: 18px 22px 20px; }
@@ -287,12 +312,15 @@ a { color: inherit; }
 .hl-blue { --lvl: var(--blue); }
 .hl-green { --lvl: var(--green); }
 .hl-amber { --lvl: var(--accent); }
-.sql .hl-blue, .sql .hl-green {
+.hl-violet { --lvl: var(--violet); }
+.hl-teal { --lvl: var(--teal); }
+.sql .hl-blue, .sql .hl-green, .sql .hl-violet, .sql .hl-teal {
   background: color-mix(in srgb, var(--lvl) 11%, transparent); box-shadow: inset 2px 0 0 var(--lvl);
   margin-left: -6px; padding-left: calc(4ch + 6px);
 }
-.prose p.hl-blue, .prose p.hl-green, .prose p.hl-amber { padding-left: 12px; box-shadow: inset 2px 0 0 var(--lvl); }
-.prose p.hl-blue strong, .prose p.hl-green strong, .prose p.hl-amber strong { color: var(--lvl); font-weight: 600; }
+.prose p.hl-blue, .prose p.hl-green, .prose p.hl-amber, .prose p.hl-violet, .prose p.hl-teal { padding-left: 12px; box-shadow: inset 2px 0 0 var(--lvl); }
+.prose p.hl-blue strong, .prose p.hl-green strong, .prose p.hl-amber strong,
+.prose p.hl-violet strong, .prose p.hl-teal strong { color: var(--lvl); font-weight: 600; }
 .prose .levels { margin: 0; padding: 0; list-style: decimal inside; display: flex; flex-direction: column; gap: 8px; }
 .levels li { padding: 2px 0 2px 12px; box-shadow: inset 2px 0 0 var(--lvl); }
 .levels li::marker, .levels strong { color: var(--lvl); font-weight: 600; }
