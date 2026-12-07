@@ -7113,3 +7113,105 @@ delivery callback, so nothing said so. Nothing was overwritten: ops-sim only app
 `tests/test_kafka_io_and_rtce.py` (the callback and `close`), the recording sink in
 `opsgen/tests/test_incident_records.py`. ZD-53598 itself stays a false alarm until a
 `reset-all`.
+
+### D-111 · DECISION · Checkout's hints give the statement set, not the conditions
+**What.** Two checkout hints handed teams part of their design: *Hand one agent's reasoning to
+the next* gave the whole chain (the first agent's reason in the second's input, the filter under
+the call), and *Send one stream to two tables* gave both `WHERE` clauses, with a paragraph on why
+`IS DISTINCT FROM` and not `<>` keeps a failed call's null verdict.
+**Choice.** The user's, on 2026-12-07: both are simple enough for teams to work out, so they do.
+- *Hand one agent's reasoning to the next* is gone.
+- *Send one stream to two tables* shows only `EXECUTE STATEMENT SET`: each INSERT ends in
+  `WHERE ...;`, and the prose says a statement set runs several INSERTs as one statement, each
+  picking its own rows. The null paragraph is gone.
+**Impact.** `site/hints.html`. Amends the checkout hints listed under D-100.
+
+### D-112 · DECISION · A hint on why the agent gets the state at window_end; the window-state hint drops the temporal join
+**What.** web-gateway and payments take `version`, `previous_version` and `last_change` with
+`LAST_VALUE`, and no hint said why the *last* row: the window's numbers are about the past, but the
+agent's answer is about now. And *Take the state at the end of the window* gave away the temporal
+join: its statement joined `my_samples` to `my_states` `FOR SYSTEM_TIME AS OF`, a paragraph said how a
+temporal join holds rows and why a versioned table re-emits, and it linked the temporal-join docs.
+**Choice.** The user's, on 2026-12-07.
+- New hint *Decide on what's live now* (web-gateway · payments), right after it, in records, not
+  prose: the user found an abstract explanation harder to follow than real rows and the expected
+  output. Two web-gateway windows in a row, each its ten rows (`event_time`, `traffic_count`,
+  `error_count`, `version`, `previous_version`, `last_change`) at the left, the row the window writes
+  and the expected answer at the right: 3.4.4 deploys at second 3 → `ROLLBACK` to 3.4.3; the rollback
+  lands at second 7 → `OBSERVE`, since after a `ROLLBACK` `previous_version` is the bad release. The
+  last row and the state the window takes from it share the green highlight; a dashed rule marks the
+  change. Below 1280 px the hint stacks, so the records never lose a column.
+- *Take the state at the end of the window* windows `my_rows`, a table with a count and a state on
+  every row: no join, no temporal-join paragraph, no temporal-join docs link. It keeps one sentence:
+  a window's row comes out once the watermark passes `window_end`. *What you get* links the new hint.
+- `site.css` gains the records table (`.records`), a full-width intro (`.wide`) and the early stack
+  (`.records-hint`).
+**Impact.** `site/hints.html`, `site/site.css`. The *Put a 1 ms watermark* note still names "an
+interval or temporal join" among the joins on event time. The reasoning is drawn out in
+`.scratch/last-value-explainer/index.html`.
+
+### D-113 · DECISION · Hints titled "How to …", four hints gone, two notes added
+**What.** The hint titles described outcomes ("Learn what normal is") rather than the Flink piece
+each shows. Four hints handed teams what they're meant to find: *Take the state at the end of the
+window* (the `LAST_VALUE` statement, now that the records hint shows the outcome), *Keep the first
+of each* (code-security's deduplication), *Give an agent a tool* and *Read a nested object out of
+the answer* (basics teams look up). And nothing told teams to hint their reads to the earliest
+offset, or why the table prefix matters.
+**Choice.** The user's, on 2026-12-07.
+- Every hint's title is "How to …", naming the Flink piece where there is one: *How to
+  ML_DETECT_ANOMALIES*, *How to CREATE AGENT*, *How to CREATE MODEL*, *How to ask for JSON in
+  USING PROMPT*, *How to AI_RUN_AGENT and parse with JSON_VALUE*, *How to read nested SELECTs*,
+  *How to filter with WHERE before AI_RUN_AGENT*, *How to CREATE TABLE*, *How to EXECUTE STATEMENT
+  SET*, *How to keep the state at window_end* (the records hint, D-112), *How to CAST and NULLIF
+  before the call*, *How to WATERMARK your event time*; the scripts *How to debug your agent* and
+  *How to reset your progress*. Links in the text carry the new titles; the ids are unchanged.
+- Removed: `h-window-state`, `h-dedup`, `h-tool`, `h-nested-json`. `LAST_VALUE` is no longer named
+  anywhere on the site. web-gateway's page links the records hint instead; code-security's page
+  keeps "one of you creates the connection and the tool, once, for the team" and drops the pointer.
+- Two notes after the watermark one, for all use cases. *How to read from earliest-offset*: the
+  `/*+ OPTIONS('scan.startup.mode'='earliest-offset') */` hint on every table a statement reads,
+  after the name and before the alias, also inside `TUMBLE`; it puts the starting point in the
+  statement whatever the table says (every workshop table already defaults to the earliest
+  offset, so it changes nothing on them); the price is that a re-run writes its rows again, so
+  reset first. Docs: SQL hints' dynamic table options, CREATE TABLE's options. *How to prefix your
+  table names*: `team-<use-case>-`, filled by the filter as the scripts' commands are; the teams
+  share one environment and cluster; `reset --prefix` empties them in one go; backticks for the
+  hyphens; models and agents the same.
+**Impact.** `site/hints.html`, `site/web-gateway.html`, `site/code-security.html`. Amends D-112
+(its window-state hint is gone) and the hints listed under D-100.
+
+### D-114 · DECISION · The data-flow diagram opens the patch agent into a LangGraph deployment
+**What.** For the story of section 6, the user wanted the diagram to show the patch agent as one of
+several agents deployed to LangGraph, and that deployment reading a Confluent Cloud topic through
+the Real-Time Context Engine.
+**Choice.** Asked for by the user on 2026-12-07. A button after the focus row, **Patch agent:
+LangGraph**, swaps the patch agent's purple box for a purple dashed container, "LangGraph · a graph
+of agents": the patch agent as supervisor (the A2A edge now ends on it), handing off to a
+dependency agent, a test agent and a review agent, each edge two-headed. A purple dashed edge,
+captioned "Real-Time Context Engine · MCP" and "reads the latest log lines", runs from the
+container to `web_gateway_logs`, under the ops wall and up the left of the frame; it shows only
+when both its ends do (D-115). The user picked `web_gateway_logs` over
+`code_security_decisions`, the one topic with `confluent_rtce_topic` today: the drawing tells the
+story, not the Terraform. The arrow points at the topic, as asked, although an edge elsewhere in
+the drawing points the way data flows. The three worker agents are illustrative: `uv run
+patch-agent` is still one graph. With the view on, the code security dip widens to wrap the
+deployment, and `answer_key`'s bus runs 117 units lower, under it. The page keeps those 117
+units with the view off too: a first build grew the drawing when the view opened, so the page
+rescaled on every click, and the user did not want that. The price is a blank strip at the
+bottom with the view off, and a drawing about 5 % smaller on a 16:9 screen. Off, the drawing is as before. Not
+stored, like the focus.
+**Impact.** `docs/data-flow.html` (regenerated), `docs/data-flow.md`; the gitignored generator.
+No Terraform; no wall code.
+Amends D-106.
+
+### D-115 · DECISION · The data-flow focus buttons toggle use cases, several at once
+**What.** D-106's focus showed one use case alone: a second use case's button replaced the first.
+The user wanted each button to toggle its use case, with several shown at once.
+**Choice.** Asked for by the user on 2026-12-07. Each use case's button adds its use case to the
+ones shown, or takes it out; **All** clears the pick, and with none picked every use case shows,
+as before. An element tagged `data-uc` shows when any of its keys is picked. The Real-Time Context
+Engine's edge (D-114), nested in a `sec` group and a `wg` group, shows only with both picked, or
+under All. The script marks hidden elements `data-off`; the per-use-case CSS rules are gone. With
+the pick undone, the drawing is as with no pick, pixel for pixel. The pick is not stored.
+**Impact.** `docs/data-flow.html` (regenerated), `docs/data-flow.md`; the gitignored generator.
+Amends D-106 and D-114.

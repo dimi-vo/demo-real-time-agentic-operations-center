@@ -31,8 +31,8 @@ A button after the focus row, **Patch agent: LangGraph**, opens the patch agent 
 deployment (D-114): the patch agent as the supervisor, the one the security agent still calls over
 A2A, handing off to a dependency agent, a test agent and a review agent, and a purple dashed edge,
 **Real-Time Context Engine · MCP**, from the deployment to `web_gateway_logs`. It shows only when both
-its ends do: under **All**, or with web-gateway and Code security incidents both picked. A second click closes it. The drawing grows 117 units while
-it shows.
+its ends do: under **All**, or with web-gateway and Code security incidents both picked. A second click closes it. The page keeps the 117 units the
+deployment needs under the frame even with it closed, so the button never resizes the drawing.
 
 The ops wall reads every topic but `web_gateway_logs`, `web_gateway_log_windows`, `cve_findings`, `ticket_triage` and `ticket_backlog`, so it has no edges. `evaluate` scores the agents' outputs against
 `answer_key`.
@@ -159,7 +159,8 @@ reads `progress` for its score table.
 
 ## Layout
 
-Left to right, one row per use case, in a 2240×1170 frame that scales to fit the screen.
+Left to right, one row per use case, in a 2240×1331 canvas that scales to fit the screen; its bottom 117
+units are kept for the LangGraph view.
 
 ```
                 ┌─────────────────────── loop: a correct decision resolves its incident ────────────────────────────────┬──────────────┐

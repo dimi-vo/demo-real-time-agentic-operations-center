@@ -127,6 +127,8 @@ body {
 .top h1 { margin: 0; display: flex; align-items: center; gap: calc(12px * var(--fs)); }
 .top h1 .name { font-size: calc(27px * var(--fs)); font-weight: 700; letter-spacing: 0.01em; line-height: 1; }
 .top h1 .dash { color: var(--accent); }
+/* A taco after the name, the brand's mark */
+.top h1 .taco { margin-left: 0.2em; }
 .top h1 .rule { width: 1px; align-self: stretch; background: var(--line-strong); }
 .top h1 .expansion {
   font-family: var(--mono); font-size: calc(10px * var(--fs)); font-weight: 500; line-height: 1.4;
