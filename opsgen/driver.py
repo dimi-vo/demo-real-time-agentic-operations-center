@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import signal
 import sys
+import threading
 import time
 from collections import Counter
 from pathlib import Path
@@ -119,6 +121,10 @@ def run_realtime(
     The schedule itself is not saved: on a restart, the incidents in flight when it stopped
     (up to one per service) never get their end record. Accepted (D-060): the wall keeps them
     open for 11 minutes, and `evaluate` scores only incidents that ended.
+
+    Ctrl-C stops after the tick it lands in, and the sink's `close` sends what is still queued
+    (D-110): a stop never splits a tick, so a ticket or a finding never reaches Kafka without
+    its answer-key record. A second Ctrl-C stops at once, mid-tick.
     """
     wait_until(sim.start)
     sink.emit_deployments(sim.bootstrap())
@@ -126,20 +132,49 @@ def run_realtime(
     st_path = state_path(root) if root is not None else None
     start_wall = sim.start
     k = 0
+    stop = StopRequest()
     try:
-        while True:
-            tick_once(sim, sink, start_wall + k, decisions, st_path, show_records)
-            k += 1
-            delay = (start_wall + k) - time.time()
-            if delay > 0:
-                time.sleep(delay)
+        with stop:
+            while not stop.requested:
+                tick_once(sim, sink, start_wall + k, decisions, st_path, show_records)
+                k += 1
+                delay = (start_wall + k) - time.time()
+                if delay > 0 and not stop.requested:
+                    time.sleep(delay)
     except KeyboardInterrupt:
-        if st_path is not None:
-            save_state(st_path, sim.state_snapshot())
-        sys.stderr.write("\nStopped.\n")
+        pass  # the second Ctrl-C
     finally:
         if decisions is not None:
             decisions.stop()
+    if st_path is not None:
+        save_state(st_path, sim.state_snapshot())
+    sink.close()
+    sys.stderr.write("\nStopped.\n")
+
+
+class StopRequest:
+    """While entered (in the main thread, the only one that gets signals), the first Ctrl-C
+    only sets `requested`, for the loop to see between ticks; the second raises
+    KeyboardInterrupt as usual. The handler writes nothing: the tick it interrupts may be
+    halfway through a write to stderr."""
+
+    def __init__(self) -> None:
+        self.requested = False
+        self._previous = None
+
+    def __enter__(self) -> StopRequest:
+        if threading.current_thread() is threading.main_thread():
+            self._previous = signal.signal(signal.SIGINT, self._on_sigint)
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self._previous is not None:
+            signal.signal(signal.SIGINT, self._previous)
+
+    def _on_sigint(self, signum: int, frame: object) -> None:
+        if self.requested:
+            raise KeyboardInterrupt
+        self.requested = True
 
 
 def schedule_settings(config: Config) -> str:

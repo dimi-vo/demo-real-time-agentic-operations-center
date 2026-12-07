@@ -86,6 +86,7 @@ class KafkaSink:
                 "sasl.username": need("AIOPS_KAFKA_API_KEY"),
                 "sasl.password": need("AIOPS_KAFKA_API_SECRET"),
                 **tls_conf(),
+                "on_delivery": report_failed_delivery,
             }
         )
         self._value_ctx = {topic: SerializationContext(topic, MessageField.VALUE) for topic in VALUE_TOPICS}
@@ -172,3 +173,20 @@ class KafkaSink:
 
     def flush(self) -> None:
         self._producer.flush(timeout=5)
+
+    def close(self) -> None:
+        """The last flush, on the way out (D-110): up to 30 s for what is still queued, and a
+        line if some of it never got there."""
+        left = self._producer.flush(timeout=30)
+        if left:
+            sys.stderr.write(f"ops-sim: {left} record(s) were still queued at exit and never reached Kafka.\n")
+            sys.stderr.flush()
+
+
+def report_failed_delivery(err, msg) -> None:
+    """The producer's delivery callback (D-110), served by its poll and flush calls: a record
+    Kafka refused, or that timed out, says so on stderr instead of vanishing. A lost answer-key
+    record turns a right decision into a false alarm."""
+    if err is not None:
+        sys.stderr.write(f"ops-sim: record not delivered to {msg.topic()}: {err}\n")
+        sys.stderr.flush()

@@ -97,6 +97,7 @@ class _RecordingSink:
     def emit_tickets(self, ts): pass
     def emit_findings(self, fs): pass
     def flush(self): pass
+    def close(self): pass
 
 
 def test_driver_emits_two_records_per_incident(monkeypatch):

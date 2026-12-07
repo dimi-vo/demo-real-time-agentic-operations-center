@@ -190,3 +190,6 @@ class DryRunSink:
 
     def flush(self) -> None:
         self.out.flush()
+
+    def close(self) -> None:
+        self.flush()

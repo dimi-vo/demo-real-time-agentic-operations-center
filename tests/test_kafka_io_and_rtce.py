@@ -32,13 +32,18 @@ def _kafka_sink(monkeypatch):
 
     class FakeProducer:
         def __init__(self, conf):
-            pass
+            self.conf = conf
+            self.queued = 0  # what flush leaves behind
 
         def produce(self, topic, key, value, timestamp):
             produced.append((topic, key, value, timestamp))
 
         def poll(self, timeout):
             produced.append("poll")
+
+        def flush(self, timeout):
+            produced.append(("flush", timeout))
+            return self.queued
 
     class FakeSchemaRegistry:
         def __init__(self, conf):
@@ -113,6 +118,32 @@ def test_kafka_sink_produces_findings_and_a_critical_ones_answer_key_keyed_by_ra
         "poll",
     ]
     assert serializer_conf["auto.register.schemas"] is False
+
+
+def test_kafka_sink_says_on_stderr_when_a_record_is_not_delivered(monkeypatch, capsys):
+    # D-110: a refused or timed-out record used to vanish without a word. The producer's
+    # delivery callback reports a failure and stays quiet on success.
+    from opsgen import kafka_io
+
+    sink, _, _ = _kafka_sink(monkeypatch)
+    callback = sink._producer.conf["on_delivery"]
+    assert callback is kafka_io.report_failed_delivery
+    msg = SimpleNamespace(topic=lambda: "answer_key")
+    callback(None, msg)
+    assert capsys.readouterr().err == ""
+    callback("Local: Message timed out", msg)
+    assert capsys.readouterr().err == "ops-sim: record not delivered to answer_key: Local: Message timed out\n"
+
+
+@pytest.mark.parametrize(("queued", "line"), [(0, ""), (3, "3 record(s) were still queued at exit")])
+def test_kafka_sink_close_flushes_and_says_what_never_left(monkeypatch, capsys, queued, line):
+    # D-110: the last flush waits longer than a tick's, and names what it could not send.
+    sink, produced, _ = _kafka_sink(monkeypatch)
+    sink._producer.queued = queued
+    sink.close()
+    assert produced == [("flush", 30)]
+    err = capsys.readouterr().err
+    assert (line in err) if line else err == ""
 
 
 def test_kafka_sink_produces_metrics_deployments_and_incidents_at_their_event_time(monkeypatch):

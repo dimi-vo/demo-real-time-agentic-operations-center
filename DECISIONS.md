@@ -7036,3 +7036,26 @@ that explains both.
 **Impact.** `site/hints.html`, `site/great-power.jpg`, three rules in `site/site.css`. No Terraform;
 no script change.
 Amends D-100 (the hints page).
+
+### D-110 · FIX · Ctrl-C stops ops-sim between ticks, and a lost record says so
+**What.** A checkout false alarm on 2026-12-07 was a right decision: ZD-53598, a P2 from the
+really-HIGH SCALE_OUT template, decided SCALE_OUT, but `answer_key` had no record for it. It was
+the last ticket before the user stopped ops-sim. Each tick produces a ticket, then its answer-key
+record, and flushes at its end; `run_realtime`'s `except KeyboardInterrupt` saved the state and
+left without flushing, so a Ctrl-C inside that tick dropped what was still queued. The two
+topics are sent apart, so the ticket landed and its answer key didn't. The producer had no
+delivery callback, so nothing said so. Nothing was overwritten: ops-sim only appends.
+**Choice.**
+- The first Ctrl-C only sets a flag (`StopRequest`, installed in the main thread for the loop's
+  life); the loop checks it between ticks, so the tick it lands in finishes, flush included.
+  Then the state is saved and the sink's new `close` runs. A second Ctrl-C stops at once, as
+  before, and still closes the sink.
+- `KafkaSink.close` flushes for up to 30 s (a tick's flush waits 5) and prints how many records
+  were still queued, if any. `DryRunSink.close` flushes.
+- The producer's `on_delivery` callback prints `ops-sim: record not delivered to <topic>: <error>`
+  for each record Kafka refused or that timed out.
+**Impact.** `opsgen/driver.py`, `opsgen/kafka_io.py`, `opsgen/sinks.py`;
+`opsgen/tests/test_realtime_stop.py` (a real SIGINT from inside a tick, once and twice),
+`tests/test_kafka_io_and_rtce.py` (the callback and `close`), the recording sink in
+`opsgen/tests/test_incident_records.py`. ZD-53598 itself stays a false alarm until a
+`reset-all`.
