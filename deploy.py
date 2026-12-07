@@ -29,7 +29,6 @@ def main(argv: list[str] | None = None) -> None:
         help="Use this environment (its ID, or its exact name) instead of finding yours: for a shared "
         "workshop environment when your key sees others too. Never prompts.",
     )
-    parser.add_argument("--automated", action="store_true", help="No prompts (for CI / scripted runs)")
     args = parser.parse_args(argv)
 
     provision.deploy(args, get_project_root())

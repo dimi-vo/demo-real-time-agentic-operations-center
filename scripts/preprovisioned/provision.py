@@ -11,8 +11,9 @@ only the demo environment has them (D-090). Key IDs are recorded in deployment.e
 each exists; a run that stops before the card is written deletes the keys it minted, so
 a premature run never burns a Global-key slot.
 
-In a shared environment (team pools beside the platform pool, D-079) the card says so, and
-the deploy neither offers nor suggests the generator: the presenter runs the only one.
+The deploy never offers to start the generator. In a per-developer environment it prints the
+`uv run ops-sim` command; in a shared one (team pools beside the platform pool, D-079) the card
+says so and the deploy doesn't mention the generator: the presenter runs the only one.
 """
 
 from __future__ import annotations
@@ -30,7 +31,6 @@ from scripts.common.credentials import is_shared_env, set_active_card
 from scripts.common.flink import FlinkSession, list_tables, model_exists
 from scripts.common.login_checks import confluent_logged_in
 from scripts.common.topics import DECISION_TOPICS, PROGRESS_TOPIC, SOURCE_TOPICS
-from scripts.common.ui import confirm
 from scripts.preprovisioned import keys, lookup
 
 PREFIX = "DEMO"
@@ -327,13 +327,6 @@ def deploy(args: argparse.Namespace, root: Path) -> None:
         print("\nStart the generator and leave it running for the whole workshop:")
         print("  uv run ops-sim")
     print("\nTear down when finished:  uv run destroy")
-
-    if ready and not args.automated and not shared:
-        if confirm("\nStart the generator (uv run ops-sim) now?", default=False):
-            import subprocess
-
-            subprocess.Popen(["uv", "run", "ops-sim"], cwd=root)
-            print("  Started `uv run ops-sim`.")
 
     if not ready:
         sys.exit(1)

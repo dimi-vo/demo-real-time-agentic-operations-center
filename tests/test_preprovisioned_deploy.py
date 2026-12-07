@@ -2,9 +2,10 @@
 check, and what a shared environment changes (spec decisions 12-15).
 
 The fakes stand in at the seams `provision` already has: the `keys` functions, the `lookup`
-fetchers (`find_resources` itself runs, over a fake `_get_list`), the readiness check, the
-prompt and `subprocess.Popen`. Every real HTTP request and every `subprocess.run` fails the
-test, so nothing here can reach Confluent Cloud or the confluent CLI.
+fetchers (`find_resources` itself runs, over a fake `_get_list`), the readiness check and
+`subprocess.Popen`. Every real HTTP request, every `subprocess.run` and every
+`input()` fails the test, so nothing here can reach Confluent Cloud or the confluent CLI, or
+ask the developer anything.
 """
 
 from __future__ import annotations
@@ -32,14 +33,14 @@ OPS_SIM_HINT = "  uv run ops-sim"
 PRESENTER_HINT = "the presenter runs the generator"
 
 
-def _args(environment: str | None = None, automated: bool = False) -> argparse.Namespace:
-    return argparse.Namespace(track="pre-provisioned", environment=environment, automated=automated)
+def _args(environment: str | None = None) -> argparse.Namespace:
+    return argparse.Namespace(track="pre-provisioned", environment=environment)
 
 
 @pytest.fixture
 def cloud(monkeypatch, tmp_path):
     """A fake organization: the environments the key sees, the pools in each, and a log of
-    what the deploy did (keys minted and deleted, prompts asked, processes started)."""
+    what the deploy did (keys minted and deleted, processes started)."""
     fake = SimpleNamespace(
         root=tmp_path,
         envs=[OTHER, MINE, SHARED],
@@ -47,7 +48,6 @@ def cloud(monkeypatch, tmp_path):
         ready=True,
         minted=[],
         deleted=[],
-        prompts=[],
         popen=[],
     )
 
@@ -89,10 +89,6 @@ def cloud(monkeypatch, tmp_path):
             "/srcm/v3/clusters": [{"id": f"lsrc-{env_id}", "spec": {"http_endpoint": "https://psrc"}}],
         }[path]
 
-    def confirm(prompt, default=True):
-        fake.prompts.append(prompt)
-        return True
-
     def never_input(prompt=""):
         raise AssertionError(f"the deploy asked: {prompt}")
 
@@ -107,7 +103,6 @@ def cloud(monkeypatch, tmp_path):
     monkeypatch.setattr(lookup, "visible_environments", lambda key, secret: list(fake.envs))
     monkeypatch.setattr(lookup, "_get_list", get_list)
     monkeypatch.setattr(provision, "_verify_ready", lambda root, card_path: fake.ready)
-    monkeypatch.setattr(provision, "confirm", confirm)
     monkeypatch.setattr("builtins.input", never_input)
     monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kwargs: fake.popen.append(cmd))
     return fake
@@ -120,7 +115,7 @@ def _card(root: Path) -> dict[str, str]:
 # --- per-developer: as today ------------------------------------------------------------
 
 
-def test_a_per_developer_deploy_offers_the_generator_and_starts_it(cloud, capsys):
+def test_a_per_developer_deploy_suggests_the_generator_but_never_offers_to_start_it(cloud, capsys):
     provision.deploy(_args(), cloud.root)
     out = capsys.readouterr().out
     card = _card(cloud.root)
@@ -128,8 +123,7 @@ def test_a_per_developer_deploy_offers_the_generator_and_starts_it(cloud, capsys
     assert "AIOPS_SHARED_ENV" not in card
     assert OPS_SIM_HINT in out
     assert PRESENTER_HINT not in out
-    assert cloud.prompts == ["\nStart the generator (uv run ops-sim) now?"]
-    assert cloud.popen == [["uv", "run", "ops-sim"]]
+    assert cloud.popen == []  # and `never_input` would have failed it had it asked
 
 
 # --- shared: no generator (decision 15) --------------------------------------------------
@@ -142,7 +136,6 @@ def test_a_shared_deploy_writes_the_line_and_never_starts_the_generator(cloud, c
     assert card["AIOPS_ENVIRONMENT_ID"] == SHARED.id
     assert card["AIOPS_SHARED_ENV"] == "1"
     assert card["AIOPS_COMPUTE_POOL_ID"] == "lfcp-0"  # the platform pool (decision 14)
-    assert cloud.prompts == []
     assert cloud.popen == []
     assert "ops-sim" not in out
     assert PRESENTER_HINT in out
@@ -150,14 +143,13 @@ def test_a_shared_deploy_writes_the_line_and_never_starts_the_generator(cloud, c
 
 
 def test_a_reused_shared_card_never_starts_the_generator_either(cloud, capsys):
-    provision.deploy(_args(environment=SHARED.id, automated=True), cloud.root)
+    provision.deploy(_args(environment=SHARED.id), cloud.root)
     capsys.readouterr()
     minted = list(cloud.minted)
     provision.deploy(_args(), cloud.root)  # a re-run: reuses the card, mints nothing
     out = capsys.readouterr().out
     assert "Reusing" in out
     assert cloud.minted == minted
-    assert cloud.prompts == []
     assert cloud.popen == []
     assert "ops-sim" not in out
 
