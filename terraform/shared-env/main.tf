@@ -87,7 +87,7 @@ module "workshop_stack" {
 resource "confluent_flink_compute_pool" "team" {
   for_each = toset(var.teams)
 
-  display_name = "R-TACO-DEMO-${each.key}-pool"
+  display_name = "${each.key}-pool"
   cloud        = "AWS"
   region       = var.region
   max_cfu      = var.flink_max_cfu
