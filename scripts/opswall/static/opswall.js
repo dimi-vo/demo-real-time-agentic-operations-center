@@ -1006,7 +1006,7 @@ const ROW_INFO = {
     };
   },
   score: r => {  // a use case's card, or the Total's, whose medians pool them all (D-083)
-    const n = k => r[k] ?? 0, anomalies = n("anomalies");
+    const n = k => r[k] ?? 0, anomalies = n("anomalies"), accuracy = accuracyOf(r);
     const medians = {  // the hackathon view has no time to detect (D-090)
       ...(VIEW === "demo" ? { median_time_to_detect_seconds: tenth(r.medianTimeToDetect) ?? null } : {}),
       median_time_to_remediate_seconds: tenth(r.medianTimeToRemediate) ?? null,
@@ -1018,7 +1018,7 @@ const ROW_INFO = {
         correct: n("correct"),
         wrong_action: n("wrongAction"),
         false_alarms: n("falseAlarms"),
-        accuracy: anomalies ? Math.round((n("correct") / anomalies) * 100) / 100 : null,
+        accuracy: accuracy < 0 ? null : Math.round(accuracy * 100) / 100,
         ...medians,
       },
       flags: [n("wrongAction") && "wrong_action", n("falseAlarms") && "false_alarms"].filter(Boolean),
@@ -2054,9 +2054,12 @@ function updatePill(g, q) {
 // the Total up and pools its medians, and the names come with it, as the rows' do, D-068). It lives
 // outside #rows, which render() syncs one child per service and would take it for a row it no
 // longer has.
+// - Accuracy (D-109): correct answers over anomalies plus false alarms, so an action on nothing
+//   costs as much as a missed or wrong answer, and it is the correct share of a card's bar.
 // - Beside the leaderboard, the Total's hero: its accuracy as a ring (all the use cases' correct
-//   answers over all their anomalies, not an average of their accuracies), with its correct,
-//   wrong-action and false-alarm counts in the same card, and its two medians as tiles under it.
+//   answers over all their anomalies and false alarms, not an average of their accuracies), with
+//   its correct, wrong-action and false-alarm counts in the same card, and its two medians as
+//   tiles under it.
 // - The leaderboard: a card per use case, best accuracy first. A card has its rank, its name, how
 //   many of its anomalies are caught (right or wrong), its accuracy, a bar of BOARD_SEGMENTS
 //   segments split between its correct, wrong, false-alarm and open (neither right nor wrong yet)
@@ -2066,8 +2069,10 @@ const BOARD_SEGMENTS = 24;
 const scoreRows = document.getElementById("score-rows");
 const scoreTotal = besideTip(document.getElementById("score-total"));
 const scoreTiles = document.querySelector(".sb-side");
-const accuracyOf = r => r.anomalies ? (r.correct ?? 0) / r.anomalies : -1;
-const pctText = r => r.anomalies ? `${Math.round(accuracyOf(r) * 100)}%` : "—";
+// -1, shown "—", with neither anomalies nor false alarms yet; a team with only false alarms has 0 %.
+const scoredOf = r => (r.anomalies ?? 0) + (r.falseAlarms ?? 0);
+const accuracyOf = r => scoredOf(r) ? (r.correct ?? 0) / scoredOf(r) : -1;
+const pctText = r => scoredOf(r) ? `${Math.round(accuracyOf(r) * 100)}%` : "—";
 const openOf = r => Math.max(0, (r.anomalies ?? 0) - (r.correct ?? 0) - (r.wrongAction ?? 0));
 
 function setCounts(host, r) {
@@ -2131,8 +2136,8 @@ function updateTeamCard(li, r, rank) {
   setAttr(li, "data-tip", jsonTip(ROW_INFO.score(r)));
 }
 
-// Best first: cards sort by accuracy, highest on top; a team with no anomalies yet sinks to the
-// bottom, and ties keep the state's order.
+// Best first: cards sort by accuracy, highest on top; a team with neither anomalies nor false
+// alarms yet sinks to the bottom, and ties keep the state's order.
 function renderScore(score) {
   if (!score) return;
   const total = score.total || {};

@@ -7075,6 +7075,22 @@ hint's wait; `workshop_stack.tftest.hcl` and `tests/test_schema_vs_ddl.py`,
 sooner.
 Amends D-064 and D-088.
 
+### D-109 · DECISION · Accuracy counts false alarms
+**What.** The scoreboard's accuracy was `correct / anomalies`, so a false alarm (a decision that
+matches no anomaly and does something, D-076) cost nothing: an agent that rolled back on every
+window scored as well as one that acted only on incidents.
+**Choice.** The user's, on 2026-12-07, over a second precision score: one accuracy, `correct /
+(anomalies + false_alarms)`. Each false alarm counts as one more thing the team got wrong.
+- It is the correct share of a card's bar, which already splits correct, wrong, false-alarm and
+  open over that same total. One number still ranks the leaderboard.
+- `false_alarms` stays per acting decision: two rollbacks in a row on normal traffic are two false
+  alarms, the pipeline's mistake. An OBSERVE on a detector false alarm still costs nothing.
+- A use case with neither anomalies nor false alarms shows "—" and sinks; one with only false
+  alarms shows 0 %.
+**Impact.** `scripts/opswall/static/opswall.js` (`accuracyOf`, `pctText`, the score tooltip's
+`accuracy`). The ratio is the page's; `progress` and its Flink INSERT are unchanged, so no Terraform.
+Amends D-076.
+
 ### D-110 · FIX · Ctrl-C stops ops-sim between ticks, and a lost record says so
 **What.** A checkout false alarm on 2026-12-07 was a right decision: ZD-53598, a P2 from the
 really-HIGH SCALE_OUT template, decided SCALE_OUT, but `answer_key` had no record for it. It was
