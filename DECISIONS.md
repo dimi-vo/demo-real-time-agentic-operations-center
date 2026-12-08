@@ -7279,3 +7279,31 @@ aggregate. The presentation view is otherwise unchanged.
 **Impact.** `docs/data-flow.html` (regenerated), `docs/data-flow.md`; the gitignored generator.
 Amends D-102 (the join on window_end is a node, not a caption) and D-089 (the priority filters are
 nodes).
+
+### D-119 · DECISION · A simple data-flow diagram: three use cases, four unnamed nodes each
+**What.** The user wanted a simpler version of the data-flow diagram that shows plainly that the
+workshop has three use cases, without payments, at the highest level.
+**Choice.** Asked for by the user on 2026-12-08. A page of its own, `docs/data-flow-simple.html`,
+built by `.scratch/data-flow/build_simple.py`, beside the full diagram, which is unchanged.
+- Three use-case outlines, web-gateway, checkout and Code security incidents, each a row of four
+  nodes: one input topic, one **Flink** node, one **Streaming Agents** node, one decisions topic.
+  Payments isn't drawn.
+- Nothing is named: the boxes say what they are ("input", "Flink", "Streaming Agents",
+  "decisions", "answer key", "external agent"), not which topic or agent. web-gateway's three
+  inputs are one input; checkout's three agents are one node. The hover text says what each holds
+  or does, without names.
+- A first version drew every input and agent by name, Flink as one node across the three rows;
+  the user asked for this one instead.
+- No score: neither the progress statement nor `progress`. ops-sim, the answer key with the ops
+  wall, the external agent over A2A and the web-gateway loop stay. No buttons (no focus,
+  LangGraph or presentation view); it follows the wall's theme as the full diagram does.
+**Impact.** `docs/data-flow-simple.html` (new), `docs/data-flow.md`; the gitignored generator. Not
+linked from or served by the wall. No Terraform.
+
+### D-120 · DECISION · `ops-wall --demo` listens on 8081
+**What.** The wall listened on 8000 in either view, so the demo view couldn't run beside the
+hackathon one on the same machine without `--port`.
+**Choice.** Asked for by the user on 2026-12-08: with `--demo` the default port is 8081; without it,
+8000 as before. An explicit `--port` wins in either view.
+**Impact.** `scripts/opswall/app.py` (`--port` has no argparse default; `main` picks it). No
+Terraform.

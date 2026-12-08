@@ -146,16 +146,20 @@
               <span class="l key">FROM `my_events` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */</span>
               <span class="l">  AS events;</span>
               <span class="l"> </span>
-              <span class="l cmt">-- In a window: on the table inside TUMBLE</span>
+              <span class="l cmt">-- In a window: hint the table in a WITH, then window that</span>
+              <span class="l">WITH events AS (</span>
+              <span class="l key">  SELECT * FROM `my_events` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */</span>
+              <span class="l">)</span>
               <span class="l">SELECT ...</span>
               <span class="l">FROM TABLE(TUMBLE(</span>
-              <span class="l key">  TABLE `my_events` /*+ OPTIONS('scan.startup.mode'='earliest-offset') */,</span>
+              <span class="l">  TABLE events,</span>
               <span class="l">  DESCRIPTOR(`event_time`),</span>
               <span class="l">  INTERVAL '10' SECOND))</span>
             </div>
             <div class="prose">
               <p>Put this hint on every table your statement reads, right after the table's name and before its alias.
-                The statement then starts at the table's first row, so it also sees the rows written before it
+                Flink does not accept it on a <code>TABLE</code> argument inside <code>TUMBLE</code>, so a windowed
+                read puts it in a <code>WITH</code> and windows that. The statement then starts at the table's first row, so it also sees the rows written before it
                 started: up to 24 hours of them. The hint puts the starting point in the statement itself, whatever
                 the table's own <code>scan.startup.mode</code> says.</p>
               <p>You start, stop and restart statements as you build. From the latest offset, a statement sees only

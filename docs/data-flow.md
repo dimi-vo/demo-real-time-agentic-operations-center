@@ -49,6 +49,14 @@ wall.
 The ops wall reads every topic but `web_gateway_logs`, `web_gateway_log_windows`, `cve_findings`, `ticket_triage` and `ticket_backlog`, so it has no edges. `evaluate` scores the agents' outputs against
 `answer_key`.
 
+## Simple version
+
+`docs/data-flow-simple.html` (`.scratch/data-flow/build_simple.py`, D-119) draws the three use cases
+without payments, each a row of four unnamed nodes: an **input** topic, **Flink**, **Streaming
+Agents**, a **decisions** topic. No topic or agent is named. No score, no buttons; ops-sim, the
+answer key, the ops wall, the external agent over A2A and the web-gateway loop are drawn as in the
+full diagram.
+
 ## Outside Confluent Cloud
 
 - **ops-sim** writes the five inputs (`service_metrics`, `service_deployments`,

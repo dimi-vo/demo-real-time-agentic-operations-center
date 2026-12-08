@@ -3,7 +3,7 @@
 Reads the attendee's topics with the Kafka + Schema Registry keys on their credential
 card (``credentials.env`` or ``--creds <prefix>.env``) into an OpsWallState
 (``scripts/opswall/consumer.py``), serves a FastAPI + static-JS
-single-page app at http://localhost:8000, and pushes updates over a websocket at
+single-page app at http://localhost:8000 (8081 with ``--demo``), and pushes updates over a websocket at
 ~4 Hz. Only consumes — never touches Flink, never produces, costs nothing beyond
 the Kafka egress. Missing topics are not fatal — the wall renders with empty
 charts, and ``/healthz`` carries the reason. Stop with Ctrl-C.
@@ -50,7 +50,7 @@ PRESENTER_PASSWORD_HASH = "bfdf0a3b74bdeba33073140bd179487a3fa3dd5979fcb620e97da
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="ops-wall — live Self-Healing IT dashboard")
     p.add_argument("--creds", help="Path to your <prefix>.env credential card (default: credentials.env)")
-    p.add_argument("--port", type=int, default=8000, help="Local port (default 8000)")
+    p.add_argument("--port", type=int, help="Local port (default 8000, or 8081 with --demo)")
     p.add_argument(
         "--host", default="127.0.0.1",
         help="Bind host (default 127.0.0.1; use 0.0.0.0 to show on a second device)",
@@ -79,6 +79,8 @@ def _parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = _parser().parse_args()
+    if args.port is None:  # the demo view on a port of its own, so it can run beside the hackathon one
+        args.port = 8081 if args.demo else 8000
     if args.presenter and not _presenter_password_ok():
         sys.exit("ops-wall: wrong presenter password")
     logging.basicConfig(
