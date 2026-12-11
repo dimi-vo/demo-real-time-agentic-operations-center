@@ -1,7 +1,7 @@
 CREATE CONNECTION `patch_agent_connection`
 WITH (
   'type' = 'a2a',
-  'endpoint' = 'https://newark-harry-combining-tomorrow.trycloudflare.com',
+  'endpoint' = '<your patch-agent URL>',
   'username' = 'workshop',
   'password' = 'workshop'
 );
