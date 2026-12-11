@@ -102,8 +102,8 @@ html { background: var(--bg); }
 body {
   margin: 0; color: var(--text);
   min-height: 100vh;
-  padding: calc(28px + env(safe-area-inset-top, 0px)) clamp(16px, 3vw, 40px)
-    calc(56px + env(safe-area-inset-bottom, 0px));
+  --gutter: clamp(16px, 3vw, 40px);
+  padding: 14px var(--gutter) calc(56px + env(safe-area-inset-bottom, 0px));
   background-color: var(--bg);
   background-image: radial-gradient(var(--dots) 1px, transparent 1px);
   background-size: 24px 24px;
@@ -115,15 +115,21 @@ body {
 /* One column for the whole page, as wide as the screen (D-081) */
 .page { display: flex; flex-direction: column; gap: 28px; }
 
-/* Header */
+/* Header, pinned to the top as the page scrolls, as the team pages' (site/). It runs the full width,
+   out into the gutters (--gutter, the body's side padding), on the page's colour so nothing shows
+   through. The other half of the 28px above it is the body's padding, which scrolls away. */
 .top {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-  gap: 16px; padding-bottom: 20px; border-bottom: 1px solid var(--hairline);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;
+  position: sticky; top: 0; z-index: 10;
+  margin-inline: calc(-1 * var(--gutter));
+  padding: calc(14px + env(safe-area-inset-top, 0px)) var(--gutter) 20px;
+  background: var(--bg); border-bottom: 1px solid var(--hairline);
 }
 .title { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .top .logo { width: calc(28px * var(--fs)); height: calc(28px * var(--fs)); flex: none; }
 /* The heading, a lockup (D-105): the name, REAL-TACO, set big, its hyphen amber; a rule; and what it
-   stands for as a two-line caption in spaced capitals, the initials brighter. */
+   stands for as a two-line caption in spaced capitals, the initials brighter: all of Real, as the
+   name spells it out, then T, A, C, O. */
 .top h1 { margin: 0; display: flex; align-items: center; gap: calc(12px * var(--fs)); }
 .top h1 .name { font-size: calc(27px * var(--fs)); font-weight: 700; letter-spacing: 0.01em; line-height: 1; }
 .top h1 .dash { color: var(--accent); }
