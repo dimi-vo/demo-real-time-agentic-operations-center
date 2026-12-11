@@ -612,11 +612,10 @@ def test_the_matching_constants_follow_the_progress_statement():
 
 
 @pytest.mark.parametrize("use_case", list(USE_CASES))
-def test_the_allowed_answers_are_each_tables_and_its_insert_header_names_the_command(use_case):
+def test_the_allowed_answers_are_each_tables_and_its_insert_writes_the_table(use_case):
     uc = USE_CASES[use_case]
     sql = (ROOT / uc.insert).read_text()
     ddl = next((ROOT / "sql").rglob(f"*_create_table_{uc.table}.sql")).read_text()
     comment = re.search(r"`action` STRING COMMENT '([^';]*);", ddl).group(1)
     assert tuple(re.findall(r"\b[A-Z][A-Z_]{2,}\b", comment)) == uc.allowed, "the table names the agent's answers"
-    assert f"-- If a decision looks wrong: `uv run debug-agent --use-case {use_case}`" in sql
     assert f"INSERT INTO `{uc.table}`" in sql

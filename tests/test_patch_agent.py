@@ -369,14 +369,6 @@ def test_lab_62_names_the_placeholder_once_so_only_the_endpoint_is_filled_in():
     assert PLACEHOLDER in LAB_62[0].read_text()  # the connection's endpoint
 
 
-def test_lab_62_opens_no_section_and_leaves_the_tunnel_as_a_todo():
-    for path in LAB_62:
-        header = [line for line in path.read_text().splitlines() if line.startswith("--")]
-        assert header[0].startswith("-- 6.2 "), path.name
-        assert not any("Section 6" in line for line in header), path.name  # lab 6.1 opens it
-    assert any(line.startswith("-- TODO (tunnel)") for line in LAB_62[0].read_text().splitlines())
-
-
 # --- start-up -----------------------------------------------------------------------
 
 

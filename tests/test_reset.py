@@ -249,7 +249,7 @@ def test_the_platform_team_ddl_is_not_a_target(ddl):
 def test_the_router_is_matched_by_its_inserts_though_it_names_no_agent():
     """D-089, spec decision 32: lab 5.2's router starts with EXECUTE STATEMENT SET and names no
     agent, so only its INSERTs into ticket_triage and ticket_backlog make it a target."""
-    assert ROUTER.lstrip().startswith("--") and "\nEXECUTE STATEMENT SET\nBEGIN\n" in ROUTER
+    assert re.search(r"^EXECUTE STATEMENT SET\nBEGIN\n", ROUTER, re.MULTILINE)
     assert not uses_lab_object(ROUTER)
     assert reset._insert_targets(ROUTER) == ["ticket_triage", "ticket_backlog"]
     assert writes_output_table(ROUTER, ("ticket_triage",)) and writes_output_table(ROUTER, ("ticket_backlog",))

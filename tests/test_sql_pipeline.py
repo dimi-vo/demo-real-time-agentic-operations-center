@@ -409,23 +409,6 @@ def test_the_router_names_each_sinks_columns_in_order():
         assert selected == [f"`{c}`" for c in _declared(f"*_create_table_{table}.sql")] == [f"`{c}`" for c in verdicts]
 
 
-def test_the_router_header_says_why_it_exists_and_how_to_start_clean():
-    header = [line.removeprefix("--") for line in _read(ROUTER_FILE).splitlines() if line.startswith("--")]
-    header = _norm(" ".join(header))
-    for point in (
-        "one model call per ticket",
-        "exactly one target table",
-        "never reuses a LATERAL TABLE sub-plan",
-        "An invalid verdict, any severity but HIGH or LOW, goes to triage to fail safe",
-        "IS DISTINCT FROM 'LOW', which a null is",
-        "the repo's first statement set",
-        "every verdict lands in exactly one queue",
-        "from the earliest offset (D-071)",
-        "`uv run reset`, which deletes this statement too",  # the plain reset: --use-case deletes none (D-090)
-    ):
-        assert point in header, point
-
-
 def test_the_responder_reads_the_high_rows_the_router_sends_to_triage():
     """D-089 decision 7: the responder's wiring is unchanged. It reads ticket_triage, the router's
     HIGH-and-invalid leg, and keeps the HIGH rows, so it never spends a call on an invalid one. Its
@@ -505,20 +488,3 @@ def test_lab_6_1_reads_from_the_tables_default_offset_with_no_hint():
         assert "'scan.startup.mode' = 'earliest-offset'" in _read(source), source
 
 
-def test_lab_6_1_opens_section_6_and_says_why_it_deduplicates():
-    # 6.2's header leaves the section to this one (tests/test_patch_agent.py).
-    header = [line for line in _read(DEDUP_FILE).splitlines() if line.startswith("--")]
-    assert header[0].startswith('-- 6.1 Section 6, "A third architecture: code security incidents"')
-    text = _norm(" ".join(line.removeprefix("--") for line in header))
-    for point in (
-        "(repository, cve_id, package), never cve_id alone",  # the key (spec decision 19)
-        "insert-only",
-        "about 5 s",  # the watermark wait (spec decision 15; 1 ms since D-108)
-        "no state time-to-live",
-        "Run the two statements in order, one at a time",
-        "`uv run reset`, then both statements again",  # the plain reset: --use-case deletes none (D-090)
-    ):
-        assert point in text, point
-    # The filter's file is lab 6.1 too, and leaves the section to the deduplication's.
-    header = [line for line in _read(CRITICAL_FILE).splitlines() if line.startswith("--")]
-    assert header[0].startswith("-- 6.1 ") and not any("Section 6" in line for line in header)

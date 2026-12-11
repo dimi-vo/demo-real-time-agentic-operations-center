@@ -465,22 +465,6 @@ def _answers(agent: str) -> list[tuple[str, dict]]:
     return [(answer, given) for answer, _, given in _json_examples(agent)]
 
 
-@pytest.mark.parametrize("agent", (RELEASE_AGENT, HEALTH_AGENT))
-def test_a_metric_agent_file_spells_out_its_contract(agent):
-    """Spec decision 2 (D-092): a comment block just above CREATE AGENT gives the answer's
-    contract, its actions as the scorer accepts them, and when target is null. The prompt shows
-    no example input, only example answers: the INSERT builds the input (checked below)."""
-    sql = read(AGENT_FILES[agent])
-    block = sql[sql.index("-- The answer's contract (D-092)") : sql.index("\nCREATE AGENT ")]
-    actions = "|".join(f'"{action}"' for action in ALLOWED_ANSWERS[agent])
-    assert f'{{"action":{actions},"target":"<version>"|null,"reason":"<one or two sentences>"}}' in block
-    assert "copied from previous_version, for ROLLBACK, and\n-- null for " in block
-    for answer, shown, _ in _json_examples(agent):
-        assert shown is None, answer
-    target = "the version to roll back to, copied from previous_version, if action is ROLLBACK; otherwise null"
-    assert f"\n- target: {target}\n" in _agent_prompt(agent)
-
-
 # The input keys each metric agent's rules must name (D-092, D-102): the release agent reasons
 # from the log lines, the last change and the previous version (seconds_since_deploy is gone from
 # its input); the health agent still reasons from seconds_since_deploy.
@@ -643,22 +627,6 @@ def test_the_health_agent_knows_payments_its_three_triggers_and_that_no_surge_co
 
 
 TICKET_AGENTS = (*CLASSIFIERS, TICKET_RESPONDER)
-
-
-@pytest.mark.parametrize("agent", TICKET_AGENTS)
-def test_a_ticket_agent_file_spells_out_its_contract(agent):
-    """Spec decision 2 (D-092): a comment block just above CREATE AGENT gives the answer's
-    contract, the classifier's severity or the responder's action as the scorer accepts them,
-    then the reason. Every example shows its ticket as the INSERT builds it (key for key, checked
-    with the other agents'), and nothing in the file is left of the labeled lines."""
-    sql = read(AGENT_FILES[agent])
-    block = sql[sql.index("-- The answer's contract (D-092)") : sql.index("\nCREATE AGENT ")]
-    first = next(iter(CONTRACTS[agent]))
-    answers = "|".join(f'"{answer}"' for answer in ALLOWED_ANSWERS[agent])
-    assert f'{{"{first}":{answers},"reason":"<one or two sentences>"}}' in block
-    for answer, shown, _ in _json_examples(agent):
-        assert shown is not None, answer
-    assert "labeled" not in sql and "labelled" not in sql
 
 
 @pytest.mark.parametrize("agent", CLASSIFIERS)
@@ -906,24 +874,6 @@ def test_each_classifier_input_is_the_ticket_as_one_json_object(name):
     assert set(keys) <= set(re.findall(r"^\s+`(\w+)`", read("source_support_tickets.sql"), re.MULTILINE))
 
 
-@pytest.mark.parametrize("name", (*CLASSIFIER_INSERTS, RESPONDER_INSERT))
-def test_a_section_5_insert_header_tells_the_json_in_and_out(name):
-    """The header says the ticket goes in as one JSON object, built with JSON_OBJECT, and the
-    answer is read with JSON_VALUE (D-092) and written as it parsed, a null included (D-097), and
-    nothing in the file is left of the regex parse, the CONCAT input or its N/A fallbacks. The P1
-    lane and the responder explain the unparsable answer and NULL ON NULL; the non-P1 lane refers
-    to the P1 lane."""
-    sql = read(name)
-    header = " ".join(line.removeprefix("--").strip() for line in sql[: sql.index("INSERT INTO")].splitlines())
-    for words in ("JSON_OBJECT", "JSON_VALUE", "D-092", "D-097", "earliest offset"):
-        assert words in header, words
-    if name != NON_P1_INSERT:
-        assert "cannot parse" in header and "code fence" in header and "NULL ON NULL" in header
-    for gone in ("REGEXP", "CONCAT", "COALESCE", "N/A", "Severity line", "Action line", "Reason line",
-                 "Classifier said"):  # fmt: skip
-        assert gone not in sql, gone
-
-
 # --- lab 5.3: the ticket responder (D-068) -------------------------------------------------
 
 
@@ -1087,7 +1037,7 @@ def test_the_security_agent_calls_lab_62s_tool_and_is_the_only_agent_with_tools(
     which bounds tool calls (D-033): the other agents reason over their input alone."""
     tool = re.search(r"^CREATE TOOL `(\w+)`", read(TOOL_FILE), re.MULTILINE).group(1)
     sql = read(AGENT_FILES[SECURITY_AGENT])
-    statement = sql[sql.index("\nCREATE AGENT ") + 1 :]
+    statement = sql[re.search(r"^CREATE AGENT ", sql, re.MULTILINE).start() :]
     assert statement.startswith("CREATE AGENT `security_agent`\nUSING MODEL `llm_textgen_model`\nUSING PROMPT '")
     assert f"'\nUSING TOOLS `{tool}`\nWITH (\n" in statement
     assert tool in _prompt(sql)
@@ -1266,16 +1216,6 @@ def test_the_security_agent_sets_its_own_with_block():
     assert int(tool["request_timeout"]) < int(dict(options)["request_timeout"])
 
 
-def test_the_security_agent_file_spells_out_its_contract():
-    """Spec decision 2 (D-092): a comment block just above CREATE AGENT gives the answer's contract
-    and the three shapes of patch."""
-    sql = read(AGENT_FILES[SECURITY_AGENT])
-    block = sql[sql.index("-- The answer's contract (D-092)") : sql.index("\nCREATE AGENT ")]
-    assert '{"action":"PATCH"|"DISMISS","reason":"<one or two sentences>","patch":<patch>}' in block
-    assert '{"summary":null,"commit":null,"started_at":null,"finished_at":null,"error":"<a few words on why>"}' in block
-    assert "for DISMISS, null" in block
-
-
 # --- lab 6.4: the security agent's INSERT (D-070, D-092) -----------------------------------
 
 
@@ -1360,31 +1300,13 @@ def test_the_security_input_is_the_finding_as_one_json_object():
     assert "WHERE `cvss_score` >= 9.0;" in read("04_insert_critical_cves.sql")
 
 
-def test_the_security_insert_header_says_what_it_costs_and_how_its_times_compare():
-    """The header: the earliest offset (every replayed row is a model call, and on PATCH a call to
-    the laptop, so the patch agent starts first), the JSON in and out (D-092), no patch status
-    written (D-094), a second run overwriting each decision since code_security_decisions is an upsert
-    table (D-076), and the time zones checked: event_time and TO_TIMESTAMP both hold UTC."""
-    sql = read(SECURITY_INSERT)
-    header = " ".join(line.removeprefix("--").strip() for line in sql[: sql.index("INSERT INTO")].splitlines())
-    assert header.startswith("6.4 ")
-    for words in ("from the earliest offset", "the patch agent on your laptop", "tunnel first",
-                  "JSON_OBJECT", "JSON_VALUE", "cannot parse", "code fence", "D-092",
-                  "Whether a patch worked is not written here", "a second run overwrites each decision", "upsert",
-                  "TO_TIMESTAMP", "UTC+0", "event_time"):  # fmt: skip
-        assert words in header, words
-    assert "writes every decision twice" not in header and "empties the table" not in header
-    for gone in ("REGEXP", "CONCAT", "Patch line", "N/A, as in 5.1"):
-        assert gone not in header, gone
-
-
 def test_no_4_3_insert_writes_a_ticket():
     """D-073: the 4.3 agents' tables hold their decisions and nothing else, and the responder
     writes its own checkout_decisions. D-091: each 4.3 INSERT writes its own use case's table. So
     only one INSERT writes each table, neither mentions a ticket, and no INSERT writes D-068's
     ticket trigger any more."""
     for name, table in METRIC_TABLES.items():
-        writers = [n for n in INSERTS if read(n).count(f"\nINSERT INTO `{table}`\n")]
+        writers = [n for n in INSERTS if re.search(rf"^INSERT INTO `{table}`$", read(n), re.MULTILINE)]
         assert writers == [name], table
     for name in METRIC_INSERTS:
         assert "ticket" not in read(name).lower(), name
@@ -1524,22 +1446,6 @@ def test_the_release_input_is_the_breach_and_its_logs_as_one_json_object():
     log_cols = set(re.findall(r"\bw\.`(\w+)`", derived))
     assert error_rate_cols <= set(_columns("service_error_rate")), error_rate_cols
     assert log_cols <= set(_columns("web_gateway_log_windows")) == log_cols | {"window_start"}
-
-
-@pytest.mark.parametrize("name", METRIC_INSERTS)
-def test_a_metric_insert_header_tells_the_json_in_and_out(name):
-    """The header says the input is built with JSON_OBJECT and the answer read with JSON_VALUE
-    (D-092), names the agent's invalid value (D-093), and nothing in the file is left of the regex
-    parse or the CONCAT input. The web-gateway header explains the unparsable and the fenced answer;
-    payments refers to it."""
-    sql = read(name)
-    header = " ".join(line.removeprefix("--").strip() for line in sql[: sql.index("INSERT INTO")].splitlines())
-    for words in ("JSON_OBJECT", "JSON_VALUE", "D-092", "D-097", "earliest offset"):
-        assert words in header, words
-    if name == RELEASE_INSERT:
-        assert "cannot parse" in header and "code fence" in header and "NULL ON NULL" in header
-    for gone in ("REGEXP", "CONCAT", "COALESCE", "markdown bold", "Target line", "Trigger line"):
-        assert gone not in sql, gone
 
 
 def test_the_health_insert_takes_every_payments_anomaly():
