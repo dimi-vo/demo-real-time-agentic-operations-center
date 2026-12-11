@@ -579,7 +579,7 @@ def _need(console: Console, topic: str, records: list[dict] | None, fill: str) -
     """A platform topic's records; a missing topic stops the run, an empty one is said and read as
     no records."""
     if records is None:
-        raise SystemExit(f"`{topic}` doesn't exist yet. Ask your platform team to re-apply.")
+        raise SystemExit(f"`{topic}` doesn't exist yet. Ask your platform team to run `uv run create-statements`.")
     if not records:
         console.print(f"[yellow]`{topic}` has no rows yet. {fill} to fill it.[/yellow]")
     return records

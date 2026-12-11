@@ -9,7 +9,7 @@ confluent_cloud_api_secret = "<organization-admin-global-api-secret>"
 
 # The one environment's display name, used as-is: letters, digits, "_" and "-",
 # starting and ending with a letter or digit. The presenter passes it to
-# `uv run deploy --track pre-provisioned --environment <name>`; participants see
+# `uv run deploy --environment <name>`; participants see
 # only this environment, so their deploy finds it without the flag.
 environment_name = "hackathon"
 
@@ -23,7 +23,7 @@ participant_emails = [
 ]
 
 # One name per team, at least one. Each team gets a Flink compute pool,
-# RIVER-OOPS-DEMO-<team>-pool, so a name is letters, digits, "_" and "-",
+# <team>-pool, so a name is letters, digits, "_" and "-",
 # starting with a letter or digit. Names are compared case-insensitively.
 teams = [
   "checkout",
@@ -33,9 +33,9 @@ teams = [
 ]
 
 # Optional; these are the defaults. The cluster and every pool go in the one
-# region, so check the CSP Hosted model AND the Real-Time Context Engine /
-# Lightning Tables are available there (AWS only, ~11 regions). flink_max_cfu is
-# the ceiling for each pool, the platform pool included.
+# region, so check the CSP Hosted model (`uv run create-statements --model`) AND
+# the Real-Time Context Engine / Lightning Tables are available there (AWS only,
+# ~11 regions). flink_max_cfu is the ceiling for each pool, the platform pool
+# included.
 region        = "eu-central-1"
 flink_max_cfu = 50
-# csp_hosted_model = "anthropic.claude-sonnet-4-6"

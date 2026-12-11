@@ -1,5 +1,6 @@
--- The setup check's one record, into hackathon_ready (sql/hackathon_ready.sql). The platform
--- team's Terraform runs this INSERT once, right after creating the table, in every environment.
+-- The setup check's one record, into hackathon_ready (sql/hackathon_ready.sql).
+-- `uv run create-statements` runs this INSERT once, right after creating the table, in every
+-- environment.
 -- It is bounded: it writes the row and completes. `uv run validate-setup` and `uv run ops-wall
 -- --validate-setup` read the record back.
 

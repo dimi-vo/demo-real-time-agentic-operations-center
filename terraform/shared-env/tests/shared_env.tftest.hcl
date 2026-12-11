@@ -1,9 +1,10 @@
-# The shared root on its own: one environment with the workshop in it, one pool per team
-# beside the platform pool, and every participant bound directly as EnvironmentAdmin. What the
-# workshop holds (the cluster, the platform pool and the statements) is
-# modules/workshop_stack's, tested in ../modules/tests/workshop_stack.tftest.hcl; here only how this
-# root uses it. `terraform test` (Terraform >= 1.7 for mock_provider). Every provider is
-# mocked, so nothing here talks to Confluent Cloud or sleeps.
+# The shared root on its own: one environment with the workshop's cluster and platform pool in
+# it, one pool per team beside the platform pool, and every participant bound directly as
+# EnvironmentAdmin. The cluster and the platform pool are modules/workshop_stack's, tested in
+# ../modules/tests/workshop_stack.tftest.hcl; here only how this root uses it. No statement:
+# `uv run create-statements` creates them after the apply (D-122). `terraform test`
+# (Terraform >= 1.7 for mock_provider). The provider is mocked, so nothing here talks to
+# Confluent Cloud.
 
 mock_provider "confluent" {
   mock_resource "confluent_environment" {
@@ -19,12 +20,6 @@ mock_provider "confluent" {
     }
   }
 
-  mock_data "confluent_flink_region" {
-    defaults = {
-      rest_endpoint = "https://flink.us-east-1.aws.confluent.cloud"
-    }
-  }
-
   # Each participant is a different user, so a binding on the wrong one shows.
   override_data {
     target = data.confluent_user.participant["jane.doe@example.com"]
@@ -36,7 +31,7 @@ mock_provider "confluent" {
     values = { id = "u-john01" }
   }
 
-  # Every pool gets its own ID, so a statement on the wrong pool shows.
+  # Every pool gets its own ID, so the workshop output's IDs show which pool is which.
   override_resource {
     target = module.workshop_stack.confluent_flink_compute_pool.main
     values = { id = "lfcp-platform" }
@@ -58,17 +53,6 @@ mock_provider "confluent" {
   }
 }
 
-mock_provider "http" {
-  mock_data "http" {
-    defaults = {
-      status_code   = 200
-      response_body = jsonencode({ spec = { owner = { id = "u-abc123", kind = "User" } } })
-    }
-  }
-}
-
-mock_provider "time" {}
-
 # Three teams and two participants, both listed out of order, so the output's sorting shows.
 variables {
   confluent_cloud_api_key    = "mock-key"
@@ -78,9 +62,9 @@ variables {
   teams                      = ["red", "green", "blue"]
 }
 
-# One environment, named as given with no suffix, and the workshop's one cluster in it: every
-# statement's database is the cluster's name.
-run "one_environment_and_one_cluster" {
+# One environment, named as given with no suffix. Its one cluster, R-TACO-DEMO-CLUSTER, is
+# modules/workshop_stack's (../modules/tests/workshop_stack.tftest.hcl).
+run "one_environment" {
   command = plan
 
   assert {
@@ -89,14 +73,6 @@ run "one_environment_and_one_cluster" {
       confluent_environment.main.stream_governance[0].package == "ESSENTIALS"
     )
     error_message = "the environment should be named var.environment_name as-is, with Stream Governance ESSENTIALS"
-  }
-
-  assert {
-    condition = alltrue([
-      for s in values(module.workshop_stack.flink_statements) :
-      s.catalog == "r-taco-hackathon" && s.database == "R-TACO-DEMO-CLUSTER"
-    ])
-    error_message = "every statement must target this environment and its one cluster, R-TACO-DEMO-CLUSTER"
   }
 }
 
@@ -117,12 +93,12 @@ run "a_pool_per_team_beside_the_platform_pool" {
         [for p in values(confluent_flink_compute_pool.team) : p.display_name],
         )) == sort([
         "R-TACO-DEMO-pool",
-        "R-TACO-DEMO-red-pool",
-        "R-TACO-DEMO-green-pool",
-        "R-TACO-DEMO-blue-pool",
+        "red-pool",
+        "green-pool",
+        "blue-pool",
       ])
     )
-    error_message = "expected 4 pools: R-TACO-DEMO-pool and R-TACO-DEMO-<team>-pool for each of the 3 teams"
+    error_message = "expected 4 pools: R-TACO-DEMO-pool and <team>-pool for each of the 3 teams"
   }
 
   assert {
@@ -162,71 +138,6 @@ run "every_participant_is_a_direct_environment_admin" {
   }
 }
 
-# The apply runs no lab statement, not even lab 6.2's connection: participants write them all
-# (D-085). Nor any of the seven intermediate tables: each team designs its own pipeline, so it
-# gets the inputs, the decision tables and progress, and nothing in between (D-090). The RTCE
-# topic on code_security_decisions is a platform resource, so it is there.
-run "no_lab_statement_and_the_rtce_topic" {
-  command = plan
-
-  assert {
-    condition = sort(keys(module.workshop_stack.flink_statements)) == sort([
-      "service_metrics",
-      "service_deployments",
-      "answer_key",
-      "support_tickets",
-      "cve_scans",
-      "web_gateway_logs",
-      "web_gateway_decisions",
-      "payments_decisions",
-      "checkout_decisions",
-      "code_security_decisions",
-      "progress",
-      "llm_textgen_model",
-      "insert_progress",
-      "hackathon_ready",
-      "insert_hackathon_ready",
-    ])
-    error_message = "the shared environment must run the six input tables, the four decision tables, progress, the model, the progress INSERT and the setup check's table and INSERT, and no intermediate table or lab statement"
-  }
-
-  assert {
-    condition     = keys(module.workshop_stack.rtce_topics) == ["code_security_decisions"]
-    error_message = "the shared environment must have one RTCE topic, code_security_decisions"
-  }
-}
-
-# The platform's statements run on the platform pool, as the key's owner, and none on a team
-# pool: the team pools are the teams' own. Applied, so the pool IDs are known.
-run "every_platform_statement_runs_on_the_platform_pool_as_the_key_owner" {
-  assert {
-    condition = (
-      module.workshop_stack.compute_pool_id == "lfcp-platform" &&
-      alltrue([
-        for s in values(module.workshop_stack.flink_statements) :
-        s.compute_pool == "lfcp-platform" && s.principal == "u-abc123"
-      ])
-    )
-    error_message = "every platform statement must run on the platform pool and as the Global key's owner"
-  }
-
-  assert {
-    condition = alltrue([
-      for s in values(module.workshop_stack.flink_statements) :
-      !contains([for p in values(confluent_flink_compute_pool.team) : p.id], s.compute_pool)
-    ])
-    error_message = "no platform statement may run on a team pool"
-  }
-
-  assert {
-    condition = (
-      module.workshop_stack.rtce_topics.code_security_decisions.environment == "env-shared01" &&
-      module.workshop_stack.rtce_topics.code_security_decisions.cluster == module.workshop_stack.cluster_id
-    )
-    error_message = "the RTCE topic must be in this environment, on the workshop's cluster"
-  }
-}
-
 # The block the platform team prints with `terraform output -raw workshop`, and the one
 # validation link.
 run "the_workshop_output_lists_every_team_pool_and_participant" {
@@ -239,11 +150,11 @@ run "the_workshop_output_lists_every_team_pool_and_participant" {
         "lkc-shared01",
         "R-TACO-DEMO-pool",
         "lfcp-platform",
-        "R-TACO-DEMO-red-pool",
+        "red-pool",
         "lfcp-red",
-        "R-TACO-DEMO-green-pool",
+        "green-pool",
         "lfcp-green",
-        "R-TACO-DEMO-blue-pool",
+        "blue-pool",
         "lfcp-blue",
         "jane.doe@example.com",
         "john.smith@example.com",
@@ -254,7 +165,7 @@ run "the_workshop_output_lists_every_team_pool_and_participant" {
 
   assert {
     condition = (
-      can(regex("(?s)R-TACO-DEMO-blue-pool +lfcp-blue\n.*R-TACO-DEMO-green-pool +lfcp-green\n.*R-TACO-DEMO-red-pool +lfcp-red\n", output.workshop)) &&
+      can(regex("(?s)blue-pool +lfcp-blue\n.*green-pool +lfcp-green\n.*red-pool +lfcp-red\n", output.workshop)) &&
       can(regex("(?s)jane\\.doe@example\\.com.*john\\.smith@example\\.com", output.workshop))
     )
     error_message = "the workshop output must list the team pools, each with its ID, and the participants, both sorted"
@@ -294,7 +205,7 @@ run "rejects_duplicate_teams_by_case" {
   expect_failures = [var.teams]
 }
 
-# R-TACO-DEMO-<team>-pool must be a valid pool name.
+# <team>-pool must be a valid pool name.
 run "rejects_a_team_name_with_a_space" {
   command = plan
 

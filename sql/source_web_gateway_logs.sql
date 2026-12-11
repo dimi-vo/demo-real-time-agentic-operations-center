@@ -1,7 +1,7 @@
 -- Source table: web_gateway_logs (append-only, two raw log lines per second from web-gateway)
 --
--- SINGLE SOURCE OF TRUTH for the web_gateway_logs schema (D-102). The platform team's
--- Terraform (platform-team/modules/workshop_stack/statements.tf) creates this table; the
+-- SINGLE SOURCE OF TRUTH for the web_gateway_logs schema (D-102).
+-- `uv run create-statements` creates this table; the
 -- generator (opsgen) serializes against whatever schema Flink registers in Schema Registry
 -- from this DDL (auto.register.schemas off, use.latest.version on). The .avsc copy in schemas/
 -- is for --dry-run and the schema-vs-DDL drift test only (tests/test_schema_vs_ddl.py), never

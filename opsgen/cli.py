@@ -89,7 +89,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--presenter",
         action="store_true",
         help="For a shared environment (AIOPS_SHARED_ENV=1 in the card): you are the presenter, who runs the only "
-        "live generator. Live ops-sim refuses there without it. Ignored in a per-developer environment",
+        "live generator. Live ops-sim refuses there without it. Ignored with a demo card",
     )
     return p
 

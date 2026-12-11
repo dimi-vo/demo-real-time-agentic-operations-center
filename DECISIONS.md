@@ -7307,3 +7307,136 @@ hackathon one on the same machine without `--port`.
 8000 as before. An explicit `--port` wins in either view.
 **Impact.** `scripts/opswall/app.py` (`--port` has no argparse default; `main` picks it). No
 Terraform.
+
+### D-121 · DECISION · `uv run create-statements` creates the platform's Flink statements over the REST API
+**What.** Terraform ran the workshop's 43 Flink statements as heredoc copies of the `sql/` files,
+ordered by a `depends_on` chain with `count = 0` placeholder nodes, and its state drifted from
+Confluent: statements an earlier attempt left behind blocked re-applies with 409 (D-077, D-087).
+The user finds Terraform bad for this and asked on 2026-12-10 for the statements to go through the
+Flink SQL REST API or the Confluent CLI.
+**Options.** (a) The CLI: on Cloud it logs in with email/password or SSO only, `--sql` is inline
+text, there is no catalog flag and no labels. (b) The REST API (`sql/v1`), which the repo already
+calls with the Global key (`scripts/common/flink.py`).
+**Choice.** (b), grilled with the user in `.scratch/statements-rest-api/` (spec and issue 01).
+`uv run create-statements --environment <name or ID> --tfvars terraform/<root>/terraform.tfvars`
+(the key from the root's tfvars file, else from `CONFLUENT_CLOUD_API_KEY` and
+`CONFLUENT_CLOUD_API_SECRET`; the file's `environment_name` too, unless `--environment` is given)
+sends the 15 platform statements, and with `--labs` the demo stack's 43, plus the RTCE topic on
+`code_security_decisions` right after its table. It reads the `sql/` files directly, with the
+comments removed and the hints kept; the model comes from the new `sql/create_model_llm_textgen.sql`
+(`--model`). Each statement has a fixed name, `platform-<path under sql/>`, and every run looks it
+up: RUNNING or COMPLETED with the same SQL is skipped, FAILED, STOPPED or changed is deleted and
+created again, and a lab CREATE AGENT, TOOL or CONNECTION whose SQL changed stops the run with "run
+`uv run reset`". A `SHOW TABLES` probe must complete first; then one statement at a time, in
+Terraform's order, each waited on until RUNNING or COMPLETED (5 minutes at most). The first failure
+stops the run with Flink's detail and exceptions. HTTP errors are retried, and a 409 on create is
+an earlier attempt, waited on by name. `--dry-run` changes nothing. No labels, no pruning.
+**Consequences.**
+- Lab 6.2's endpoint comes from Terraform alone (the user, 2026-12-11: "if the patch_agent url leaves
+  terraform, the script should not run"). `--labs` needs `--tfvars` of a root that declares
+  `variable "patch_agent_url"` and sets it, and stops otherwise; there is no `--patch-agent-url`.
+- Phase 1: Terraform is unchanged and still creates the statements, so the command is not run live
+  yet (it would duplicate Terraform's `tf-…` statements). Issue 02 removes the statements and the
+  RTCE topic from Terraform, after the user's review.
+- The RTCE topic is looked up by name (`GET /rtce/v1/rtce-topics/{topic}`), not by listing.
+**Not checked live.** Everything is tested offline (`tests/test_create_statements.py`, 114 tests).
+Unverified: that `spec.statement` comes back as sent, the 409 on a taken name, the shape of
+`…/exceptions`, the RTCE create, the unqualified CREATE MODEL, and whether the probe catches what
+Terraform's 60 s pause was for.
+**Impact.** `scripts/create_statements.py` (new), `scripts/common/flink.py` (`send` with retries,
+`FlinkSession.for_environment`, `get`, `create`, `delete`, `exceptions`, `FlinkAPIError`),
+`sql/create_model_llm_textgen.sql` (new), `pyproject.toml` (`create-statements`),
+`tests/test_create_statements.py` (new). No Terraform change.
+
+### D-122 · DECISION · Terraform drops its Flink statements and the RTCE topic
+**What.** Phase 2 of D-121. With `uv run create-statements` in place, the user reviewed it and
+asked on 2026-12-11 for the statements to leave Terraform (`.scratch/statements-rest-api/`, issue
+02).
+**Choice.** Terraform builds the environments, the clusters, the pools and the role bindings, and
+nothing that runs SQL:
+- `modules/workshop_stack/statements.tf` is gone (the 43 statements and the RTCE topic), with the
+  60 s `time_sleep`, the Flink-region, organization and Schema Registry lookups, the
+  `flink_statements` and `rtce_topics` outputs and the variables only the statements used
+  (`environment_name`, `deploy_labs`, `intermediate_tables`, `csp_hosted_model`,
+  `patch_agent_url`, `principal_id`, the key and its secret). The roots lose `data "http"
+  "key_owner"` and the `http` and `time` providers.
+- `csp_hosted_model` leaves every root: the model is `create-statements --model`.
+- `patch_agent_url` stays declared and validated in the demo root only, used by no resource:
+  `create-statements --labs` reads it there and refuses a root without it (D-121).
+- Per-developer: one `create-statements --environment <env>` run per environment, documented.
+- No existing environments (the user), so no `removed` blocks and no migration.
+**Consequences.**
+- The order is a fresh apply, then `create-statements`. Starting the demo over is plain `uv run
+  reset`, which deletes the agents' completed CREATE statements, then `create-statements --labs`;
+  `reset-all` leaves those statements, so `reset` follows it.
+- `tests/test_platform_team_sync.py` and the "same as Terraform" test are gone;
+  `tests/test_sql_layout.py` reads the model from `sql/create_model_llm_textgen.sql`. The
+  Terraform tests keep the infrastructure and validation runs.
+- The READMEs, the `.tf` header comments, the root `sql/` headers and the `lookup.py` comment say
+  `create-statements` where they said Terraform.
+**Not checked live.** `terraform fmt`, `init -backend=false`, `validate` and `test` pass offline in
+all four directories, but for shared-env's two runs on the team pools' names, which fail since
+4684ffc renamed the pools to `<team>-pool` and are not this change's. No apply, no live run.
+**Amended 2026-12-11** (`.scratch/remove-per-developer/`). The scripts' "ask your platform team to
+re-run their apply" / "re-apply" messages now say "ask your platform team to run `uv run
+create-statements`". `terraform destroy` deletes the pool, which stops the statements (Confluent
+docs: a pool delete is never refused), then the environment with what's in it; whether the stopped
+statements go with it is not documented or checked live, and Confluent deletes terminal statements
+after 30 days. No cleanup command before destroy. The per-developer root is gone (D-123), and the
+shared-env pool-name runs pass.
+**Impact.** `terraform/modules/**`, the three roots' `main.tf`, `variables.tf`, `versions.tf`,
+`outputs.tf`, `terraform.tfvars.example`, `tests/`, the four READMEs, ten root `sql/` headers,
+`scripts/preprovisioned/lookup.py` (comment), `scripts/create_statements.py` (comment),
+`tests/test_create_statements.py`, `tests/test_sql_layout.py`, `tests/test_progress_sql.py`
+(`sink_progress.sql`'s reworded sentence), `tests/test_platform_team_sync.py` (deleted).
+
+### D-123 · DECISION · No per-developer setup; `uv run deploy --demo` marks the demo card
+**What.** 4684ffc renamed the shared environment's team pools to `<team>-pool`, and the deploy,
+which told a shared environment from a per-developer one by `^R-TACO-DEMO-.+-pool$` (D-079),
+stopped recognising it: shared cards lost `AIOPS_SHARED_ENV=1`, and the ops-sim / reset /
+reset-all guards with it. The user doesn't want a name-based check, and on 2026-12-11 dropped the
+per-developer setup altogether (grilled in `.scratch/remove-per-developer/`).
+**Choice.**
+- Two setups stay: `terraform/shared-env/` and `terraform/demo/`. `terraform/per-developer/` is
+  deleted, and `modules/developer` is inlined into the demo root (its environment and the
+  presenter's EnvironmentAdmin binding). `modules/workshop_stack` stays.
+- Every card the deploy writes is shared unless `uv run deploy --demo` is given. The pools are
+  never looked at. Forgetting the flag fails safe: the presenter gets the guards and adds it. The
+  card field `AIOPS_SHARED_ENV=1` and its readers are unchanged. A re-run that reuses the card
+  keeps its value, whatever `--demo` says.
+- The deploy's email-name search (`<local part>-xxxx_env`) is gone: `--environment` wins, one
+  visible environment is used, several give a "Which environment?" prompt.
+- Team pools stay `<team>-pool`, as 4684ffc made them.
+- `deploy --track` is gone: it had one value, the default. The command is plain `uv run deploy`.
+- A non-shared card is a "demo card". The per-developer guide's common checks (tools, key, users,
+  quotas, region, networking), Cost, Terraform state and troubleshooting moved to
+  `terraform/README.md` and the shared-env guide.
+**Consequences.** Replaces D-079's pool-based detection. The demo output prints the deploy command
+with `--demo`. No existing environments, so no `moved` blocks.
+**Impact.** `deploy.py`, `scripts/preprovisioned/{lookup,provision}.py`, `scripts/common/{card,
+credentials}.py`, `opsgen/cli.py`, `scripts/reset_all.py` (wording), `scripts/create_statements.py`
+(`choose_environment` call), their tests; `terraform/per-developer/` and `terraform/modules/developer/`
+(deleted), `terraform/demo/`, `terraform/shared-env/` tests and comments; the three READMEs.
+
+### D-124 · DECISION · `reset-all` deletes every statement that names a lab object
+**What.** `reset-all` dropped the agents, lab 6.2's tool and its connection but left their
+COMPLETED CREATE statements. `create-statements --labs` skips a statement it finds with the same
+SQL, so after `reset-all` the agents never came back and the agent INSERTs failed. Plain `reset`
+already deletes those statements.
+**Choice.** `reset-all` deletes the running statements and every statement, in any phase, that
+names a lab agent, tool or connection (`reset.uses_lab_object`), waits until they are gone, then
+drops the objects. `reset-all` → `create-statements --labs` works on its own.
+**Consequences.** Participants' own completed CREATE statements go too; harmless, since their
+agents are dropped anyway.
+**Impact.** `scripts/reset_all.py` (`_delete_statements`), `tests/test_reset_all.py`, the demo README.
+
+### D-125 · DECISION · The ops wall shows the data-flow diagram to everyone
+**What.** Since D-104 the wall's "Data flow" link, its `/` key and `/data-flow` existed only on
+`ops-wall --presenter`, after the presenter's password: the diagram draws the reference pipeline.
+On 2026-12-11 the user asked not to hide it behind `--presenter` any more.
+**Choice.** Both views always link to and serve the diagram. `ops-wall --presenter`, the password
+hash and the prompt are gone, with the snapshot's `diagram` field and the page's gating. The
+diagram's own presentation view (D-116, D-117) is unchanged.
+**Impact.** `scripts/opswall/{app,server,state}.py`, `static/opswall.js`, `static/index.html`,
+`tests/test_opswall_{server,state}.py`, `terraform/demo/README.md`. `ops-sim --presenter` and
+`reset-all --presenter` are separate flags and stay.

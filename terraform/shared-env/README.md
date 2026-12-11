@@ -2,33 +2,16 @@
 
 Read this if you run a **team workshop** of the Self-Healing IT workshop in **one shared
 Confluent Cloud environment**: as the platform team that builds it, as a participant, or as
-the presenter. The per-developer guide, [`../per-developer/README.md`](../per-developer/README.md), is the other way to run
-the workshop; this guide links to its checks rather than repeating them (D-079).
+the presenter. The other setup is a presenter's demo environment, [`../demo/`](../demo/README.md).
+The checks both start with are in [`../README.md`](../README.md#before-either-setup); this guide
+links to them rather than repeating them (D-079).
 
 ## What this is
 
-This Terraform root builds **one environment for every team**: one Kafka cluster, one set of
-the eleven tables, one model and one progress `INSERT`, the running score. Each team gets its
-own Flink compute pool for its own statements, and every participant is **EnvironmentAdmin**
-on the environment. Each team takes one use case and writes that use case's labs.
-
-|  | Per-developer (`platform-team/`) | Shared (`platform-team/shared-env/`) |
-|---|---|---|
-| Environments | One per email, named `<local part>-<4 hex>_env` | One, named `environment_name`, as given |
-| Kafka clusters | One per person | One, `R-TACO-DEMO-CLUSTER` |
-| Flink compute pools | `R-TACO-DEMO-pool` per person | The platform pool, `R-TACO-DEMO-pool`, and one team pool per team, `R-TACO-DEMO-<team>-pool` |
-| Tables, model, progress `INSERT`, RTCE topic | One set per person | One set for everyone; the statements run on the platform pool |
-| Role bindings | Each person on their own environment | Every participant on the one environment |
-| The labs' statements, started by Terraform (a demo) | No: that is [`../demo/`](../demo/README.md) | No |
-| Lab 6.2's connection to the patch agent | Each developer creates it | The code-security team creates it, one for the team (D-085) |
-| Who runs `ops-sim` | Each developer | The presenter only (`--presenter`) |
-| Starting over | `uv run reset` | `uv run reset --use-case <service>` |
-| Outputs | `handout`, `validation` | `workshop`, `validation` |
-
-**Use the per-developer root** when everyone does every use case and runs their own
-generator, and for the instructors' rehearsal. The presenter's demo environment has its own
-root, [`../demo/`](../demo/README.md). **Use this one** for a team workshop, such as the
-hackathon on 2026-12-08 with three teams.
+This Terraform root builds **one environment for every team**, with one Kafka cluster in it,
+and `uv run create-statements` then creates one set of the tables, one model and one progress
+`INSERT`, the running score. Each team gets its own Flink compute pool for its own statements,
+and every participant is **EnvironmentAdmin** on the environment. Each team takes one use case and writes that use case's labs.
 
 **Why one set of tables is enough.** Each use case already has its own decision table (D-091)
 and its own row in `progress`, keyed by service, and each team creates the tables in between
@@ -41,8 +24,9 @@ decisions, and the ops wall and the deploy would have to handle several clusters
 team's work, the platform's statements included. Terraform knows neither who is in a team nor
 which use case it takes: you tell the teams.
 
-**Three commands change in a shared environment.** The deploy notices the team pools and writes
-`AIOPS_SHARED_ENV=1` into the participant's credential card. With that line in the card:
+**Three commands change in a shared environment.** The deploy writes `AIOPS_SHARED_ENV=1` into
+every credential card unless it is run with `--demo`, which only the demo's presenter uses
+(D-123). With that line in the card:
 
 - live `uv run ops-sim` refuses without `--presenter`, because a second generator would double
   every team's source data;
@@ -73,17 +57,18 @@ fresh apply** shortly before the workshop and isn't touched before then.
 
 ### 1. Check the prerequisites
 
-The per-developer guide's checks apply here, with a few differences:
+The [checks before either setup](../README.md#before-either-setup) apply here, with a few
+differences:
 
-- **Tools and key:** its [step 1](../per-developer/README.md#1-install-the-tools-and-sign-in) and
-  [step 2](../per-developer/README.md#2-get-an-organizationadmin-global-api-key). This root runs with the same
+- **Tools and key:** their [step 1](../README.md#1-install-the-tools-and-sign-in) and
+  [step 2](../README.md#2-get-an-organizationadmin-global-api-key). This root runs with the same
   Global key, owned by an `OrganizationAdmin`. It creates no service accounts and no API keys:
-  that one key is the provider credential and signs every Flink statement.
-  `terraform init` downloads the same providers, minus `hashicorp/random`.
-- **Every participant is a user in the org,** instructors and the presenter included: its
-  [step 3](../per-developer/README.md#3-check-that-every-developer-is-a-user-in-your-organization). An email
+  that one key is the provider credential, and `uv run create-statements` signs the platform's
+  statements with it.
+- **Every participant is a user in the org,** instructors and the presenter included: their
+  [step 3](../README.md#3-check-that-everyone-is-a-user-in-your-organization). An email
   that isn't a user fails the plan; this root never invites anyone.
-- **Quotas:** its [step 4](../per-developer/README.md#4-check-your-quotas), with N = 1: one environment and
+- **Quotas:** their [step 4](../README.md#4-check-your-quotas): one environment and
   one cluster. **Also check the Flink limits.** Each pool gets `max_cfu = flink_max_cfu`
   (default 50, D-089), and there are `len(teams) + 1` pools in one environment and region: with
   three teams, that is 4 pools with a ceiling of 50 CFUs each, 200 in all. Not checked yet:
@@ -91,21 +76,21 @@ The per-developer guide's checks apply here, with a few differences:
   and CFUs for that environment and region before the apply. Not checked yet: which quota codes
   cover these. If `confluent service-quota list organization` doesn't show them, ask Confluent
   Support or your account team.
-- **Region:** its [step 5](../per-developer/README.md#5-check-the-region). Participants skip sections 7–9 (the
-  Real-Time Context Engine and Lightning), but the apply still turns the Real-Time Context Engine
-  on for `code_security_decisions`, so the region must support it.
-- **Networking:** its [step 6](../per-developer/README.md#6-check-networking-and-access). The generator runs
+- **Region:** their [step 5](../README.md#5-check-the-region). Participants skip sections 7–9 (the
+  Real-Time Context Engine and Lightning), but `create-statements` still turns the Real-Time
+  Context Engine on for `code_security_decisions`, so the region must support it.
+- **Networking:** their [step 6](../README.md#6-check-networking-and-access). The generator runs
   on the presenter's laptop only, and the patch agent's tunnel on whoever's laptop runs it, so
   outbound 9092 and the tunnel matter there first. Participants' bindings must still be direct,
   never through an SSO group mapping: API keys don't carry group-mapped permissions.
 
 ### 2. Write `terraform.tfvars`
 
-Run everything from this folder, `platform-team/shared-env/`. It has its own state and its own
-`terraform.tfvars`, separate from the per-developer root's.
+Run everything from this folder, `terraform/shared-env/`. It has its own state and its own
+`terraform.tfvars`, separate from the demo root's.
 
 ```bash
-cd platform-team/shared-env
+cd terraform/shared-env
 cp terraform.tfvars.example terraform.tfvars
 ```
 
@@ -116,17 +101,17 @@ Edit `terraform.tfvars`:
 - `environment_name`: the environment's display name, used as-is, with no suffix: letters,
   digits, `_` and `-`, starting and ending with a letter or digit. It is also the Flink catalog
   every statement uses, and the name the presenter passes to `uv run deploy --environment`.
-- `teams`: one name per team, at least one. Each team gets a pool, `R-TACO-DEMO-<team>-pool`,
+- `teams`: one name per team, at least one. Each team gets a pool, `<team>-pool`,
   so a name is letters, digits, `_` and `-`, starting with a letter or digit. Names are compared
   case-insensitively, so `Red` and `red` are the same team twice.
 - `participant_emails`: everyone, instructors and the presenter included, as `confluent iam user
   list` shows them. Emails are compared case-insensitively, so list each person once. Nothing is
   named after an email here, so there is no name to sanitize.
-- Optionally `region`, `flink_max_cfu` and `csp_hosted_model`, with the per-developer defaults.
-  `flink_max_cfu` is the ceiling for each pool, the platform pool included.
+- Optionally `region` (default `us-east-1`) and `flink_max_cfu` (default 50). `flink_max_cfu` is
+  the ceiling for each pool, the platform pool included.
 
-There is no `deploy_labs` and no patch agent URL: the participants write every lab statement,
-lab 6.2's connection included (D-085).
+There is no patch agent URL, so `create-statements --labs` refuses this root: the participants
+write every lab statement, lab 6.2's connection included (D-085).
 
 ### 3. Run the offline checks
 
@@ -140,21 +125,14 @@ terraform test
 They touch nothing in Confluent Cloud: `terraform test` runs `tests/shared_env.tftest.hcl` with
 every provider mocked, and needs Terraform 1.7 or later. It checks one environment and one
 cluster, `len(teams) + 1` pools with the agreed names, one EnvironmentAdmin binding per
-participant, every platform statement on the platform pool, no lab statement, the `workshop`
-output, and the input validations.
+participant, the `workshop` output, and the input validations.
 
 ### Rehearse elsewhere
 
-Instructors rehearse in their own per-developer environments or in a demo environment
-([`../demo/`](../demo/README.md)), **never in the shared environment.** A rehearsal's source
-data, decisions and score would sit in the shared topics from the start. Only `reset-all` empties the sources, and it stops the progress `INSERT` until
-the next apply.
-
-**The per-developer stacks need recreating.** The workshop's resources moved into
-`modules/workshop_stack` (D-079), and no `moved` blocks were added. So an existing
-per-developer stack is recreated under new addresses on its
-next apply. Destroy it and apply again rather than applying over it
-([Updating stacks you built earlier](../per-developer/README.md#updating-stacks-you-built-earlier)).
+Instructors rehearse in a demo environment ([`../demo/`](../demo/README.md)), **never in the
+shared environment.** A rehearsal's source data, decisions and score would sit in the shared
+topics from the start. Only `reset-all` empties the sources, and it stops the progress `INSERT`
+until the next `create-statements`.
 
 ### 4. Apply
 
@@ -167,31 +145,38 @@ terraform apply terraform.tfplan
 rm terraform.tfplan
 ```
 
-**`terraform plan`** ends with `Plan: N to add, 0 to change, 0 to destroy.`, where **N is 19,
+**`terraform plan`** ends with `Plan: N to add, 0 to change, 0 to destroy.`, where **N is 3,
 plus one per team and one per participant**:
 
 1. One environment, with the Stream Governance Essentials package
-2. The 18 resources of `modules/workshop_stack`: the cluster, the platform pool, the 60-second
-   pause, the fourteen platform statements and the Real-Time Context Engine topic (items 4 to 21
-   of the per-developer [list](../per-developer/README.md#7-create-the-instructors-environments))
-3. One Flink compute pool per team, `R-TACO-DEMO-<team>-pool`
+2. The 2 resources of `modules/workshop_stack`: the cluster and the platform pool
+3. One Flink compute pool per team, `<team>-pool`
 4. One `EnvironmentAdmin` role binding per participant, on their user directly
 
-With `terraform.tfvars.example`'s three teams and two emails, that is 24. The count is worked out from the code, not from a
-live plan.
+With `terraform.tfvars.example`'s four teams and two emails, that is 9. The count is worked out
+from the code, not from a live plan.
 
 It fails before creating anything if your key or secret is wrong, an email isn't a user, the
 same person or team appears twice, a team name doesn't fit in a pool name,
 or `environment_name` isn't a valid display name.
 
 **`rm terraform.tfplan`:** the saved plan contains your API secret in plain text. So does the
-state, `terraform.tfstate` in this folder: protect it as the per-developer guide says
-([Terraform state](../per-developer/README.md#terraform-state)).
+state, `terraform.tfstate` in this folder: protect it as
+[Terraform state](../README.md#terraform-state) says.
 
-**If the apply stops,** follow the per-developer guide's
-[If the apply stops](../per-developer/README.md#if-the-apply-stops). Addresses in this root have no
-`module.developer["<email>"].` in front: the progress `INSERT` is
-`module.workshop_stack.confluent_flink_statement.insert_progress`.
+**If the apply stops,** follow
+[If the apply or create-statements stops](../README.md#if-the-apply-or-create-statements-stops).
+
+**Then create the statements,** from the repository root:
+
+```bash
+uv run create-statements --tfvars terraform/shared-env/terraform.tfvars
+```
+
+It reads the Global key and `environment_name` from the file, waits until the cluster is ready
+for Flink, then creates the platform's fifteen statements one at a time, in order, and turns the
+Real-Time Context Engine on for `code_security_decisions`. If a statement fails, it stops and
+prints Flink's reason; fix that and run the same command again. It skips what already runs.
 
 ### 5. Check the environment and hand it out
 
@@ -211,10 +196,10 @@ Console:       https://confluent.cloud/environments/env-a1b2c3
 Cluster:       lkc-x1y2z3
 
 Flink compute pools, the platform's first, then one per team:
-  R-TACO-DEMO-pool         lfcp-p0p0p0
-  R-TACO-DEMO-team-1-pool  lfcp-a1a1a1
-  R-TACO-DEMO-team-2-pool  lfcp-b2b2b2
-  R-TACO-DEMO-team-3-pool  lfcp-c3c3c3
+  R-TACO-DEMO-pool  lfcp-p0p0p0
+  team-1-pool       lfcp-a1a1a1
+  team-2-pool       lfcp-b2b2b2
+  team-3-pool       lfcp-c3c3c3
 
 Participants, each EnvironmentAdmin on the environment (2):
   jane.doe@example.com
@@ -225,8 +210,8 @@ Participants, each EnvironmentAdmin on the environment (2):
 must exist and have a registered schema: the topics stay empty until the presenter starts
 `ops-sim`, so a registered schema, not messages, is what proves the `CREATE TABLE` ran.
 
-Of the fourteen statements, thirteen should be `COMPLETED` and the progress `INSERT`
-`RUNNING`, all on the platform pool.
+The platform's fifteen statements, named `platform-…`, should be `COMPLETED`, apart from the
+progress `INSERT`, `RUNNING`, all on the platform pool.
 
 Then tell everyone the environment's name and Console URL, and tell each team its pool's name
 and the use case it takes ([the use cases](#the-use-cases)).
@@ -247,7 +232,9 @@ and the use case it takes ([the use cases](#the-use-cases)).
 2. **Each participant runs `uv run destroy`.** It deletes the three API keys their deploy minted
    and their local card; the environment stays.
 3. **You run, from this folder,** `terraform destroy`. It lists everything it will delete and
-   asks you to type `yes`.
+   asks you to type `yes`. It deletes the pools, which stops the statements running on them,
+   then the environment with what is in it. Whether the stopped statements go with the
+   environment is not checked live; Confluent deletes terminal statements after 30 days.
 
 ## Participants
 
@@ -255,32 +242,32 @@ and the use case it takes ([the use cases](#the-use-cases)).
    workshop repository:
 
     ```bash
-    uv run deploy --track pre-provisioned
+    uv run deploy
     ```
 
    It mints a Global, a Kafka and a Schema Registry key for your own account and writes them to
-   your credential card. With one environment visible, it picks that one. **If your key sees
-   more than one environment,** because you also have your own per-developer environment, or
-   you are an OrganizationAdmin, add `--environment <name>`. Otherwise the deploy may pick your
-   own `<name>-xxxx_env` by its name, or ask.
-2. **Check that the card says shared.** The deploy prints `Shared: yes, it has team pools beside
-   the platform pool`, and at the end: "This is a shared environment: the presenter runs the
-   generator; watch the ops wall on the shared screen." Your card's `.md` has a "Shared
-   environment" section, and its `.env` ends with `AIOPS_SHARED_ENV=1`. If none of that shows,
-   you landed in another environment: see [Troubleshooting](#troubleshooting).
+   your credential card. With one environment visible, it uses that one. **If your key sees
+   more than one,** for example because you are an OrganizationAdmin, it asks "Which
+   environment?"; or add `--environment <name>`.
+2. **Check that the card says shared.** In its Ready block, the deploy prints the shared
+   environment's name as `Catalog:` and `Shared:   yes`, and at the end: "This is a shared
+   environment: the presenter runs the generator; watch the ops wall on the shared screen."
+   Your card's `.md` has a "Shared environment" section, and its `.env` ends with
+   `AIOPS_SHARED_ENV=1`. If the catalog is another environment, or `Shared:` says
+   `no (--demo)`, see [Troubleshooting](#troubleshooting).
 3. **Check that you're ready for the hackathon:**
 
     ```bash
     uv run validate-setup
     ```
 
-   It reads `hackathon_ready`, a topic the platform team's apply writes one record into, with
+   It reads `hackathon_ready`, a topic the platform team's `create-statements` writes one record into, with
    the keys on your card, and prints
    `{"status":"OK","details":"If you can read this you are ready for the hackathon"}`. If it
-   can't, it says why on one line, such as a missing topic (ask the platform team to re-run
-   their apply) or a refused key. `uv run ops-wall --validate-setup` shows the same record in
+   can't, it says why on one line, such as a missing topic (ask the platform team to run
+   `uv run create-statements` again) or a refused key. `uv run ops-wall --validate-setup` shows the same record in
    your browser, with "Waiting for the setup check…" until it arrives.
-4. **Use your team's pool** for every statement you start, `R-TACO-DEMO-<team>-pool`: pick
+4. **Use your team's pool** for every statement you start, `<team>-pool`: pick
    it in the Console or in VS Code. The card's `AIOPS_COMPUTE_POOL_ID` is the platform pool,
    which runs the platform's statements, the score among them. Statements of yours on it would
    share its CFUs with the score.
@@ -348,7 +335,7 @@ run prints that warning first.
 - **The score:** that service's row drops back. `correct`, `wrong_action` and `false_alarms` go
   to 0, and `anomalies` keeps counting. They climb again as your statements, started again with
   Run, replay from the earliest offset, over the up to 24 hours the source topics keep.
-- All three work in a per-developer environment too.
+- All three work in a demo environment too.
 
 ## The presenter's runbook
 
@@ -376,33 +363,35 @@ team uses yours, the patch agent behind its tunnel. Your email must be in `parti
     ```
 
    No tunnel product is required. If you use a cloudflared quick tunnel, read the
-   `--protocol http2` note in the per-developer guide's
-   [step 6](../per-developer/README.md#6-check-networking-and-access). Hand the URL to the code-security team
+   `--protocol http2` note in the platform guide's
+   [step 6](../README.md#6-check-networking-and-access). Hand the URL to the code-security team
    for 6.2's `CREATE CONNECTION`, and keep both running for the whole workshop.
 3. **Deploy into the shared environment by name:**
 
     ```bash
-    uv run deploy --track pre-provisioned --environment <name>
+    uv run deploy --environment <name>
     ```
 
-   As an OrganizationAdmin you see every environment. Without `--environment`, the deploy would
-   pick your own `<name>-xxxx_env` environment by its name, if you have one. If you still have a card for
+   As an OrganizationAdmin you see every environment; without `--environment`, the deploy asks
+   "Which environment?". If you still have a card for
    another environment, such as the demo's, the deploy stops with "run `uv run destroy` first":
-   run `uv run destroy`, then deploy again. Check that the deploy prints `Shared: yes`.
-4. **Start the generator** after the apply, and leave it running for the whole workshop:
+   run `uv run destroy`, then deploy again. Leave out `--demo`, and check that the deploy prints
+   `Shared:   yes`.
+4. **Start the generator** after `create-statements`, and leave it running for the whole workshop:
 
     ```bash
     uv run ops-sim --presenter
     ```
 
-   It fails on its first `answer_key` record until the apply has registered that topic's schema.
+   It fails on its first `answer_key` record until `create-statements` has registered that
+   topic's schema.
 5. **Open the ops wall on the shared screen:** `uv run ops-wall`. Add `--host 0.0.0.0` to show it
    on a second device.
 6. **Never run `reset-all` during the workshop.** It stops every running statement in the
    environment, every team's and the progress `INSERT`, drops every agent, the tool and the
-   connection, and empties all seventeen topics. `uv run reset-all --presenter` is for afterwards only. The platform team then re-applies,
-   which starts the progress `INSERT` again. If it had gone `FAILED`, add
-   `-replace='module.workshop_stack.confluent_flink_statement.insert_progress'` to the plan.
+   connection, and empties all seventeen topics. `uv run reset-all --presenter` is for
+   afterwards only. The platform team then runs `create-statements` again, which starts the
+   progress `INSERT` again, `FAILED` or not.
    Your own plain `uv run reset` refuses too: it has no `--presenter`.
 
 ### If the tunnel URL changes
@@ -432,14 +421,13 @@ The three guards print their reason on the first line and the way out on the sec
 | `No environment you can see has the ID or the name '<name>'.` | A typo, or you aren't bound yet: your email isn't in `participant_emails`, or the apply hasn't run. The message lists the environments your key sees. |
 | `<n> environments you can see are named '<name>'` | Pass the environment's ID to `--environment` instead. `terraform output -raw workshop` shows it. |
 | `Your Global key sees no environment you're directly bound to.` | Your email is missing from `participant_emails`, the apply hasn't run, or you signed in with another account. |
-| The deploy prints no `Shared: yes` line, and the card has no "Shared environment" section | You landed in another environment, most likely your own per-developer one. Run `uv run destroy`, then `uv run deploy --track pre-provisioned --environment <name>`. |
+| `Your platform team hasn't provisioned <name> (<id>) yet` | The environment is incomplete, most likely a stopped apply. The platform team re-runs the `plan -out` / `apply` / `rm` commands ([If the apply or create-statements stops](../README.md#if-the-apply-or-create-statements-stops)). |
+| `Confluent Cloud refused a new Global key` | You already hold the 2 Global keys a user may own. Delete one under **API keys → My account**, then deploy again. |
+| The Ready block's `Catalog:` isn't the shared environment, or `Shared:` says `no (--demo)` | You picked another environment at "Which environment?", or the card was written with `--demo` (a re-run keeps its card's value). Run `uv run destroy`, then `uv run deploy --environment <name>`, without `--demo`. |
 | Lab 6.2's `CREATE CONNECTION` fails: the connection already exists | Someone in the team already created it: the environment holds one. Run only 6.2's `CREATE TOOL`, or, to point it elsewhere, see [If the tunnel URL changes](#if-the-tunnel-url-changes). |
 | 6.4 writes decisions with a null action whose answer starts "Exception while initializing A2A client" | Flink can't reach the patch agent: it or its tunnel is down, or the tunnel's URL changed ([If the tunnel URL changes](#if-the-tunnel-url-changes)). |
-| `✗ table <name> is missing — ask your platform team to re-run their apply` | A statement didn't complete. The platform team re-runs the apply ([If the apply stops](../per-developer/README.md#if-the-apply-stops)). |
-| The ops wall's score table shows 0 anomalies while `ops-sim` runs | The progress `INSERT` isn't running: someone ran `reset-all --presenter`, or it went `FAILED`. The platform team re-applies, with the `-replace` above if it `FAILED`. |
-
-The deploy's other messages are in the per-developer guide's
-[When a developer comes to you](../per-developer/README.md#when-a-developer-comes-to-you).
+| ``✗ table <name> is missing — ask your platform team to run `uv run create-statements`.`` (or `✗ model llm_textgen_model …`), from the readiness check at the end of the deploy | A statement didn't complete. The platform team runs `uv run create-statements --tfvars terraform/shared-env/terraform.tfvars` again ([4. Apply](#4-apply)). |
+| The ops wall's score table shows 0 anomalies while `ops-sim` runs; or `The platform's progress INSERT, the running score, was stopped too: …` at the end of `reset-all --presenter` | The progress `INSERT` isn't running: someone ran `reset-all --presenter`, or it went `FAILED`. The platform team runs `create-statements` again, which recreates it. |
 
 <details>
 <summary>Reference</summary>
@@ -449,21 +437,21 @@ The deploy's other messages are in the per-developer guide's
 One Standard Kafka cluster, and Flink compute on the platform pool and the team pools, CFUs on
 demand up to `flink_max_cfu` each, from the apply to the destroy. The progress `INSERT` runs all
 the time. The agents' model calls follow the one generator: each running copy of an agent
-`INSERT` calls the model about as often as in one developer's environment (the per-developer
-[Cost](../per-developer/README.md#cost)). Two people running the same agent `INSERT` double its calls.
+`INSERT` calls the model at the rates in [Cost](../README.md#cost). Two people running the same
+agent `INSERT` double its calls.
 
 ### Files
 
 | File | Purpose |
 |---|---|
-| `versions.tf` / `providers.tf` | The per-developer root's version pins, minus `random`; the Confluent provider configured with your Global key |
-| `variables.tf` | Key/secret, `environment_name`, `participant_emails`, `teams` and their validations, `region`, `flink_max_cfu`, `csp_hosted_model` |
-| `main.tf` | Key-owner and user lookups, the environment, `../modules/workshop_stack`, one pool per team, one binding per participant |
+| `versions.tf` / `providers.tf` | The demo root's version pins; the Confluent provider configured with your Global key |
+| `variables.tf` | Key/secret, `environment_name`, `participant_emails`, `teams` and their validations, `region`, `flink_max_cfu` |
+| `main.tf` | User lookups, the environment, `../modules/workshop_stack`, one pool per team, one binding per participant |
 | `outputs.tf` | The `workshop` block and the `validation` link |
 | `terraform.tfvars.example` | The inputs, to copy to `terraform.tfvars` (gitignored) |
 | `tests/` | Offline `terraform test` checks (every provider mocked) |
 
-The statements themselves are in `../modules/workshop_stack/statements.tf`, the one copy both
-roots use.
+The statements are the repository's `sql/` files, which `uv run create-statements`
+(`scripts/create_statements.py`) sends.
 
 </details>

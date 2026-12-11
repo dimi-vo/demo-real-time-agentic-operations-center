@@ -1,19 +1,21 @@
-"""`uv run deploy --track pre-provisioned` — mint the developer's keys, write the card,
+"""`uv run deploy` — mint the developer's keys, write the card,
 and check the environment is ready.
 
-the platform team already built the environment (cluster, Flink pool, the six source
-tables, the four decision tables, `progress` and the INSERT that keeps the running score in it,
-the model). This deploy runs no Terraform: it mints a
-Global key with the Confluent CLI (as the logged-in developer), uses it to mint a Kafka
-and a Schema Registry key over REST, writes the credential card, and verifies that those
-eleven tables and `llm_textgen_model` exist. It doesn't look for the eight intermediate tables:
-only the demo environment has them (D-090). Key IDs are recorded in deployment.env the moment
-each exists; a run that stops before the card is written deletes the keys it minted, so
-a premature run never burns a Global-key slot.
+the platform team already built the environment (cluster, Flink pool) and ran `uv run
+create-statements` in it (the six source tables, the four decision tables, `progress` and the
+INSERT that keeps the running score in it, the model). This deploy runs neither Terraform nor
+create-statements: it mints a Global key with the Confluent CLI (as the logged-in developer),
+uses it to mint a Kafka and a Schema Registry key over REST, writes the credential card, and
+verifies that those eleven tables and `llm_textgen_model` exist. It doesn't look for the eight
+intermediate tables: only the demo environment has them (D-090). Key IDs are recorded in
+deployment.env the moment each exists; a run that stops before the card is written deletes the
+keys it minted, so a premature run never burns a Global-key slot.
 
-The deploy never offers to start the generator. In a per-developer environment it prints the
-`uv run ops-sim` command; in a shared one (team pools beside the platform pool, D-079) the card
-says so and the deploy doesn't mention the generator: the presenter runs the only one.
+The deploy never offers to start the generator. A new card is for a shared environment unless
+`--demo` says it is the presenter's demo one (D-123); no team pool is looked for. A shared
+card says so and the deploy doesn't mention the generator: the presenter runs the only one. A
+demo card gets the `uv run ops-sim` command. A re-run that reuses the card keeps its value,
+whatever `--demo` says.
 """
 
 from __future__ import annotations
@@ -38,10 +40,11 @@ KEY_LOCATION = "Console → API keys → My account"
 MODEL_NAME = "llm_textgen_model"
 # Each table is its topic's: the generator writes the sources, every team's architecture ends
 # in a decision table, and the platform's own INSERT keeps the running score in progress
-# (D-076); the platform team's Terraform creates these eleven in every environment (D-050, D-068,
-# D-070, D-073, D-076, D-091, D-102). The eight intermediate tables (INTERMEDIATE_TOPICS) are not checked:
-# Terraform creates them only in demo/, and a hackathon team designs its own (D-090). The lists
-# are `reset`'s (scripts/common/topics.py).
+# (D-076); the platform team's `uv run create-statements` creates these eleven in every environment
+# (D-050, D-068, D-070, D-073, D-076, D-091, D-102, D-122). The eight intermediate tables
+# (INTERMEDIATE_TOPICS) are not checked: create-statements creates them only in the demo
+# environment, and a hackathon team designs its own (D-090). The lists are `reset`'s
+# (scripts/common/topics.py).
 SOURCE_TABLES = SOURCE_TOPICS
 DECISION_TABLES = DECISION_TOPICS
 PROGRESS_TABLE = PROGRESS_TOPIC
@@ -138,7 +141,7 @@ def _delete_replaced(auth: tuple[str, str], old: dict[str, str], minted: dict[st
             print(f"  Could not delete {KEY_LABELS[field]} key {key_id}: delete it under {KEY_LOCATION}.")
 
 
-def _outputs(env, found, user_id, global_key, kafka_key, sr_key) -> dict:
+def _outputs(env, found, user_id, global_key, kafka_key, sr_key, shared: bool) -> dict:
     return {
         "organization_id": found.organization_id,
         "environment_id": env.id,
@@ -148,7 +151,7 @@ def _outputs(env, found, user_id, global_key, kafka_key, sr_key) -> dict:
         "cluster_bootstrap": found.cluster_bootstrap,
         "compute_pool_id": found.compute_pool_id,
         "flink_rest_endpoint": found.flink_rest_endpoint,
-        "shared_env": found.shared,
+        "shared_env": shared,
         "flink_api_key": global_key[0],
         "flink_api_secret": global_key[1],
         "rtce_api_key": global_key[0],
@@ -166,14 +169,14 @@ def _outputs(env, found, user_id, global_key, kafka_key, sr_key) -> dict:
     }
 
 
-def _mint(root: Path, saved: dict, old: dict, wanted: str | None) -> Path:
+def _mint(root: Path, saved: dict, old: dict, wanted: str | None, shared: bool) -> Path:
     print("\nMinting your Global key with the Confluent CLI...")
     auth = keys.mint_global_key(previous=old.get(meta.KEY_GLOBAL_KEY_ID, ""))
     minted: dict[str, str] = {}
     _record(root, minted, meta.KEY_GLOBAL_KEY_ID, auth[0])
     print(f"  Global key:   {auth[0]}")
     try:
-        card_path = _build(root, auth, minted, saved, wanted)
+        card_path = _build(root, auth, minted, saved, wanted, shared)
     except requests.RequestException as e:
         _roll_back(root, auth, minted, old)
         print(f"\nError: could not reach the Confluent Cloud API: {e}")
@@ -185,7 +188,7 @@ def _mint(root: Path, saved: dict, old: dict, wanted: str | None) -> Path:
     return card_path
 
 
-def _build(root: Path, auth: tuple[str, str], minted: dict, saved: dict, wanted: str | None) -> Path:
+def _build(root: Path, auth: tuple[str, str], minted: dict, saved: dict, wanted: str | None, shared: bool) -> Path:
     print("  Waiting for it to become active (a new key can take a couple of minutes)...")
     if not keys.wait_until(lambda: keys.key_exists(auth, auth[0])):
         print(f"\nError: your new Global key still isn't accepted after {keys.PROPAGATION_TIMEOUT}s. Re-run shortly.")
@@ -197,7 +200,7 @@ def _build(root: Path, auth: tuple[str, str], minted: dict, saved: dict, wanted:
     print(f"  User:         {user_id}")
     email = lookup.user_email(*auth, user_id) or "your-email@example.com"
 
-    choice = lookup.choose_environment(envs, email, wanted)
+    choice = lookup.choose_environment(envs, wanted)
     env = choice.env or _pick(choice.candidates)
     print(f"  Environment:  {env.name} ({env.id})")
     meta.save_meta(
@@ -215,8 +218,6 @@ def _build(root: Path, auth: tuple[str, str], minted: dict, saved: dict, wanted:
     meta.save_meta(root, **{meta.KEY_REGION: found.region})
     print(f"  Cluster:      {found.cluster_name} ({found.cluster_id}), {found.cloud} {found.region}")
     print(f"  Flink pool:   {lookup.POOL_NAME} ({found.compute_pool_id})")
-    if found.shared:
-        print("  Shared:       yes, it has team pools beside the platform pool")
 
     print("\nMinting your Kafka and Schema Registry keys...")
     kafka = keys.create_api_key(auth, user_id, found.cluster_id, env.id, "R-TACO-DEMO-kafka-key")
@@ -233,7 +234,7 @@ def _build(root: Path, auth: tuple[str, str], minted: dict, saved: dict, wanted:
         print(f"\nError: your new Schema Registry key still can't list subjects after {keys.PROPAGATION_TIMEOUT}s.")
         sys.exit(1)
 
-    out = _outputs(env, found, user_id, auth, kafka, sr)
+    out = _outputs(env, found, user_id, auth, kafka, sr, shared)
     cfg = {"prefix": PREFIX, "owner_email": email}
     return card_mod.write_card(root, cfg, out, region=found.region)
 
@@ -243,7 +244,7 @@ def _pick(candidates: tuple[lookup.Environment, ...]) -> lookup.Environment:
     for i, env in enumerate(candidates, 1):
         print(f"    {i}. {env.name}  ({env.id})")
     while True:
-        choice = input(f"Which one is yours? (1-{len(candidates)}): ").strip()
+        choice = input(f"Which environment? (1-{len(candidates)}): ").strip()
         if choice.isdigit() and 1 <= int(choice) <= len(candidates):
             return candidates[int(choice) - 1]
         print(f"  Please enter a number between 1 and {len(candidates)}.")
@@ -262,7 +263,7 @@ def _verify_ready(root: Path, card_path: Path) -> bool:
             print(f"  ✓ model {MODEL_NAME}")
         else:
             ok = False
-            print(f"  ✗ model {MODEL_NAME} is missing — ask your platform team to re-run their apply.")
+            print(f"  ✗ model {MODEL_NAME} is missing — ask your platform team to run `uv run create-statements`.")
     except (requests.RequestException, RuntimeError) as e:
         ok = False
         print(f"  ? could not check {MODEL_NAME}: {e}")
@@ -284,7 +285,7 @@ def _check_tables(session: FlinkSession) -> bool:
             print(f"  ✓ table {table}")
         else:
             ok = False
-            print(f"  ✗ table {table} is missing — ask your platform team to re-run their apply.")
+            print(f"  ✗ table {table} is missing — ask your platform team to run `uv run create-statements`.")
     return ok
 
 
@@ -306,21 +307,22 @@ def deploy(args: argparse.Namespace, root: Path) -> None:
     else:
         saved = meta.load_meta(root)
         old = meta.recorded_key_ids(root)
-        card_path = _mint(root, saved, old, args.environment)
+        card_path = _mint(root, saved, old, args.environment, shared=not args.demo)
         print(f"\nCredential card: {card_path.relative_to(root)}  (recorded as AIOPS_CARD in credentials.env)")
 
     ready = _verify_ready(root, card_path)
 
     card = {k: v or "" for k, v in dotenv_values(card_path).items()}
-    # Read from the card, not this run's lookup, so a re-run that reuses a shared card says
-    # the same. A second generator would double every team's source data.
+    # Read from the card, not this run's `--demo`, so a re-run that reuses a card says what the
+    # card says. A second generator would double every team's source data.
     shared = is_shared_env(card)
     print("\n=== Ready ===\n")
     print(f"Flink SQL Workspace:  https://confluent.cloud/environments/{card.get('AIOPS_ENVIRONMENT_ID', '')}/flink")
     print(f"  Catalog:  {card.get('AIOPS_CATALOG', '')}   (your environment)")
     print(f"  Database: {card.get('AIOPS_DATABASE', '')}")
+    print(f"  Shared:   {'yes' if shared else 'no (--demo)'}")
     if shared:
-        print("  Pool:     your team's, R-TACO-DEMO-<team>-pool")
+        print("  Pool:     your team's, <team>-pool")
         print("\nThis is a shared environment: the presenter runs the generator;")
         print("watch the ops wall on the shared screen.")
     else:

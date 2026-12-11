@@ -19,7 +19,6 @@ import uuid
 from collections.abc import Collection
 
 from scripts.common.tls import tls_conf
-from scripts.common.topic_reader import decode_key, schema_registry
 
 # The six topics the generator writes to (checkout's tickets since D-068, the scanner's
 # findings since D-070, answer_key, the one answer key for every use case since D-076, which
@@ -30,9 +29,9 @@ from scripts.common.topic_reader import decode_key, schema_registry
 # decisions, one table per use case, D-091; the two ticket classifiers' verdicts, lab 5.1's two
 # lanes, and the two queues lab 5.2's router fills from them, D-089, and lab 5.3's ticket
 # decisions, D-073; lab 6.1's findings, each kept once, D-088, and its critical findings, and
-# lab 6.4's patch decisions, D-070). The platform team's Terraform creates the sources, the
-# decision topics and PROGRESS_TOPIC below in every environment (D-050), and the intermediate
-# topics only in demo/ (D-090).
+# lab 6.4's patch decisions, D-070). The platform team's `uv run create-statements` creates the
+# sources, the decision topics and PROGRESS_TOPIC below in every environment (D-050, D-122), and
+# the intermediate topics only in the demo environment (D-090).
 SOURCE_TOPICS = (
     "service_metrics",
     "service_deployments",
@@ -75,13 +74,13 @@ INTERMEDIATE_TOPICS = (
     "critical_cves",
 )
 # The platform's running score (D-076): one row per use case, written by an INSERT the platform
-# team's Terraform starts and keeps running. It is in none of the lists above, so `reset` never
-# matches that INSERT (its matcher is `INSERT INTO <an output topic>`), tombstones the topic or
-# empties it: the INSERT takes reset's tombstoned decisions back out by itself. `reset-all`
+# team's create-statements starts and keeps running. It is in none of the lists above, so `reset`
+# never matches that INSERT (its matcher is `INSERT INTO <an output topic>`), tombstones the topic
+# or empties it: the INSERT takes reset's tombstoned decisions back out by itself. `reset-all`
 # deletes the INSERT with every running statement and empties this topic too, and the
 # readiness check expects the table.
 PROGRESS_TOPIC = "progress"
-# The setup check: one record the platform team's Terraform writes once, at apply time
+# The setup check: one record the platform team's create-statements writes once
 # (sql/insert_hackathon_ready.sql), which `uv run validate-setup` and `uv run ops-wall
 # --validate-setup` read back. It is in none of the lists above on purpose: no reset empties it,
 # since nothing would write the record again, and the readiness check doesn't expect it.
@@ -150,10 +149,10 @@ def empty_topics(
     """Delete every record in each of `topics`, printing one line per topic.
 
     Returns the problems found (empty when all went well). A topic that is missing is a
-    problem, not something to skip: the platform team's Terraform creates them all, so a
-    missing one means the apply never finished. The exception is one in `skip_missing`, skipped
-    without a word: the plain `reset` and `reset-all` pass INTERMEDIATE_TOPICS, which only demo/
-    creates (D-090)."""
+    problem, not something to skip: the platform team's create-statements creates them all, so
+    a missing one means it never finished. The exception is one in `skip_missing`, skipped
+    without a word: the plain `reset` and `reset-all` pass INTERMEDIATE_TOPICS, which only the
+    demo environment has (D-090)."""
     from confluent_kafka import OFFSET_END, TopicPartition
 
     problems: list[str] = []
@@ -168,7 +167,7 @@ def empty_topics(
         if topic not in present:
             if topic in skip_missing:
                 continue
-            print(f"  Topic {topic}: MISSING — ask your platform team to re-apply")
+            print(f"  Topic {topic}: MISSING — ask your platform team to run `uv run create-statements`")
             problems.append(f"topic {topic} is missing")
             continue
         meta = admin.list_topics(topic=topic, timeout=30).topics[topic]
@@ -210,7 +209,7 @@ def tombstone_topics(card: dict, topics: tuple[str, ...] | list[str], heading: s
     try:
         for topic in topics:
             if topic not in present:
-                print(f"  Topic {topic}: MISSING — ask your platform team to re-apply")
+                print(f"  Topic {topic}: MISSING — ask your platform team to run `uv run create-statements`")
                 problems.append(f"topic {topic} is missing")
                 continue
             try:

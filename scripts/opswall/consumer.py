@@ -113,7 +113,7 @@ IGNORED_ERROR_CODES = frozenset(
 def _need(card: dict[str, str], key: str) -> str:
     v = card.get(key)
     if not v:
-        raise SystemExit(f"Credential card is missing {key}. Re-run `uv run deploy --track pre-provisioned`.")
+        raise SystemExit(f"Credential card is missing {key}. Re-run `uv run deploy`.")
     return v
 
 
@@ -469,7 +469,8 @@ def start_setup_check_thread(state: SetupCheckState, card: dict[str, str], stop:
         state.record_error(
             HACKATHON_READY_TOPIC,
             "UNKNOWN_TOPIC",
-            f"{HACKATHON_READY_TOPIC} doesn't exist in this cluster yet: ask your platform team to re-run their apply",
+            f"{HACKATHON_READY_TOPIC} doesn't exist in this cluster yet: "
+            "ask your platform team to run `uv run create-statements`",
         )
         return False
 

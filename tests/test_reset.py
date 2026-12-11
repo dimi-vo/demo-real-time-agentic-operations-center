@@ -371,7 +371,10 @@ def test_a_missing_topic_is_a_problem_and_the_others_are_still_tombstoned(instal
     h = install_fakes(reset, topics=("web_gateway_decisions", "payments_decisions", "code_security_decisions"))
     h.kafka.add("code_security_decisions", b"k", b"decision")
     assert tombstone() == ["topic checkout_decisions is missing"]
-    assert "  Topic checkout_decisions: MISSING — ask your platform team to re-apply" in capsys.readouterr().out
+    assert (
+        "  Topic checkout_decisions: MISSING — ask your platform team to run `uv run create-statements`"
+        in capsys.readouterr().out
+    )
     assert h.kafka.produced == [("code_security_decisions", 0, b"k", None)]
 
 

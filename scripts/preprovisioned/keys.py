@@ -25,7 +25,7 @@ PROPAGATION_TIMEOUT = 180
 POLL_SECONDS = 5
 
 CLI_INSTALL = "https://docs.confluent.io/confluent-cli/current/install.html"
-DESCRIPTION = "Self-Healing IT workshop: uv run deploy --track pre-provisioned"
+DESCRIPTION = "Self-Healing IT workshop: uv run deploy"
 
 _CAP_WORDS = re.compile(r"quota|limit|maximum|exceed", re.IGNORECASE)
 

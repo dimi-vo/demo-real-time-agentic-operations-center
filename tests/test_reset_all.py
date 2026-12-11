@@ -5,7 +5,7 @@ driven through `main(argv)` against a fake Flink session and a fake Kafka admin 
 The pinned lists matter: the output tables are the platform team's, so `reset-all` empties
 their topics and never drops them, and it must purge every source topic the generator writes to.
 It stops the platform's progress INSERT with every running statement and empties `progress` too
-(D-076), so the score starts over when the platform team re-applies."""
+(D-076), so the score starts over when the platform team runs `uv run create-statements`."""
 
 from pathlib import Path
 
@@ -95,15 +95,18 @@ def test_keep_source_empties_only_the_output_topics_and_the_score(run_reset):
     assert sorted(h.admin.emptied) == sorted((*OUTPUT_TOPICS, PROGRESS_TOPIC))
 
 
-def test_stops_the_progress_insert_and_says_the_platform_team_must_re_apply(run_reset, capsys):
+def test_stops_the_progress_insert_and_says_the_platform_team_must_run_create_statements(run_reset, capsys):
     # D-076: reset-all deletes every running statement, the platform's progress INSERT included,
-    # and only the platform team's apply starts it again.
+    # and only the platform team's create-statements starts it again.
     progress_insert = (ROOT / "sql/insert_progress.sql").read_text()
     h = run_reset(statements=[statement("insert-progress", progress_insert)])
     assert ("deleted", "insert-progress") in h.events
     assert PROGRESS_TOPIC in h.admin.emptied
     tail = capsys.readouterr().out.split("Reset complete.", 1)[1]
-    assert "progress INSERT, the running score, was stopped too: ask your platform team to re-apply" in tail
+    assert (
+        "progress INSERT, the running score, was stopped too: ask your platform team to run `uv run create-statements`"
+        in tail
+    )
 
 
 def test_drops_the_agents_then_the_tool_then_the_connection_and_never_a_table(run_reset):
@@ -178,6 +181,27 @@ def test_stops_running_statements_before_emptying_any_topic(run_reset):
     assert kinds.index("deleted") < kinds.index("emptied")
 
 
+def test_a_completed_create_agent_statement_is_deleted_before_the_agent_is_dropped(install_fakes, monkeypatch):
+    # D-124: create-statements --labs skips a statement whose SQL it already finds, so the CREATE
+    # left behind would keep the dropped agent from ever coming back.
+    h = install_fakes(
+        reset,
+        topics=ALL_TOPICS,
+        statements=[
+            statement("create-health-agent", "CREATE AGENT `health_agent` USING MODEL m", phase="COMPLETED"),
+            statement("create-cve-findings", "CREATE TABLE cve_findings (id STRING)", phase="COMPLETED"),
+        ],
+    )
+    submit = h.session.submit
+    monkeypatch.setattr(
+        h.session, "submit", lambda sql, label="aiops": h.events.append(("submitted", sql)) or submit(sql)
+    )
+    reset.main(["--creds", h.card])
+    assert ("deleted", "create-cve-findings") not in h.events  # names no lab object
+    drop = ("submitted", "DROP AGENT IF EXISTS `health_agent`;")
+    assert h.events.index(("deleted", "create-health-agent")) < h.events.index(drop)
+
+
 def test_a_statement_that_will_not_go_away_is_a_problem(run_reset, monkeypatch, capsys):
     monkeypatch.setattr(reset, "STATEMENTS_GONE_TIMEOUT", 0)
     with pytest.raises(SystemExit) as exit_:
@@ -194,7 +218,7 @@ def test_a_missing_topic_is_reported_and_exits_nonzero(run_reset, capsys):
         run_reset(topics=tuple(t for t in ALL_TOPICS if t != "payments_decisions"))
     assert exit_.value.code == 1
     out = capsys.readouterr().out
-    assert "Topic payments_decisions: MISSING — ask your platform team to re-apply" in out
+    assert "Topic payments_decisions: MISSING — ask your platform team to run `uv run create-statements`" in out
     assert "Topic service_health: cleared" in out  # the others are still emptied
 
 

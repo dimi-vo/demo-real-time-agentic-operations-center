@@ -5,8 +5,8 @@ refuse: live `ops-sim` and `reset-all` without `--presenter`, and `reset` withou
 `--topics` or `--prefix` (there is no `--presenter` escape for it, and those three need none,
 D-090). Each refusal exits nonzero before any Confluent or Kafka call, in two lines: why, and
 what to do instead. `ops-sim --dry-run` needs no card, so it
-is never guarded. A per-developer card changes nothing, and `--presenter` is accepted and
-ignored there.
+is never guarded. A demo card changes nothing, and `--presenter` is accepted and ignored
+there.
 
 The cards are real files read by the real `resolve_card`, so `--creds` and credentials.env's
 pointer behave as they do for real. `reset` and `reset-all` run against the fakes in
@@ -29,10 +29,10 @@ from scripts.common.topics import INTERMEDIATE_TOPICS, OUTPUT_TOPICS, PROGRESS_T
 
 ALL_TOPICS = (*SOURCE_TOPICS, *OUTPUT_TOPICS, PROGRESS_TOPIC)
 USE_CASES = ("web-gateway", "payments", "checkout", "code-security")
-PER_DEVELOPER = "AIOPS_FLINK_REST_ENDPOINT=https://flink.example\n"
-SHARED = PER_DEVELOPER + "AIOPS_SHARED_ENV=1\n"
-# What issue 03's helper reads as per-developer: no line, `0`, or an empty value.
-PER_DEVELOPER_CARDS = [PER_DEVELOPER, PER_DEVELOPER + "AIOPS_SHARED_ENV=0\n", PER_DEVELOPER + "AIOPS_SHARED_ENV=\n"]
+DEMO = "AIOPS_FLINK_REST_ENDPOINT=https://flink.example\n"
+SHARED = DEMO + "AIOPS_SHARED_ENV=1\n"
+# What issue 03's helper reads as a demo card: no line, `0`, or an empty value.
+DEMO_CARDS = [DEMO, DEMO + "AIOPS_SHARED_ENV=0\n", DEMO + "AIOPS_SHARED_ENV=\n"]
 
 
 def write_card(root, name: str, text: str) -> str:
@@ -129,22 +129,20 @@ def test_dry_run_is_never_guarded(ops_sim_run, tmp_path, argv):
 
 
 @pytest.mark.parametrize("presenter", [[], ["--presenter"]])
-@pytest.mark.parametrize("text", PER_DEVELOPER_CARDS)
-def test_live_ops_sim_on_a_per_developer_card_is_as_before_with_or_without_presenter(
-    ops_sim_run, tmp_path, text, presenter
-):
+@pytest.mark.parametrize("text", DEMO_CARDS)
+def test_live_ops_sim_on_a_demo_card_is_as_before_with_or_without_presenter(ops_sim_run, tmp_path, text, presenter):
     seen = ops_sim_run("--creds", write_card(tmp_path, "DEMO.env", text), *presenter)
     assert seen.runs == ["the kafka sink"] and len(seen.feeds) == 1
 
 
 def test_the_ops_sim_guard_reads_the_active_card(ops_sim_run, tmp_path):
     shared = write_card(tmp_path, "SHARED.env", SHARED)
-    mine = write_card(tmp_path, "DEMO.env", PER_DEVELOPER)
-    # The default card is shared: refused without --creds, and --creds to a per-developer card wins.
+    mine = write_card(tmp_path, "DEMO.env", DEMO)
+    # The default card is shared: refused without --creds, and --creds to a demo card wins.
     make_default(tmp_path, "SHARED.env")
     refusal(lambda: ops_sim_run())
     assert ops_sim_run("--creds", mine).runs == ["the kafka sink"]
-    # The default card is per-developer: --creds to the shared card is refused all the same.
+    # The default card is the demo one: --creds to the shared card is refused all the same.
     make_default(tmp_path, "DEMO.env")
     refusal(lambda: ops_sim_run("--creds", shared))
     assert len(ops_sim_run().runs) == 2
@@ -156,7 +154,7 @@ def test_ops_sim_help_shows_presenter_as_a_shared_environment_flag(capsys):
     assert exit_.value.code == 0
     text = flag_help(capsys.readouterr().out, "--presenter")
     assert "shared environment" in text and "AIOPS_SHARED_ENV=1" in text
-    assert "per-developer" in text  # where it is ignored
+    assert "demo card" in text  # where it is ignored
 
 
 # --- reset-all and reset ----------------------------------------------------------------------
@@ -231,8 +229,8 @@ def test_reset_all_presenter_on_a_shared_card_drops_the_connection_too(fakes, tm
 
 
 @pytest.mark.parametrize("presenter", [[], ["--presenter"]])
-@pytest.mark.parametrize("text", PER_DEVELOPER_CARDS)
-def test_reset_all_on_a_per_developer_card_still_drops_the_connection(fakes, tmp_path, capsys, text, presenter):
+@pytest.mark.parametrize("text", DEMO_CARDS)
+def test_reset_all_on_a_demo_card_still_drops_the_connection(fakes, tmp_path, capsys, text, presenter):
     h = fakes(reset_all, statements=[LAB_CONNECTION])
     reset_all.main(["--creds", write_card(tmp_path, "DEMO.env", text), *presenter])
     assert len(h.session.submitted) == 8
@@ -259,8 +257,8 @@ def test_reset_all_keeps_its_local_ops_sim_check_apart_from_the_shared_guard(fak
 
 
 @pytest.mark.parametrize("presenter", [[], ["--presenter"]])
-@pytest.mark.parametrize("text", PER_DEVELOPER_CARDS)
-def test_reset_all_on_a_per_developer_card_is_as_before_with_or_without_presenter(fakes, tmp_path, text, presenter):
+@pytest.mark.parametrize("text", DEMO_CARDS)
+def test_reset_all_on_a_demo_card_is_as_before_with_or_without_presenter(fakes, tmp_path, text, presenter):
     h = fakes(reset_all)
     reset_all.main(["--creds", write_card(tmp_path, "DEMO.env", text), *presenter])
     assert sorted(h.admin.emptied) == sorted(ALL_TOPICS)
@@ -269,7 +267,7 @@ def test_reset_all_on_a_per_developer_card_is_as_before_with_or_without_presente
 def test_the_reset_all_guard_reads_the_active_card(fakes, tmp_path):
     h = fakes(reset_all)
     shared = write_card(tmp_path, "SHARED.env", SHARED)
-    mine = write_card(tmp_path, "DEMO.env", PER_DEVELOPER)
+    mine = write_card(tmp_path, "DEMO.env", DEMO)
     make_default(tmp_path, "SHARED.env")
     refusal(lambda: reset_all.main([]))
     reset_all.main(["--creds", mine])
@@ -285,7 +283,7 @@ def test_reset_all_help_shows_presenter_as_a_shared_environment_flag(capsys):
     assert exit_.value.code == 0
     text = flag_help(capsys.readouterr().out, "--presenter")
     assert "shared environment" in text and "AIOPS_SHARED_ENV=1" in text
-    assert "per-developer" in text
+    assert "demo card" in text
 
 
 def test_reset_without_use_case_refuses_with_a_shared_card_and_names_the_four(fakes, tmp_path):
@@ -336,8 +334,8 @@ def test_the_reset_refusal_names_the_scoped_options_too(fakes, tmp_path):
     assert "`--topics a,b,c` or `--prefix <p>` for your own topics" in message
 
 
-@pytest.mark.parametrize("text", PER_DEVELOPER_CARDS)
-def test_a_plain_reset_on_a_per_developer_card_is_as_before(fakes, tmp_path, text):
+@pytest.mark.parametrize("text", DEMO_CARDS)
+def test_a_plain_reset_on_a_demo_card_is_as_before(fakes, tmp_path, text):
     h = fakes(reset, statements=[{"name": "insert-health", "sql": "INSERT INTO `service_health` SELECT 1"}])
     reset.main(["--creds", write_card(tmp_path, "DEMO.env", text)])
     assert ("deleted", "insert-health") in h.events
@@ -347,7 +345,7 @@ def test_a_plain_reset_on_a_per_developer_card_is_as_before(fakes, tmp_path, tex
 def test_the_reset_guard_reads_the_active_card(fakes, tmp_path):
     h = fakes(reset)
     shared = write_card(tmp_path, "SHARED.env", SHARED)
-    mine = write_card(tmp_path, "DEMO.env", PER_DEVELOPER)
+    mine = write_card(tmp_path, "DEMO.env", DEMO)
     make_default(tmp_path, "SHARED.env")
     refusal(lambda: reset.main([]))
     reset.main(["--creds", mine])

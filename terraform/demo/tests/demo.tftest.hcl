@@ -1,8 +1,8 @@
 # The demo root on its own: one environment, named as given, the presenter bound directly as
-# EnvironmentAdmin, and the workshop in it with the labs' statements always on. What the
-# statements hold is modules/workshop_stack's, tested in ../modules/tests/workshop_stack.tftest.hcl;
-# here only how this root uses it. `terraform test` (Terraform >= 1.7 for mock_provider).
-# Every provider is mocked, so nothing here talks to Confluent Cloud or sleeps.
+# EnvironmentAdmin, the workshop's cluster and pool in it (tested in
+# ../modules/tests/workshop_stack.tftest.hcl), and patch_agent_url, which no resource uses but
+# `uv run create-statements --labs` reads (D-122), still validated. `terraform test` (Terraform
+# >= 1.7 for mock_provider). The provider is mocked, so nothing here talks to Confluent Cloud.
 
 mock_provider "confluent" {
   mock_data "confluent_user" {
@@ -23,24 +23,7 @@ mock_provider "confluent" {
       id = "lkc-demo01"
     }
   }
-
-  mock_data "confluent_flink_region" {
-    defaults = {
-      rest_endpoint = "https://flink.us-east-1.aws.confluent.cloud"
-    }
-  }
 }
-
-mock_provider "http" {
-  mock_data "http" {
-    defaults = {
-      status_code   = 200
-      response_body = jsonencode({ spec = { owner = { id = "u-abc123", kind = "User" } } })
-    }
-  }
-}
-
-mock_provider "time" {}
 
 variables {
   confluent_cloud_api_key    = "mock-key"
@@ -50,67 +33,47 @@ variables {
   patch_agent_url            = "https://patch-agent.example.com"
 }
 
-# Named as given, with no suffix, and the presenter's own user bound to it directly.
+# Named as given, with no suffix, and the presenter's own user bound to it directly, never
+# through an SSO group mapping. Applied, not planned, so the mocked CRN and IDs are known.
 run "the_environment_is_named_as_given_and_bound_to_the_presenter" {
   assert {
-    condition     = module.demo.environment_name == "r-taco-demo"
-    error_message = "the environment should be named var.environment_name as-is"
+    condition = (
+      confluent_environment.main.display_name == "r-taco-demo" &&
+      confluent_environment.main.stream_governance[0].package == "ESSENTIALS"
+    )
+    error_message = "the environment should be named var.environment_name as-is, with Stream Governance ESSENTIALS"
   }
 
   assert {
     condition = (
-      module.demo.environment_id == "env-demo01" &&
-      can(regex("uv run deploy --environment r-taco-demo\n", output.demo)) &&
-      can(regex("https://patch-agent.example.com", output.demo))
+      confluent_role_binding.presenter_env_admin.principal == "User:u-presenter01" &&
+      confluent_role_binding.presenter_env_admin.role_name == "EnvironmentAdmin" &&
+      confluent_role_binding.presenter_env_admin.crn_pattern == confluent_environment.main.resource_name
     )
-    error_message = "the demo output must give the environment, the patch agent's endpoint and the presenter's deploy command"
+    error_message = "the presenter should be a direct User: EnvironmentAdmin on the demo environment"
+  }
+
+  assert {
+    condition     = module.workshop_stack.cluster_id == "lkc-demo01"
+    error_message = "the workshop's cluster should be built in the demo environment"
   }
 }
 
-# The labs' 20 statements always run here (D-069), as the key's owner, in the demo's catalog,
-# with lab 6.2's connection pointing at patch_agent_url (D-070). So do the eight intermediate
-# tables they write: the demo sets intermediate_tables (D-090).
-run "the_labs_statements_always_run" {
-  assert {
-    condition     = length(module.demo.flink_statements) == 43
-    error_message = "the demo must run the nineteen tables, the model, the progress INSERT, the setup check's table and INSERT, and the labs' 20 statements"
-  }
-
+# The block the presenter prints with `terraform output -raw demo`.
+run "the_demo_output_gives_the_environment_and_the_presenters_commands" {
   assert {
     condition = alltrue([
-      for key in ["service_error_rate", "web_gateway_log_windows", "service_health", "ticket_verdicts", "ticket_triage", "ticket_backlog", "cve_findings", "critical_cves"] :
-      contains(keys(module.demo.flink_statements), key)
+      for s in [
+        "r-taco-demo (env-demo01)",
+        "https://confluent.cloud/environments/env-demo01",
+        "lkc-demo01",
+        "https://patch-agent.example.com",
+        "presenter@example.com",
+        "uv run create-statements --tfvars terraform/demo/terraform.tfvars --labs\n",
+        "uv run deploy --environment r-taco-demo --demo\n",
+      ] : strcontains(output.demo, s)
     ])
-    error_message = "the demo must create all eight intermediate tables, which its lab statements write (D-090)"
-  }
-
-  assert {
-    condition = alltrue([
-      for s in values(module.demo.flink_statements) :
-      s.principal == "u-abc123" && s.catalog == "r-taco-demo" && s.database == "R-TACO-DEMO-CLUSTER"
-    ])
-    error_message = "every statement must run as the key's owner in the demo environment and its cluster"
-  }
-
-  assert {
-    condition = (
-      contains(keys(module.demo.flink_statements), "create_patch_agent_tool") &&
-      strcontains(module.demo.flink_statements.create_patch_agent_connection.statement, "'endpoint' = 'https://patch-agent.example.com',\n")
-    )
-    error_message = "lab 6.2's connection must point at patch_agent_url, and its tool must exist"
-  }
-}
-
-# The demo serves code_security_decisions over the Real-Time Context Engine (D-070) on its own
-# cluster.
-run "the_demo_serves_code_security_decisions_over_rtce" {
-  assert {
-    condition = (
-      length(module.demo.rtce_topics) == 1 &&
-      module.demo.rtce_topics.code_security_decisions.environment == "env-demo01" &&
-      module.demo.rtce_topics.code_security_decisions.cluster == "lkc-demo01"
-    )
-    error_message = "the demo must have one RTCE topic, code_security_decisions, on its own cluster"
+    error_message = "the demo output must give the environment, the cluster, the patch agent's endpoint, the presenter, the statements' command and the presenter's deploy command with --demo"
   }
 }
 

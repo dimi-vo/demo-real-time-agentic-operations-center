@@ -9,7 +9,7 @@ confluent_cloud_api_secret = "<organization-admin-global-api-secret>"
 
 # The demo environment's display name, used as-is: letters, digits, "_" and "-",
 # starting and ending with a letter or digit. The presenter passes it to
-# `uv run deploy --environment <name>`.
+# `uv run deploy --environment <name> --demo`.
 environment_name = "r-taco-demo"
 
 # The presenter, who must already be a user in the org (SSO first sign-in or an
@@ -17,15 +17,16 @@ environment_name = "r-taco-demo"
 presenter_email = "presenter@example.com"
 
 # Lab 6.2's connection: the URL of the tunnel in front of the presenter's patch
-# agent. Start the tunnel first: the presenter runs
-# `uv run patch-agent --public-url <tunnel URL>` behind its tunnel before the
-# apply (README, step 1). Paste the URL as the tunnel prints it, with its scheme
-# and no trailing slash, such as https://example.trycloudflare.com.
+# agent. `uv run create-statements --labs` reads it from here; no resource uses
+# it. Start the tunnel first: the presenter runs
+# `uv run patch-agent --public-url <tunnel URL>` behind its tunnel (README,
+# step 1). Paste the URL as the tunnel prints it, with its scheme and no
+# trailing slash, such as https://example.trycloudflare.com.
 patch_agent_url = "<tunnel URL>"
 
 # Optional; these are the defaults. The cluster and the pool go in the one
-# region, so check the CSP Hosted model AND the Real-Time Context Engine /
-# Lightning Tables are available there (AWS only, ~11 regions).
-# region           = "us-east-1"
-# flink_max_cfu    = 50
-# csp_hosted_model = "anthropic.claude-haiku-4-5"
+# region, so check the CSP Hosted model (`uv run create-statements --model`) AND
+# the Real-Time Context Engine / Lightning Tables are available there (AWS only,
+# ~11 regions).
+# region        = "us-east-1"
+# flink_max_cfu = 50

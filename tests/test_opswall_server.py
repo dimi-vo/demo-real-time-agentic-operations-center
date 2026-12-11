@@ -1,7 +1,7 @@
 """/healthz reports the state; /ws pushes a snapshot on connect; /static serves no-store;
 /data-flow serves the diagram. Then the view (D-090): `ops-wall` serves the hackathon view,
-`--demo` the demo view, today's wall, which the tests above are about; `--presenter`, with the
-presenter's password, the data-flow link in either view (D-104)."""
+`--demo` the demo view, today's wall, which the tests above are about. Both link to the data-flow
+diagram (D-125)."""
 
 from __future__ import annotations
 
@@ -52,23 +52,16 @@ def test_index_returns_html_with_no_cache(client):
     assert "<" in r.text
 
 
-def test_data_flow_serves_the_diagram_with_no_cache_on_the_presenters_wall():
-    # The header's "Data flow" link opens it over the wall in an iframe (D-075).
-    with TestClient(create_app(OpsWallState(diagram=True))) as c:
+@pytest.mark.parametrize("demo", [False, True])
+def test_data_flow_serves_the_diagram_with_no_cache_in_either_view(demo):
+    # The header's "Data flow" link opens it over the wall in an iframe (D-075), in both views (D-125).
+    with TestClient(create_app(OpsWallState(demo=demo))) as c:
         r = c.get("/data-flow")
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/html")
     assert "no-store" in r.headers["cache-control"]
     assert r.text == DATA_FLOW.read_text(encoding="utf-8")
     assert "Real-Taco · data flow" in r.text
-
-
-@pytest.mark.parametrize("demo", [False, True])
-def test_data_flow_is_not_found_on_a_participants_wall(demo):
-    # The diagram draws the reference pipeline: a wall started without the presenter's password
-    # doesn't serve it, in either view (D-104).
-    with TestClient(create_app(OpsWallState(demo=demo))) as c:
-        assert c.get("/data-flow").status_code == 404
 
 
 def test_static_assets_served_no_store(client):
@@ -138,36 +131,22 @@ def test_the_demo_views_snapshot_says_so(client):
         assert json.loads(ws.receive_text())["view"] == "demo"
 
 
-def test_the_data_flow_link_is_hidden_until_a_snapshot_shows_it(client):
-    # docs/data-flow.html draws the reference pipeline: the hackathon view, the default, has no link
-    # to it. The page reveals it once a snapshot says "diagram" (opswall.js, render()): the
-    # presenter's wall's (D-104).
+def test_the_data_flow_link_is_shown(client):
+    # Both views link to docs/data-flow.html (D-125).
     c, _ = client
     [link] = re.findall(r'<a [^>]*id="diagram-link"[^>]*>', c.get("/").text)
-    assert re.search(r"\shidden[\s>]", link)
-
-
-def _typed_password(monkeypatch, typed: str) -> list[str]:
-    """The presenter's password is "right" for the test; `typed` is what the prompt reads. Returns
-    the prompts shown."""
-    prompts = []
-    monkeypatch.setattr(opswall_app, "PRESENTER_PASSWORD_HASH", opswall_app._password_hash("right"))
-    monkeypatch.setattr(opswall_app.getpass, "getpass", lambda prompt: prompts.append(prompt) or typed)
-    return prompts
+    assert not re.search(r"\shidden[\s>]", link)
 
 
 @pytest.mark.parametrize(
-    ("argv", "demo", "view", "diagram"),
+    ("argv", "demo", "view"),
     [
-        ([], False, "hackathon", False),
-        (["--demo"], True, "demo", False),  # the diagram needs the password, in either view (D-104)
-        (["--presenter"], False, "hackathon", True),
-        (["--demo", "--presenter"], True, "demo", True),
+        ([], False, "hackathon"),
+        (["--demo"], True, "demo"),
     ],
 )
-def test_the_wall_is_the_hackathon_view_unless_demo_is_given(monkeypatch, argv, demo, view, diagram):
+def test_the_wall_is_the_hackathon_view_unless_demo_is_given(monkeypatch, argv, demo, view):
     served, states = [], []
-    prompts = _typed_password(monkeypatch, "right")
     monkeypatch.setattr(sys, "argv", ["ops-wall", "--no-browser", *argv])
     monkeypatch.setattr(opswall_app, "load_card", lambda creds: ("card.env", {}))
     monkeypatch.setattr(opswall_app, "start_threads", lambda state, card, stop: states.append(state) or [])
@@ -178,15 +157,4 @@ def test_the_wall_is_the_hackathon_view_unless_demo_is_given(monkeypatch, argv, 
     assert state.demo is demo  # the consumer reads the view off the state: 10 topics or 14
     with TestClient(app) as c, c.websocket_connect("/ws") as ws:
         snap = json.loads(ws.receive_text())
-    assert (snap["view"], snap["diagram"]) == (view, diagram)
-    assert len(prompts) == diagram  # only --presenter asks for the password
-
-
-def test_a_wrong_presenter_password_stops_the_wall_before_it_starts(monkeypatch):
-    _typed_password(monkeypatch, "wrong")
-    monkeypatch.setattr(sys, "argv", ["ops-wall", "--no-browser", "--presenter"])
-    monkeypatch.setattr(opswall_app, "load_card", lambda creds: pytest.fail("read the card"))
-    monkeypatch.setattr(opswall_app.uvicorn, "run", lambda app, **kw: pytest.fail("served the wall"))
-    with pytest.raises(SystemExit) as stopped:
-        opswall_app.main()
-    assert "password" in str(stopped.value.code)
+    assert snap["view"] == view

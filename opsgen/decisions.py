@@ -69,7 +69,7 @@ IGNORED_ERROR_CODES = frozenset({
 def _need(card: dict[str, str], key: str) -> str:
     value = card.get(key)
     if not value:
-        raise SystemExit(f"Credential card is missing {key}. Re-run `uv run deploy --track pre-provisioned`.")
+        raise SystemExit(f"Credential card is missing {key}. Re-run `uv run deploy`.")
     return value
 
 
@@ -179,7 +179,7 @@ class DecisionFeed:
     def _assign(self) -> bool:
         """Assign every partition of both topics at its end, so decisions already in them are
         never replayed. False while a topic can't be found or assigned; the caller retries. The
-        platform team's Terraform creates both tables together, so the feed waits for both."""
+        platform team's `uv run create-statements` creates both tables, so the feed waits for both."""
         partitions, missing = [], []
         try:
             for name in DECISIONS_TOPICS:

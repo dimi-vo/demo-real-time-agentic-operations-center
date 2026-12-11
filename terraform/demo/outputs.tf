@@ -1,13 +1,14 @@
 # Everything the presenter needs after the apply, as one block: print it with
 # `terraform output -raw demo`.
 output "demo" {
-  description = "The demo environment's name, ID and Console URL, the cluster ID, the patch agent's endpoint, and the presenter's deploy command"
+  description = "The demo environment's name, ID and Console URL, the cluster ID, the patch agent's endpoint, the statements' command and the presenter's deploy command"
   value = join("", [
-    format("Environment:   %s (%s)\n", module.demo.environment_name, module.demo.environment_id),
-    format("Console:       https://confluent.cloud/environments/%s\n", module.demo.environment_id),
-    format("Cluster:       %s\n", module.demo.cluster_id),
+    format("Environment:   %s (%s)\n", confluent_environment.main.display_name, confluent_environment.main.id),
+    format("Console:       https://confluent.cloud/environments/%s\n", confluent_environment.main.id),
+    format("Cluster:       %s\n", module.workshop_stack.cluster_id),
     format("Patch agent:   %s (lab 6.2's patch_agent_connection points here)\n", var.patch_agent_url),
     format("Presenter:     %s (EnvironmentAdmin)\n", var.presenter_email),
-    format("\nThe presenter runs:\n  uv run deploy --environment %s\n", module.demo.environment_name),
+    "\nThen the statements, the labs' included:\n  uv run create-statements --tfvars terraform/demo/terraform.tfvars --labs\n",
+    format("\nThe presenter runs:\n  uv run deploy --environment %s --demo\n", confluent_environment.main.display_name),
   ])
 }

@@ -4,8 +4,5 @@ terraform {
     confluent = {
       source = "confluentinc/confluent"
     }
-    time = {
-      source = "hashicorp/time"
-    }
   }
 }

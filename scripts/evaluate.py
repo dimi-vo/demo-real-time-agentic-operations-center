@@ -19,9 +19,9 @@ incidents, and prints:
   which are neither.
 
 Decision half (Phase 4): if `web_gateway_decisions` and `payments_decisions`, the two lab 4.3
-agents' tables, one per use case (D-091), have rows (the platform team creates the tables, so
-they exist from the start and stay empty until the agent INSERTs run), it also reads them,
-together, and prints:
+agents' tables, one per use case (D-091), have rows (the platform team's create-statements
+creates the tables, so they exist from the start and stay empty until the agent INSERTs run),
+it also reads them, together, and prints:
 
 - per agent: how many decisions, how many carry a valid action;
 - per incident: the recommended action against the expected one, with the target;
@@ -321,7 +321,7 @@ def _read_table(topic: str, creds, root: Path, upsert: bool = False) -> list[dic
 
 def _missing(topic: str, insert: str) -> None:
     console.print(
-        f"[yellow]`{topic}` doesn't exist yet. Ask your platform team to re-apply, "
+        f"[yellow]`{topic}` doesn't exist yet. Ask your platform team to run `uv run create-statements`, "
         f"then run the INSERT in {insert}.[/yellow]"
     )
 
@@ -403,10 +403,11 @@ def _load_decisions(args, root: Path) -> list[dict] | None:
     table has a service_name, since each holds one service (D-098), so each row read gets its
     table's, and the rows need no telling apart, in the list or in a dump.
 
-    The tables always exist (the platform team creates them, D-050), so an empty topic means
-    "the agents haven't answered yet" and is treated like a missing one. Each is an upsert table
-    (D-076), so it is read as one, and the dump holds those rows, every table's in one file: a
-    topic whose every key was tombstoned by a reset has none, and counts as empty too."""
+    The tables always exist (the platform team's create-statements creates them, D-050), so an
+    empty topic means "the agents haven't answered yet" and is treated like a missing one. Each
+    is an upsert table (D-076), so it is read as one, and the dump holds those rows, every
+    table's in one file: a topic whose every key was tombstoned by a reset has none, and counts
+    as empty too."""
     if args.no_decisions or args.use_case == CHECKOUT:
         return None
     if args.decision_rows:
@@ -443,7 +444,7 @@ def _has_rows(topic: str, records: list[dict] | None, fill: str) -> bool:
     """Whether a ticket table has rows; if not, say what fills it."""
     if records is None:
         console.print(
-            f"[yellow]`{topic}` doesn't exist yet. Ask your platform team to re-apply, "
+            f"[yellow]`{topic}` doesn't exist yet. Ask your platform team to run `uv run create-statements`, "
             f"then {fill[0].lower()}{fill[1:]}.[/yellow]"
         )
     elif not records:
@@ -468,8 +469,9 @@ def _load_tickets(args, root: Path, filed: list[dict] | None, answer_key: list[d
     an answer key with rows. The answer key may hold no checkout record at all: every ticket is
     then LOW (D-076), which is a run to score, not a missing table. `ticket_verdicts`,
     `ticket_triage`, `ticket_backlog` and `checkout_decisions` may be missing or empty (each
-    warned): the tickets are then never classified, unrouted or never answered. A stack applied
-    before D-089 has no `ticket_verdicts` or `ticket_backlog` yet, and gets the re-apply hint.
+    warned): the tickets are then never classified, unrouted or never answered. An environment
+    built before D-089 has no `ticket_verdicts` or `ticket_backlog` yet, and gets the
+    create-statements hint.
     The verdicts are read before the queues, so a verdict the router has copied is in its queue."""
     if filed is None or not answer_key:
         return None

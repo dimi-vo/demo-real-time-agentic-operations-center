@@ -104,7 +104,7 @@ def test_the_decision_tables_are_checked_and_a_missing_one_names_the_platform_te
     assert provision._verify_ready(card_path.parent, card_path) is False
     out = capsys.readouterr().out
     for table in ("web_gateway_decisions", "payments_decisions", "checkout_decisions", "code_security_decisions"):
-        assert f"✗ table {table} is missing — ask your platform team to re-run their apply." in out
+        assert f"✗ table {table} is missing — ask your platform team to run `uv run create-statements`." in out
     for table in provision.SOURCE_TABLES:
         assert f"✓ table {table}" in out
 
@@ -140,8 +140,8 @@ def test_the_four_decision_tables_are_checked_too():
 
 
 def test_the_progress_table_is_checked_too():
-    # D-076: Terraform creates progress, the running score, with the other tables and starts the
-    # INSERT that fills it, so a missing one means the apply never finished.
+    # D-076: create-statements creates progress, the running score, with the other tables and
+    # starts the INSERT that fills it, so a missing one means it never finished.
     assert provision.PROGRESS_TABLE == "progress"
     assert provision.PLATFORM_TABLES == (*provision.SOURCE_TABLES, *provision.DECISION_TABLES, "progress")
     assert len(provision.PLATFORM_TABLES) == 11
@@ -192,11 +192,11 @@ def test_an_environment_without_the_intermediate_tables_is_ready(monkeypatch, ca
     ],
 )
 def test_a_missing_platform_table_names_the_platform_team(monkeypatch, capsys, card_path, missing):
-    # D-070: the section 6 tables come from the same apply as the others, and so do the answer key
+    # D-070: the section 6 tables come from the same run as the others, and so do the answer key
     # and the progress table that score them (D-076).
     present = tuple(t for t in provision.PLATFORM_TABLES if t != missing)
     _patch(monkeypatch, tables=present, model=True)
     assert provision._verify_ready(card_path.parent, card_path) is False
     out = capsys.readouterr().out
-    assert f"✗ table {missing} is missing — ask your platform team to re-run their apply." in out
+    assert f"✗ table {missing} is missing — ask your platform team to run `uv run create-statements`." in out
     assert out.count("✗") == 1

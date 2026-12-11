@@ -5,7 +5,7 @@ beginning into a SetupCheckState, and the page (``static/setup.html``) shows "Wa
 setup check…" until the record arrives, then the record's details with its status. While the
 topic doesn't exist yet, or the cluster refuses the card's keys, the reason shows under the
 waiting message, as the wall's connection banner does. The latest record wins, as in `uv run
-validate-setup`: the topic holds two only if Terraform ran its INSERT again.
+validate-setup`: the topic holds two only if create-statements ran its INSERT again.
 
 The state has the two methods the shared consumer loop (``consumer._tail``) reports through,
 ``record_error`` and ``clear_error``, and the snapshot the server pushes over the websocket.

@@ -534,7 +534,7 @@ def test_the_table_header_says_what_it_counts_and_what_it_does_not():
         "An upsert table, keyed by service_name",
         "'value.fields-include' = 'all' keeps service_name in the value",
         "Delete cleanup (not compaction)",
-        "Terraform owns the INSERT, and `uv run reset` never touches it or this table",
+        "The platform owns the INSERT, and `uv run reset` never touches it or this table",
     ):
         assert phrase in header, phrase
 

@@ -1,7 +1,8 @@
 """A thin Flink SQL statement API over the Confluent Cloud REST endpoint.
 
 Used to: check the tables and the model exist at deploy time (`SHOW TABLES`,
-`SHOW MODELS`), and delete statements and drop the agents in `reset` and `reset-all`.
+`SHOW MODELS`), delete statements and drop the agents in `reset` and `reset-all`, and create the
+platform's statements by name in `create-statements` (D-121), which alone uses the retrying calls.
 """
 
 from __future__ import annotations
@@ -12,6 +13,36 @@ import requests
 
 TERMINAL_PHASES = {"COMPLETED", "FAILED", "STOPPED"}
 RUNNING = "RUNNING"
+
+# Waits before each retry of a connection error, a 5xx or a 429; then the last answer stands.
+RETRY_DELAYS = (1, 2, 4)
+
+
+class FlinkAPIError(RuntimeError):
+    """An HTTP answer the retrying calls don't expect: any 4xx but 404 and a create's 409, or a
+    5xx/429 that outlasted the retries."""
+
+    def __init__(self, method: str, url: str, status: int, body: str):
+        super().__init__(f"HTTP {status} on {method} {url}: {body[:600]}")
+        self.status = status
+
+
+def send(method: str, url: str, auth: tuple[str, str], **kwargs) -> requests.Response:
+    """One request, retried after a connection error, a 5xx or a 429 (RETRY_DELAYS); the last
+    answer is returned whatever it is, and the last connection error raised."""
+    for delay in (*RETRY_DELAYS, None):
+        try:
+            resp = requests.request(method, url, auth=auth, timeout=30, **kwargs)
+        except (requests.ConnectionError, requests.Timeout):
+            if delay is None:
+                raise
+            time.sleep(delay)
+            continue
+        if delay is not None and (resp.status_code >= 500 or resp.status_code == 429):
+            time.sleep(delay)
+            continue
+        return resp
+    raise AssertionError("unreachable")
 
 
 class FlinkSession:
@@ -98,6 +129,73 @@ class FlinkSession:
             requests.delete(f"{self.base}/{name}", auth=self.auth, timeout=30)
         except requests.RequestException:
             pass
+
+    @classmethod
+    def for_environment(
+        cls, *, rest: str, org: str, env: str, pool: str, catalog: str, database: str, key: str, secret: str
+    ) -> FlinkSession:
+        """A session from resolved resources and a key, for callers without a credential card."""
+        return cls(
+            {
+                "AIOPS_FLINK_REST_ENDPOINT": rest,
+                "AIOPS_ORGANIZATION_ID": org,
+                "AIOPS_ENVIRONMENT_ID": env,
+                "AIOPS_COMPUTE_POOL_ID": pool,
+                "AIOPS_CATALOG": catalog,
+                "AIOPS_DATABASE": database,
+                "AIOPS_FLINK_API_KEY": key,
+                "AIOPS_FLINK_API_SECRET": secret,
+            }
+        )
+
+    def _send(self, method: str, url: str, **kwargs) -> requests.Response:
+        return send(method, url, self.auth, **kwargs)
+
+    def get(self, name: str) -> dict | None:
+        """The statement named `name`, or None if there is none (404)."""
+        url = f"{self.base}/{name}"
+        resp = self._send("GET", url)
+        if resp.status_code == 404:
+            return None
+        if resp.status_code >= 400:
+            raise FlinkAPIError("GET", url, resp.status_code, resp.text)
+        return resp.json()
+
+    def create(self, name: str, sql: str) -> bool:
+        """Create the statement `name` running `sql` on the session's pool, with its catalog and
+        database. False if the name is taken (409): an earlier attempt may have gone through."""
+        body = {
+            "name": name,
+            "spec": {
+                "statement": sql,
+                "compute_pool_id": self.pool,
+                "properties": {"sql.current-catalog": self.catalog, "sql.current-database": self.database},
+            },
+        }
+        resp = self._send("POST", self.base, json=body)
+        if resp.status_code == 409:
+            return False
+        if resp.status_code >= 400:
+            raise FlinkAPIError("POST", self.base, resp.status_code, resp.text)
+        return True
+
+    def delete(self, name: str) -> None:
+        """Delete the statement `name`; one already gone (404) is fine."""
+        url = f"{self.base}/{name}"
+        resp = self._send("DELETE", url)
+        if resp.status_code >= 400 and resp.status_code != 404:
+            raise FlinkAPIError("DELETE", url, resp.status_code, resp.text)
+
+    def exceptions(self, name: str) -> list[dict]:
+        """The statement's exceptions, newest first as the API gives them; [] if it has none or
+        the call fails, since they only explain a failure already being reported."""
+        try:
+            resp = self._send("GET", f"{self.base}/{name}/exceptions")
+        except requests.RequestException:
+            return []
+        if resp.status_code >= 400:
+            return []
+        return list((resp.json() or {}).get("data") or [])
 
 
 def model_exists(session: FlinkSession, model_name: str) -> bool:

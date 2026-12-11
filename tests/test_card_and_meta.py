@@ -116,14 +116,14 @@ def _write(root: Path, **extra) -> Path:
     )
 
 
-def test_a_per_developer_card_has_no_shared_line():
+def test_a_demo_card_has_no_shared_line():
     for out in (_out(), {**_out(), "shared_env": False}):
         assert "AIOPS_SHARED_ENV" not in card_mod.card_fields("DEMO", "jane@x.com", out, region="us-east-1")
 
 
 def test_shared_env_false_writes_the_same_bytes_as_today(tmp_path: Path):
-    # Today's deploy never sets `shared_env`; a per-developer deploy now sets it False. The
-    # two cards must not differ by a byte, the .md included.
+    # A card written without `shared_env` and a demo card, which sets it False, must not differ
+    # by a byte, the .md included.
     today = _write(tmp_path / "today")
     now = _write(tmp_path / "now", shared_env=False)
     assert now.read_bytes() == today.read_bytes()
@@ -132,17 +132,17 @@ def test_shared_env_false_writes_the_same_bytes_as_today(tmp_path: Path):
     assert b"Shared environment" not in now.with_suffix(".md").read_bytes()
 
 
-def test_a_shared_card_is_the_per_developer_card_plus_one_line(tmp_path: Path):
-    per_developer = _write(tmp_path / "dev").read_text()
+def test_a_shared_card_is_the_demo_card_plus_one_line(tmp_path: Path):
+    demo = _write(tmp_path / "demo").read_text()
     shared = _write(tmp_path / "shared", shared_env=True)
-    assert shared.read_text() == per_developer + "AIOPS_SHARED_ENV=1\n"
+    assert shared.read_text() == demo + "AIOPS_SHARED_ENV=1\n"
     assert dotenv_values(shared)["AIOPS_COMPUTE_POOL_ID"] == "lfcp-1"  # the platform pool (decision 14)
 
 
 def test_a_shared_cards_md_says_team_pool_presenter_and_scoped_reset(tmp_path: Path):
     md = _write(tmp_path, shared_env=True).with_suffix(".md").read_text()
     assert "## Shared environment" in md
-    assert "`R-TACO-DEMO-<team>-pool`" in md
+    assert "`<team>-pool`" in md
     assert "presenter runs the generator and the ops wall" in md
     assert "`uv run reset --use-case <web-gateway|payments|checkout|code-security>`" in md
     assert "teammates' work on it too" in md

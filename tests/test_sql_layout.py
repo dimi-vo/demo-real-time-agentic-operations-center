@@ -32,7 +32,6 @@ _CREATES = re.compile(r"\bCREATE (?:TABLE IF NOT EXISTS|AGENT|TOOL|CONNECTION) `
 # The tables, model, tool and connection a statement uses, by the clause that names them.
 _USES = re.compile(r"\b(?:INSERT INTO|FROM|JOIN|USING MODEL|USING TOOLS|USING CONNECTION) `(\w+)`")
 _AGENT = re.compile(r"\bAI_RUN_AGENT\(\s*'(\w+)'")
-STATEMENTS_TF = ROOT / "terraform/modules/workshop_stack/statements.tf"
 
 
 def _without_comments(path: Path) -> str:
@@ -56,9 +55,9 @@ def _files(use_case: str) -> list[Path]:
 
 def _platform_objects() -> set[str]:
     """The tables the root sql/ files create (the sources, answer_key, progress and the setup
-    check's) and the model, which only Terraform creates, under its catalog and database."""
+    check's) and the model."""
     tables = {name for path in SQL.glob("*.sql") for name in _CREATES.findall(_code(path))}
-    models = re.findall(r"CREATE MODEL IF NOT EXISTS (?:`[^`]+`\.)*`(\w+)`", STATEMENTS_TF.read_text())
+    models = re.findall(r"CREATE MODEL IF NOT EXISTS `(\w+)`", _code(SQL / "create_model_llm_textgen.sql"))
     return tables | set(models)
 
 

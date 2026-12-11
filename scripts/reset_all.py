@@ -6,8 +6,12 @@ the continuous workshop never needs it in the normal flow. It:
 1. refuses to run while a local `uv run ops-sim` is still producing (`--force` overrides), and
    in a shared environment (a card with `AIOPS_SHARED_ENV=1`, D-079) unless given
    `--presenter`, since it would wipe every team's work. The two checks are independent;
-2. stops the developer's running Flink statements, the platform's progress INSERT among them
-   (D-076), and waits until they are gone;
+2. deletes the developer's running Flink statements, the platform's progress INSERT among them
+   (D-076), and every statement, in any phase, that names one of the lab agents, the tool or the
+   connection outside a comment (`reset`'s `uses_lab_object`), and waits until they are gone.
+   Their COMPLETED CREATE statements would otherwise outlive the objects step 3 drops, and
+   `uv run create-statements --labs` skips a statement whose SQL it already finds, so the
+   objects would never come back (D-124);
 3. drops the six agents, section 4's `release_agent` and `health_agent`, section 5's
    `p1_ticket_classifier`, `ticket_responder` and `non_p1_ticket_classifier` (D-089) and
    section 6's `security_agent`, then lab 6.2's `patch_agent_tool` and
@@ -28,16 +32,16 @@ the continuous workshop never needs it in the normal flow. It:
    finding number). Step 4 already emptied the ground truth: it lives in the `answer_key`
    topic (D-076).
 
-The output tables and `progress` are the platform team's (Terraform creates them, D-050), so
-they are emptied, never dropped: a dropped table would not come back. Nothing is rebuilt
-automatically afterwards: run the lab INSERTs again, and have the platform team re-apply,
-which starts the progress INSERT again. `--keep-source` skips the five source
-topics in step 4 and keeps the state file in step 5: the kept topics hold the incidents,
-versions, tickets and findings it counts past, so the next ops-sim never reuses an incident
-id (D-046), a version (D-067), a ticket id (D-068) or a finding id (D-070) next to them. The
-output topics are always emptied, because they would otherwise hold duplicates once their
-INSERTs run again, and so is `progress`, whose score starts over with its INSERT. Everything
-reports whether it worked; anything that didn't exits nonzero.
+The output tables and `progress` are the platform team's (`uv run create-statements` creates
+them, D-050, D-122), so they are emptied, never dropped: a dropped table would not come back.
+Nothing is rebuilt automatically afterwards: run the lab INSERTs again, and have the platform
+team run `uv run create-statements`, which starts the progress INSERT again. `--keep-source`
+skips the five source topics in step 4 and keeps the state file in step 5: the kept topics hold
+the incidents, versions, tickets and findings it counts past, so the next ops-sim never reuses
+an incident id (D-046), a version (D-067), a ticket id (D-068) or a finding id (D-070) next to
+them. The output topics are always emptied, because they would otherwise hold duplicates once
+their INSERTs run again, and so is `progress`, whose score starts over with its INSERT.
+Everything reports whether it worked; anything that didn't exits nonzero.
 To reset the lab output and the agents while ops-sim keeps producing, use `uv run reset`.
 """
 
@@ -56,7 +60,7 @@ from scripts.common.flink import TERMINAL_PHASES, FlinkSession, wait_until_gone
 from scripts.common.lab_objects import drop_lab_objects
 from scripts.common.paths import get_project_root
 from scripts.common.topics import INTERMEDIATE_TOPICS, OUTPUT_TOPICS, PROGRESS_TOPIC, SOURCE_TOPICS, empty_topics
-from scripts.reset import USE_CASES
+from scripts.reset import USE_CASES, uses_lab_object
 
 OPS_SIM_TOKENS = ("ops-sim", "opsgen.cli", "opsgen")
 STATEMENTS_GONE_TIMEOUT = 60  # seconds
@@ -85,19 +89,21 @@ def _local_ops_sim() -> list[str]:
     return found
 
 
-def _stop_running_statements(session: FlinkSession) -> list[str]:
-    """Delete every statement that is still running; returns the problems found."""
-    print("\nStopping your running Flink statements...")
-    stopped = []
+def _delete_statements(session: FlinkSession) -> list[str]:
+    """Delete every statement that is still running, and every one, in any phase, that names a lab
+    agent, tool or connection; returns the problems found."""
+    print("\nDeleting your running Flink statements, and every one that names a lab agent, tool or connection...")
+    deleted = []
     for st in session.list_statements():
         name = st.get("name", "")
         phase = st.get("status", {}).get("phase", "")
-        if phase and phase not in TERMINAL_PHASES:
+        running = phase and phase not in TERMINAL_PHASES
+        if running or uses_lab_object(st.get("spec", {}).get("statement", "") or ""):
             session.stop(name)
-            stopped.append(name)
-    print(f"  Stopped {len(stopped)} statement(s).")
+            deleted.append(name)
+    print(f"  Deleted {len(deleted)} statement(s).")
     # An INSERT that is still writing would leave stray rows in a topic emptied below.
-    stuck = wait_until_gone(session, stopped, timeout=STATEMENTS_GONE_TIMEOUT)
+    stuck = wait_until_gone(session, deleted, timeout=STATEMENTS_GONE_TIMEOUT)
     for name in stuck:
         print(f"  {name}: still running after {STATEMENTS_GONE_TIMEOUT} s")
     return [f"statement {name} is still running" for name in stuck]
@@ -119,8 +125,8 @@ def main(argv: list[str] | None = None) -> None:
         "--presenter",
         action="store_true",
         help="For a shared environment (AIOPS_SHARED_ENV=1 in the card): you are the presenter, and mean to stop "
-        "every team's statements and empty every topic. reset-all refuses there without it. Ignored in a "
-        "per-developer environment",
+        "every team's statements and empty every topic. reset-all refuses there without it. Ignored with a "
+        "demo card",
     )
     args = parser.parse_args(argv)
 
@@ -144,7 +150,7 @@ def main(argv: list[str] | None = None) -> None:
 
     session = FlinkSession(card)
     problems: list[str] = []
-    problems += _stop_running_statements(session)
+    problems += _delete_statements(session)
     problems += drop_lab_objects(session, label="aiops-reset")
     if not args.keep_source:
         problems += empty_topics(card, SOURCE_TOPICS, "Emptying the source topics...")
@@ -171,7 +177,10 @@ def main(argv: list[str] | None = None) -> None:
     print("then create the agents again in labs 4.2, 5.1, 5.3, 6.2 (the patch agent's connection and tool)")
     print("and 6.3, and run the lab INSERTs (2.2, 2.5, 4.3, 5.1, 5.2's router, 5.3, 6.1 and 6.4) again,")
     print("each agent before its INSERT.")
-    print("The platform's progress INSERT, the running score, was stopped too: ask your platform team to re-apply.")
+    print(
+        "The platform's progress INSERT, the running score, was stopped too: "
+        "ask your platform team to run `uv run create-statements`."
+    )
 
 
 if __name__ == "__main__":

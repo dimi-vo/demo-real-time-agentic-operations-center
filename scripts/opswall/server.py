@@ -4,8 +4,7 @@ Serves the static frontend and pushes OpsWallState.snapshot() over a websocket
 at ~4 Hz. The HTML is served with no-cache so a browser never holds a stale JS
 across runs. A /healthz endpoint summarises the consumer connection for the
 "empty dashboard, no reason given" case. /data-flow serves docs/data-flow.html,
-which the header's "Data flow" link opens over the wall (D-075), on the presenter's wall only
-(D-104): elsewhere it is not found.
+which the header's "Data flow" link opens over the wall (D-075), in either view (D-125).
 
 `ops-wall --validate-setup` serves create_setup_app instead: static/setup.html, the setup
 check alone, fed over the same websocket loop from a SetupCheckState.
@@ -20,7 +19,7 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -61,8 +60,6 @@ def create_app(state: OpsWallState) -> FastAPI:
 
     @app.get("/data-flow")
     async def data_flow() -> HTMLResponse:
-        if not state.diagram:  # the presenter's wall's only (D-104)
-            raise HTTPException(status_code=404)
         return HTMLResponse(DATA_FLOW.read_text(encoding="utf-8"), headers=NO_CACHE)
 
     @app.get("/healthz")

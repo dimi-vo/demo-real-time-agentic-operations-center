@@ -1,7 +1,7 @@
 -- The platform's running score: answer_key against the four decision tables, into progress
--- (sql/sink_progress.sql says what each count means). The platform team's Terraform starts
--- this INSERT after the tables and the model, in every environment, and it runs all workshop
--- long; no lab writes progress (D-076).
+-- (sql/sink_progress.sql says what each count means). `uv run create-statements` starts this
+-- INSERT after the tables and the model, in every environment, and it runs all workshop long;
+-- no lab writes progress (D-076).
 --
 -- Matching. An anomaly gets at most one decision. A later decision on the same anomaly counts
 -- nowhere, neither as an answer nor as a false alarm. Every match is within a service_name, so

@@ -32,7 +32,7 @@ LIGHTNING_QUERIES = {
     "payments_decisions": (
         "SELECT window_end, action, target, reason FROM payments_decisions ORDER BY window_end DESC LIMIT 1"
     ),
-    # RTCE-enabled by the platform team's Terraform (D-070): the latest patches and their commits.
+    # RTCE-enabled by the platform team's create-statements (D-070): the latest patches and their commits.
     "code_security_decisions": (
         "SELECT event_time, finding_id, repository, cve_id, commit_sha, reason "
         "FROM code_security_decisions WHERE commit_sha IS NOT NULL "
@@ -92,15 +92,29 @@ def lightning_command(card: dict[str, str], table: str = "service_health") -> st
 
 def claude_argv(endpoint: str, token: str) -> list[str]:
     return [
-        "claude", "mcp", "add", "--transport", "http", SERVER_NAME, endpoint,
-        "--header", f"Authorization: Basic {token}",
+        "claude",
+        "mcp",
+        "add",
+        "--transport",
+        "http",
+        SERVER_NAME,
+        endpoint,
+        "--header",
+        f"Authorization: Basic {token}",
     ]
 
 
 def copilot_argv(endpoint: str, token: str) -> list[str]:
     return [
-        "copilot", "mcp", "add", "--transport", "http", "--header",
-        f"Authorization: Basic {token}", SERVER_NAME, endpoint,
+        "copilot",
+        "mcp",
+        "add",
+        "--transport",
+        "http",
+        "--header",
+        f"Authorization: Basic {token}",
+        SERVER_NAME,
+        endpoint,
     ]
 
 
@@ -111,7 +125,7 @@ def vscode_argv(endpoint: str, token: str) -> list[str]:
 
 def codex_snippet(endpoint: str, token: str) -> str:
     return (
-        f'[mcp_servers.{SERVER_NAME.replace("-", "_")}]\n'
+        f"[mcp_servers.{SERVER_NAME.replace('-', '_')}]\n"
         f'url = "{endpoint}"\n'
         f'http_headers = {{ "Authorization" = "Basic {token}" }}\n'
     )

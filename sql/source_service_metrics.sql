@@ -1,7 +1,7 @@
 -- Source table: service_metrics (append-only, one metrics sample per metric service per second)
 --
--- SINGLE SOURCE OF TRUTH for the service_metrics schema. The platform team's
--- Terraform (platform-team/modules/workshop_stack/statements.tf) creates this table;
+-- SINGLE SOURCE OF TRUTH for the service_metrics schema. `uv run create-statements`
+-- creates this table;
 -- the generator (opsgen) and the dashboard (ops-wall) serialize/deserialize
 -- against whatever schema Flink registers in Schema Registry from this DDL. The
 -- .avsc copy in schemas/ is for --dry-run and the schema-vs-DDL drift test only

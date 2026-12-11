@@ -4,7 +4,7 @@
 # =============================================================================
 
 variable "confluent_cloud_api_key" {
-  description = "Global API key owned by an OrganizationAdmin. It is the provider credential and signs every Flink statement."
+  description = "Global API key owned by an OrganizationAdmin: the provider credential. `uv run create-statements --tfvars` reads it from here too and signs the Flink statements with it (D-122)."
   type        = string
   sensitive   = true
 }
@@ -31,7 +31,7 @@ variable "presenter_email" {
 }
 
 variable "patch_agent_url" {
-  description = "The URL of the tunnel in front of the presenter's `uv run patch-agent`, started before the apply: lab 6.2's connection endpoint, in place of its placeholder (D-070)."
+  description = "The URL of the tunnel in front of the presenter's `uv run patch-agent`: lab 6.2's connection endpoint (D-070). No resource uses it: `uv run create-statements --labs` reads it from this root, and won't run if it leaves Terraform (D-122)."
   type        = string
 
   # Flink adds the agent card's path (/.well-known/agent-card.json) to the endpoint.
@@ -48,13 +48,7 @@ variable "region" {
 }
 
 variable "flink_max_cfu" {
-  description = "Autoscaling ceiling for the Flink compute pool; CFUs are consumed on demand, not reserved. The demo runs twelve long-running statements at once, the labs' eleven (5.2's router among them, D-089) and the progress INSERT. 50 is Confluent Cloud's maximum, as in per-developer and shared-env (D-089); not checked against the organization's Flink quota."
+  description = "Autoscaling ceiling for the Flink compute pool; CFUs are consumed on demand, not reserved. The demo runs twelve long-running statements at once, the labs' eleven (5.2's router among them, D-089) and the progress INSERT. 50 is Confluent Cloud's maximum, as in shared-env (D-089); not checked against the organization's Flink quota."
   type        = number
   default     = 50
-}
-
-variable "csp_hosted_model" {
-  description = "CSP Hosted model behind llm_textgen_model. Case-sensitive: the model service matches it exactly. Must be offered in var.region."
-  type        = string
-  default     = "anthropic.claude-haiku-4-5"
 }

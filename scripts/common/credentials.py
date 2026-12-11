@@ -18,8 +18,8 @@ from scripts.common.paths import credentials_dir, get_project_root
 
 CREDENTIALS_ENV = "credentials.env"
 CARD_POINTER = "AIOPS_CARD"
-# The deploy writes `AIOPS_SHARED_ENV=1` when the environment has team pools, and leaves the
-# line out otherwise, so a per-developer card is unchanged (D-079).
+# The deploy writes `AIOPS_SHARED_ENV=1` on every card unless `--demo` is given, and leaves the
+# line out of a demo card (D-079, D-123).
 SHARED_ENV_FIELD = "AIOPS_SHARED_ENV"
 
 
@@ -72,7 +72,7 @@ def resolve_card(explicit: str | None = None, root: Path | None = None) -> Path:
         return cards[0]
     if not cards:
         raise SystemExit(
-            "No credential card found. Run `uv run deploy --track pre-provisioned`, or pass --creds <path>."
+            "No credential card found. Run `uv run deploy`, or pass --creds <path>."
         )
     raise SystemExit(
         "Multiple credential cards found; pass --creds <path> or set AIOPS_CARD in credentials.env:\n  "

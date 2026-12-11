@@ -571,23 +571,24 @@ def test_read_topic_can_add_each_records_kafka_timestamp(monkeypatch):
     assert stamped == {"ticket_id": "ZD-48215", KAFKA_TIMESTAMP: "2027-01-15T08:00:04.250Z"}
 
 
+ASK = "Ask your platform team to run `uv run create-statements`, then"
+
+
 @pytest.mark.parametrize(
     ("table", "hint", "scored"),
     [
-        ("support_tickets", "`support_tickets` doesn't exist yet. Ask your platform team to re-apply, then run "
-         "ops-sim.", False),
-        ("answer_key", "`answer_key` doesn't exist yet. Ask your platform team to re-apply, then run ops-sim.",
-         False),
-        # A stack applied before D-089, which created ticket_verdicts and ticket_backlog.
-        ("ticket_verdicts", "`ticket_verdicts` doesn't exist yet. Ask your platform team to re-apply, then run the "
+        ("support_tickets", f"`support_tickets` doesn't exist yet. {ASK} run ops-sim.", False),
+        ("answer_key", f"`answer_key` doesn't exist yet. {ASK} run ops-sim.", False),
+        # An environment built before D-089, which created ticket_verdicts and ticket_backlog.
+        ("ticket_verdicts", f"`ticket_verdicts` doesn't exist yet. {ASK} run the "
          "INSERTs in sql/checkout/04_insert_ticket_verdicts_p1.sql (P1 lane) and "
          "sql/checkout/05_insert_ticket_verdicts_non_p1.sql (non-P1 lane).", True),
-        ("ticket_triage", "`ticket_triage` doesn't exist yet. Ask your platform team to re-apply, then run the "
+        ("ticket_triage", f"`ticket_triage` doesn't exist yet. {ASK} run the "
          "statement set in sql/checkout/08_insert_ticket_triage_and_backlog.sql.", True),
-        ("ticket_backlog", "`ticket_backlog` doesn't exist yet. Ask your platform team to re-apply, then run the "
+        ("ticket_backlog", f"`ticket_backlog` doesn't exist yet. {ASK} run the "
          "statement set in sql/checkout/08_insert_ticket_triage_and_backlog.sql.", True),
-        # A stack applied before D-073, which created the table.
-        ("checkout_decisions", "`checkout_decisions` doesn't exist yet. Ask your platform team to re-apply, then run "
+        # An environment built before D-073, which created the table.
+        ("checkout_decisions", f"`checkout_decisions` doesn't exist yet. {ASK} run "
          "the INSERT in sql/checkout/11_insert_checkout_decisions.sql.", True),
     ],
 )  # fmt: skip

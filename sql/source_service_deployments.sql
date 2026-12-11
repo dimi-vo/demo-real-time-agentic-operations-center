@@ -1,7 +1,7 @@
 -- Source table: service_deployments (upsert, current state per service)
 --
--- SINGLE SOURCE OF TRUTH for the service_deployments schema. The platform team's
--- Terraform creates this table; the generator (opsgen) and dashboard serialize
+-- SINGLE SOURCE OF TRUTH for the service_deployments schema. `uv run create-statements`
+-- creates this table; the generator (opsgen) and dashboard serialize
 -- against the schema Flink registers from this DDL. The .avsc copy in schemas/ is
 -- for --dry-run and the drift test only.
 --

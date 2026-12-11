@@ -64,7 +64,7 @@ class KafkaSink:
         def need(key: str) -> str:
             v = card.get(key)
             if not v:
-                raise SystemExit(f"Credential card is missing {key}. Re-run `uv run deploy --track pre-provisioned`.")
+                raise SystemExit(f"Credential card is missing {key}. Re-run `uv run deploy`.")
             return v
 
         bootstrap = need("AIOPS_KAFKA_BOOTSTRAP").split("://", 1)[-1]

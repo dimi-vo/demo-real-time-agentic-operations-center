@@ -110,7 +110,7 @@ def _refused(c, topic):
 @pytest.mark.parametrize(
     ("assign", "code", "says"),
     [
-        (lambda c, topic: False, "UNKNOWN_TOPIC", "re-run their apply"),
+        (lambda c, topic: False, "UNKNOWN_TOPIC", "run `uv run create-statements`"),
         (_refused, "ASSIGN_FAILED", "the Kafka key on your credential card"),
     ],
     ids=["missing-topic", "kafka-refused"],

@@ -1,10 +1,10 @@
 -- Score table: progress (the running score, one row per use case, upsert)
 --
--- SINGLE SOURCE OF TRUTH for the progress schema. The platform team's Terraform
--- (platform-team/modules/workshop_stack/statements.tf) creates this table and then starts the
--- INSERT in sql/insert_progress.sql, which keeps it filled from answer_key and the four decision
--- tables. Both run in every environment, not behind deploy_labs: the score belongs to the
--- platform, like the tables, and no lab writes it. ops-wall reads it for its score table. (D-076)
+-- SINGLE SOURCE OF TRUTH for the progress schema. `uv run create-statements` creates this
+-- table and then starts the INSERT in sql/insert_progress.sql, which keeps it filled from
+-- answer_key and the four decision tables. Both run in every environment, without --labs: the
+-- score belongs to the platform, like the tables, and no lab writes it. ops-wall reads it for
+-- its score table. (D-076)
 --
 -- One row per service_name of answer_key: web-gateway, payments, checkout and code-security.
 -- There is no Total row; the wall adds the four up. Over everything the topics hold, each row
@@ -40,11 +40,11 @@
 -- reader finds every column there; a tombstone has no value, so only a reader that acts on one
 -- decodes the key. The counts are INT NOT NULL, the type SUM gives over the INSERT's 0s and 1s.
 --
--- Terraform owns the INSERT, and `uv run reset` never touches it or this table: reset deletes
+-- The platform owns the INSERT, and `uv run reset` never touches it or this table: reset deletes
 -- only the statements that write the eight lab output tables or name a lab agent, tool or
 -- connection, and empties or tombstones only those tables. `uv run reset-all` deletes the
--- INSERT with every other running statement and empties this topic too; the platform team's
--- next apply starts the INSERT again (platform-team/per-developer/README.md).
+-- INSERT with every other running statement and empties this topic too; the next
+-- `uv run create-statements` starts the INSERT again.
 --
 -- Delete cleanup (not compaction) with 24h, as on the decision tables: the upsert comes from the
 -- changelog mode and the key, not from compaction, and `uv run reset-all` empties the topic with

@@ -22,7 +22,7 @@ from scripts.common.ui import display_value
 SHARED_ENV_SECTION = (
     "## Shared environment\n\n"
     "Every team works in this one environment, on the same tables.\n\n"
-    "- Run your own statements on your team's pool, `R-TACO-DEMO-<team>-pool`: pick it in the "
+    "- Run your own statements on your team's pool, `<team>-pool`: pick it in the "
     "Console or in VS Code. `AIOPS_COMPUTE_POOL_ID` below is the platform pool, which runs the "
     "platform's statements.\n"
     "- The presenter runs the generator and the ops wall. Don't start `uv run ops-sim` yourself.\n"

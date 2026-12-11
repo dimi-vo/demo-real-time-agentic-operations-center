@@ -1,10 +1,9 @@
 """`uv run deploy` — the developer's one deploy command for the Self-Healing IT workshop.
 
-Only one track exists (pre-provisioned): the platform team built the environment, and
-this mints the developer's keys and writes the credential card. `--track
-pre-provisioned` is accepted for symmetry with the walkthrough; it's the default.
-`--environment` names the environment for whoever sees more than their own: the presenter,
-an OrganizationAdmin, would otherwise land in their `<name>-xxxx_env` demo one (D-079).
+The platform team built the environment; this mints the developer's keys and writes the
+credential card. `--environment` names the environment for whoever sees several: the presenter, an
+OrganizationAdmin, sees every one. The card is for a shared environment unless `--demo` says it
+is the presenter's demo one (D-123), so forgetting the flag leaves the guards on.
 """
 
 from __future__ import annotations
@@ -16,18 +15,19 @@ from scripts.preprovisioned import provision
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Deploy the Self-Healing IT workshop (pre-provisioned track)")
-    parser.add_argument(
-        "--track",
-        choices=["pre-provisioned"],
-        default="pre-provisioned",
-        help="Only the pre-provisioned track exists (default).",
+    parser = argparse.ArgumentParser(
+        description="Deploy the Self-Healing IT workshop: mint your keys and write your credential card"
     )
     parser.add_argument(
         "--environment",
         metavar="NAME_OR_ID",
-        help="Use this environment (its ID, or its exact name) instead of finding yours: for a shared "
-        "workshop environment when your key sees others too. Never prompts.",
+        help="Use this environment (its ID, or its exact name) instead of finding yours: for when your key "
+        "sees several. Never prompts.",
+    )
+    parser.add_argument(
+        "--demo",
+        action="store_true",
+        help="The presenter's demo environment: no shared-environment guards.",
     )
     args = parser.parse_args(argv)
 

@@ -1,8 +1,8 @@
 """`uv run validate-setup`: read the setup check's record and print it.
 
-The platform team's Terraform creates `hackathon_ready` and writes one record into it
-(sql/hackathon_ready.sql, sql/insert_hackathon_ready.sql). Reading that record back with the
-keys on your credential card (``credentials.env``, or ``--creds <prefix>.env``) proves what
+The platform team's `uv run create-statements` creates `hackathon_ready` and writes one record
+into it (sql/hackathon_ready.sql, sql/insert_hackathon_ready.sql). Reading that record back with
+the keys on your credential card (``credentials.env``, or ``--creds <prefix>.env``) proves what
 every other command needs: the card, the Kafka key, the Schema Registry key and the network path
 to the cluster.
 
@@ -26,9 +26,9 @@ from scripts.common.credentials import load_card
 from scripts.common.topic_reader import TopicNotFound, read_topic
 from scripts.common.topics import HACKATHON_READY_TOPIC, READY_STATUS
 
-ASK_PLATFORM = "ask your platform team to re-run their apply"
-# The topic holds one record (two if Terraform ever ran the INSERT again), so the read takes a
-# few seconds; these only bound a cluster that stops answering halfway.
+ASK_PLATFORM = "ask your platform team to run `uv run create-statements`"
+# The topic holds one record (two if create-statements ever ran the INSERT again), so the read
+# takes a few seconds; these only bound a cluster that stops answering halfway.
 READ_SECONDS = 60.0
 IDLE_SECONDS = 15.0
 
