@@ -12,7 +12,7 @@ Flink statements and the Real-Time Context Engine topic come after the apply, fr
 | Folder | What it builds | When to use it |
 |---|---|---|
 | [`shared-env/`](shared-env/README.md) | One environment for every team: one cluster, one set of tables, a Flink pool per team, every participant EnvironmentAdmin (D-079) | A team workshop, such as the hackathon on 2026-12-08 |
-| [`demo/`](demo/README.md) | One presenter's environment, where `create-statements --labs` starts the labs' statements (D-069, D-084) | Showing the finished pipeline without typing the labs, or an instructor's rehearsal |
+| [`demo/`](demo/README.md) | One presenter's environment, where `create-statements --with-solution` starts the solution too (D-069, D-084, D-129) | Showing the finished pipeline without typing the labs, or an instructor's rehearsal |
 
 Both start with the same checks: [Before either setup](#before-either-setup). This guide also
 holds what both share: [Cost](#cost), [Terraform state](#terraform-state),
@@ -97,7 +97,7 @@ confluent rtce region list
 ### 6. Check networking and access
 
 - **No IP filter blocks the participants' or the presenter's networks** from Kafka, Flink, Schema Registry or the management API.
-- **Outbound 443 and 9092** from those networks: the generator, on the presenter's laptop, produces to Kafka directly, and the ops wall reads from it.
+- **Outbound 443 and 9092** from those networks: the generator, on the presenter's laptop, produces to Kafka directly, and the dashboard reads from it.
 - **Outbound access for a tunnel** from the laptop that runs the patch agent. In section 6, the security agent calls `uv run patch-agent`, the external agent, over A2A. It runs on a laptop, the presenter's or a participant's, behind a tunnel: Flink calls it at the tunnel's public URL. Which tunnel the lab uses is still a TODO (D-070). In D-070's smoke test, a cloudflared quick tunnel registered only with `--protocol http2`: that network blocked outbound UDP on port 7844, and cloudflared's default transport, QUIC, never connected. If a participant's tunnel can't connect on the day, the presenter's patch agent and its URL are the fallback.
 - **Public networking only.** Each cluster is a Standard cluster on public endpoints.
 - **Keep the roots' direct role bindings.** Everyone must be `EnvironmentAdmin` *directly* on their user, not through an SSO group mapping — API keys don't carry group-mapped permissions, so a group-only participant can't deploy.

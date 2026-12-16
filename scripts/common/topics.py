@@ -1,4 +1,4 @@
-"""Empty Kafka topics without dropping them: the shared half of `reset` and `reset-all`.
+"""Empty Kafka topics without dropping them, for `reset`.
 
 Every workshop topic has delete cleanup (the DDL in `sql/` sets it), so Kafka's
 delete-records call can move each partition's start offset up to its end. The topic,
@@ -9,7 +9,7 @@ for every key (D-076). They are upsert tables, and Flink reads a tombstone as a 
 key, so every statement downstream retracts that decision. Delete-records takes the records
 out of the log, but a statement that has already read them never hears of it and keeps
 counting them. Each use case has its own decision table (D-091), so `reset --use-case`
-tombstones every key of one table, as the plain `reset` does for all four.
+tombstones every key of one table.
 """
 
 from __future__ import annotations
@@ -56,13 +56,13 @@ OUTPUT_TOPICS = (
 )
 # The four output topics behind upsert tables, keyed by their leading columns (D-076), one per
 # use case (D-091): the section 4 agents' decisions, web-gateway's and payments', lab 5.3's and
-# lab 6.4's. `reset` tombstones them and empties only the other eight; `reset-all` empties all
-# twelve, since it deletes every statement downstream too.
+# lab 6.4's. `reset --use-case` tombstones one of them; `reset --all` empties all twelve output
+# topics, since it deletes every statement downstream too.
 DECISION_TOPICS = ("web_gateway_decisions", "payments_decisions", "checkout_decisions", "code_security_decisions")
 # The eight output topics between the inputs and the decision tables, in OUTPUT_TOPICS' order:
 # web-gateway's two (D-102), payments', checkout's three and code-security's two. Only demo/ creates their
 # tables (D-090): a hackathon team designs its own, so the readiness check doesn't expect them,
-# and the plain `reset` and `reset-all` skip one that is missing.
+# and `reset --all` skips one that is missing.
 INTERMEDIATE_TOPICS = (
     "service_error_rate",
     "web_gateway_log_windows",
@@ -74,14 +74,13 @@ INTERMEDIATE_TOPICS = (
     "critical_cves",
 )
 # The platform's running score (D-076): one row per use case, written by an INSERT the platform
-# team's create-statements starts and keeps running. It is in none of the lists above, so `reset`
-# never matches that INSERT (its matcher is `INSERT INTO <an output topic>`), tombstones the topic
-# or empties it: the INSERT takes reset's tombstoned decisions back out by itself. `reset-all`
-# deletes the INSERT with every running statement and empties this topic too, and the
-# readiness check expects the table.
+# team's create-statements starts and keeps running. It is in none of the lists above, so
+# `reset --use-case` never tombstones or empties it: the INSERT takes reset's tombstoned decisions
+# back out by itself. `reset --all` deletes the INSERT with every running statement and empties
+# this topic too, and the readiness check expects the table.
 PROGRESS_TOPIC = "progress"
 # The setup check: one record the platform team's create-statements writes once
-# (sql/insert_hackathon_ready.sql), which `uv run validate-setup` and `uv run ops-wall
+# (sql/insert_hackathon_ready.sql), which `uv run validate-setup` and `uv run dashboard
 # --validate-setup` read back. It is in none of the lists above on purpose: no reset empties it,
 # since nothing would write the record again, and the readiness check doesn't expect it.
 HACKATHON_READY_TOPIC = "hackathon_ready"
@@ -151,8 +150,8 @@ def empty_topics(
     Returns the problems found (empty when all went well). A topic that is missing is a
     problem, not something to skip: the platform team's create-statements creates them all, so
     a missing one means it never finished. The exception is one in `skip_missing`, skipped
-    without a word: the plain `reset` and `reset-all` pass INTERMEDIATE_TOPICS, which only the
-    demo environment has (D-090)."""
+    without a word: `reset --all` passes INTERMEDIATE_TOPICS, which only the demo environment
+    has (D-090)."""
     from confluent_kafka import OFFSET_END, TopicPartition
 
     problems: list[str] = []

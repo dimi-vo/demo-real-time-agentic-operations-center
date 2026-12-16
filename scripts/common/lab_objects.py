@@ -1,4 +1,4 @@
-"""Drop what the labs create with no `IF NOT EXISTS`: the shared half of `reset` and `reset-all`.
+"""Drop what the labs create with no `IF NOT EXISTS`, for `reset --all`.
 
 `CREATE AGENT`, `CREATE TOOL` and `CREATE CONNECTION` fail while their object exists, and an
 agent, like a table, outlives the statement that created it. So labs 4.2, 5.1, 5.3, 6.2 and

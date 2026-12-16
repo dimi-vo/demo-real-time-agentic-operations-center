@@ -2,7 +2,7 @@
 
 Usage: uv run python -m scripts.tuning.sweep [--hours 3] [--seeds 4]
 
-For every variant it runs the real generator (`opsgen.Simulation`, with rates and
+For every variant it runs the real generator (`datagen.Simulation`, with rates and
 multipliers overridden) for `hours` of simulated time per seed, aggregates its per-second
 metrics samples into the same 10-second windows Flink uses (SUM of traffic_count, AVG of
 latency_ms, version as of the window's last tick; D-058), runs the calibrated AR(1)
@@ -30,8 +30,8 @@ WINDOW_MS = 10_000
 
 
 def _defaults() -> dict[str, float]:
-    import opsgen.distributions as dist
-    import opsgen.engine as eng
+    import datagen.distributions as dist
+    import datagen.engine as eng
 
     return {
         "drop": eng.DROP_LAMBDA_MULT,
@@ -45,7 +45,7 @@ START_BASE = 1_800_000_000.0  # a 10-second boundary
 
 
 def _arima_services() -> tuple[str, ...]:
-    import opsgen.engine as eng
+    import datagen.engine as eng
 
     return eng.SHARED_SERVICES
 
@@ -94,11 +94,11 @@ def simulate(data: DataConfig, seed: int, hours: float) -> tuple[list[HealthRow]
     """Run the generator and return window rows (without detector output), the incidents
     ARIMA is meant to catch (the shared scheduler's types, D-067), the run's start/end, and
     the average traffic (traffic_count per second, all metric services)."""
-    import opsgen.distributions as dist
-    import opsgen.engine as eng
-    import opsgen.simulation as sim_mod
-    from opsgen.engine import Config
-    from opsgen.services import METRIC_SERVICES
+    import datagen.distributions as dist
+    import datagen.engine as eng
+    import datagen.simulation as sim_mod
+    from datagen.engine import Config
+    from datagen.services import METRIC_SERVICES
 
     # Worker processes are reused across tasks: set every knob, defaults included.
     rates = dict(data.rates)

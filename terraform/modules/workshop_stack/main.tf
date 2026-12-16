@@ -7,7 +7,7 @@
 #
 # No Flink statement and no RTCE topic: after the apply, `uv run create-statements` creates the
 # tables, the model, the progress and setup-check INSERTs and code_security_decisions' RTCE topic
-# from sql/, and with --labs the labs' statements (D-121, D-122).
+# from sql/, and with --with-solution the solution, the labs' statements (D-121, D-122, D-129).
 # =============================================================================
 
 locals {

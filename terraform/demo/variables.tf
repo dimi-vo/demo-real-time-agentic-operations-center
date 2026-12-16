@@ -31,7 +31,7 @@ variable "presenter_email" {
 }
 
 variable "patch_agent_url" {
-  description = "The URL of the tunnel in front of the presenter's `uv run patch-agent`: lab 6.2's connection endpoint (D-070). No resource uses it: `uv run create-statements --labs` reads it from this root, and won't run if it leaves Terraform (D-122)."
+  description = "The URL of the tunnel in front of the presenter's `uv run patch-agent`: lab 6.2's connection endpoint (D-070). No resource uses it: `uv run create-statements --with-solution` reads it from this root, and won't run if it leaves Terraform (D-122)."
   type        = string
 
   # Flink adds the agent card's path (/.well-known/agent-card.json) to the endpoint.

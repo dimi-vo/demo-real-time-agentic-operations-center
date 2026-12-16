@@ -225,7 +225,7 @@ def _seconds(value: str) -> float:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="patch-agent: the external agent of section 6, served over A2A")
-    p.add_argument("--port", type=int, default=8001, help="Local port (default 8001, next to the ops wall's 8000)")
+    p.add_argument("--port", type=int, default=8001, help="Local port (default 8001, next to the dashboard's 8000)")
     p.add_argument("--host", default="localhost", help="Bind host (default localhost)")
     p.add_argument(
         "--public-url",

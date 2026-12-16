@@ -17,10 +17,10 @@ dependencies = [
     "rich>=13.0.0",
     "requests>=2.31.0",
     "pyyaml>=6.0",
-    # ops-wall live dashboard (consumes the developer's own Kafka topics)
+    # dashboard: the live dashboard (consumes the developer's own Kafka topics)
     "fastapi>=0.110.0",
     "uvicorn[standard]>=0.27.0",
-    # ops-sim Kafka path + ops-wall consumer (Phase 2): Avro via Schema Registry
+    # data-gen Kafka path + dashboard consumer (Phase 2): Avro via Schema Registry
     "confluent-kafka[avro]>=2.4.0",
     "fastavro>=1.9.0",
     "httpx>=0.27.0",  # required by confluent-kafka's Schema Registry client
@@ -35,24 +35,23 @@ dependencies = [
 deploy = "deploy:main"
 destroy = "scripts.common.destroy:main"
 reset = "scripts.reset:main"
-reset-all = "scripts.reset_all:main"
 create-statements = "scripts.create_statements:main"
 setup-rtce = "scripts.setup_rtce:main"
 evaluate = "scripts.evaluate:main"
 debug-agent = "scripts.debug_agent:main"
 validate-setup = "scripts.validate_setup:main"
-ops-sim = "opsgen.cli:main"
-ops-wall = "scripts.opswall.app:main"
+data-gen = "datagen.cli:main"
+dashboard = "scripts.dashboard.app:main"
 patch-agent = "scripts.patchagent.app:main"
 
 [project.urls]
 Repository = "https://github.com/confluentinc/demo-confluent-intelligence-aiops"
 
 [tool.hatch.build.targets.wheel]
-packages = ["opsgen", "scripts"]
+packages = ["datagen", "scripts"]
 
 [tool.hatch.build.targets.sdist]
-include = ["opsgen/", "scripts/", "sql/", "schemas/", "deploy.py", "README.md", "LICENSE"]
+include = ["datagen/", "scripts/", "sql/", "schemas/", "deploy.py", "README.md", "LICENSE"]
 exclude = ["/.git", "/platform-team", "*.pyc", "__pycache__"]
 
 [dependency-groups]
@@ -63,7 +62,7 @@ dev = [
 
 # Whole suite: `uv run pytest`.
 [tool.pytest.ini_options]
-testpaths = ["tests", "opsgen/tests"]
+testpaths = ["tests", "datagen/tests"]
 addopts = "-q"
 
 [tool.ruff]

@@ -25,8 +25,8 @@ from pathlib import Path
 
 import pytest
 
-from opsgen.engine import WINDOW_SECONDS
-from opsgen.simulation import REEMIT_INTERVAL, SAMPLE_OFFSET_MS
+from datagen.engine import WINDOW_SECONDS
+from datagen.simulation import REEMIT_INTERVAL, SAMPLE_OFFSET_MS
 
 ROOT = Path(__file__).resolve().parents[1]
 SQL = ROOT / "sql"
@@ -134,7 +134,7 @@ def _watermark_delay_ms(name: str) -> int:
 
 
 def _first_tick_reaching(target_ms: int, stamp_ms: int, every: int, delay_ms: int) -> int:
-    """The first tick (seconds after ops-sim's aligned start) whose record carries a source's
+    """The first tick (seconds after data-gen's aligned start) whose record carries a source's
     watermark to `target_ms`. The source writes on every `every`-th tick, stamped `stamp_ms`
     after the tick; its watermark is the latest stamp minus `delay_ms`."""
     k = every

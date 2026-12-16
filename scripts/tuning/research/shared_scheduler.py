@@ -16,7 +16,7 @@ only ("split"), so each traffic series spikes in one direction, as before.
 
 How it runs: the real generator through `close_loop.simulate` (`sweep.simulate`, aligned start,
 D-059 data, rests 390/300/300, the 35 s cap), the AR(1) replica at `sweep.CURRENT`, scored with
-evaluate's code (`close_loop.score_run`). Each scenario sets `opsgen.engine.CANDIDATES` in the
+evaluate's code (`close_loop.score_run`). Each scenario sets `datagen.engine.CANDIDATES` in the
 worker before its run:
 - before: the candidates before D-067, scored on all three services (D-065's row C, as a harness
   check) and on checkout and payments only;
@@ -37,7 +37,7 @@ import time
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 
-import opsgen.engine as eng
+import datagen.engine as eng
 import scripts.tuning.research.close_loop as cl
 
 ALL = ("web-gateway", "checkout", "payments")

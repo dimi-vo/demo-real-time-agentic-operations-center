@@ -8,7 +8,7 @@
 -- others, so it exists before section 5. Lab 5.1's two INSERTs write it, one per SLA lane
 -- (D-089): the P1 classifier's answer for each P1 ticket, and the non-P1 classifier's for each
 -- P2 and P3, one row per ticket. Lab 5.2's router reads it and sends each verdict on, the HIGH
--- and the invalid ones to ticket_triage and the LOW ones to ticket_backlog. ops-wall and
+-- and the invalid ones to ticket_triage and the LOW ones to ticket_backlog. dashboard and
 -- `uv run evaluate` read it too. (D-050, D-068, D-089)
 --
 -- One table for both lanes, written once per ticket, and routed afterwards: an INSERT has one
@@ -147,7 +147,7 @@ WITH (
 -- 5.1.0 must see through capitals and a P1, this one through calm wording and a low priority,
 -- which never makes a ticket LOW by itself. Its three examples are P2 and P3 tickets, one
 -- understated outage and two LOW ones, written for this prompt rather than taken from
--- ops-sim's ticket templates, so the outages it catches are not its own examples.
+-- data-gen's ticket templates, so the outages it catches are not its own examples.
 --
 -- llm_textgen_model is pre-deployed by the platform team's Terraform, so there is no CREATE
 -- CONNECTION and no CREATE MODEL here. The same model and WITH options as 5.1.0: the two lanes
@@ -210,7 +210,7 @@ WITH (
 -- from before this INSERT started too: a start replays up to 24 hours of P1s through the model,
 -- and so does starting it again after a stop.
 --
--- Every verdict is written, LOW ones included, so the ops wall and `uv run evaluate` see each
+-- Every verdict is written, LOW ones included, so the dashboard and `uv run evaluate` see each
 -- one, not only the tickets that go on. The router (5.2) then sends the HIGH and the invalid
 -- verdicts to ticket_triage and the LOW ones to ticket_backlog. The seven ticket columns are
 -- copied as they came, so the router and the responder read one table without a join.
@@ -226,7 +226,7 @@ WITH (
 -- writes them as they parsed, the severity upper-cased and trimmed, the reason trimmed. An answer
 -- JSON_VALUE cannot parse, a failed call among them, reads as null. Nothing here checks the
 -- severity (D-097): any severity but HIGH or LOW, a null one included, is an invalid verdict, which
--- the router (5.2) sends to ticket_triage to fail safe, and which the ops wall and
+-- the router (5.2) sends to ticket_triage to fail safe, and which the dashboard and
 -- `uv run evaluate` count as wrong. raw_response always keeps the full answer.
 --
 -- Running it twice classifies every P1 twice. To start clean, run `uv run reset`: it deletes
@@ -335,7 +335,7 @@ FROM (
 -- others, so it exists before section 5. Lab 5.2's router writes it: every ticket_verdicts row
 -- whose severity is not LOW, from either lane, P1 or not, one row per ticket. Lab 5.3 reads its
 -- HIGH rows: the responder agent gets one call per ticket a classifier called HIGH, and writes
--- its decision to checkout_decisions. ops-wall and `uv run evaluate` read it too. (D-050, D-068,
+-- its decision to checkout_decisions. dashboard and `uv run evaluate` read it too. (D-050, D-068,
 -- D-073, D-089)
 --
 -- The queue people and the responder watch. HIGH is a real outage by a classifier's reading; an
@@ -501,7 +501,7 @@ END;
 -- the input, so the responder starts from why the ticket was called HIGH and only has to pick
 -- the fix. It answers the HIGH tickets from both lanes, at any priority, so its prompt never
 -- assumes a P1, and one of its three examples is a P3, written for this prompt rather than
--- taken from ops-sim's ticket templates.
+-- taken from data-gen's ticket templates.
 --
 -- llm_textgen_model is pre-deployed by the platform team's Terraform, so there is no
 -- CREATE CONNECTION and no CREATE MODEL here. The agent calls no tools: it reasons over
@@ -558,8 +558,8 @@ WITH (
 -- (platform-team/modules/workshop_stack/statements.tf) creates this table together with the others,
 -- so it exists before section 5. This step is already done, then, and running it again is harmless:
 -- IF NOT EXISTS leaves the existing table as it is. Lab 5.3 writes it: the responder agent's answer
--- for each ticket_triage row a classifier called HIGH, one row per ticket. ops-wall and
--- `uv run evaluate` read it. ops-sim does not: a ticket is about checkout, which never has an
+-- for each ticket_triage row a classifier called HIGH, one row per ticket. dashboard and
+-- `uv run evaluate` read it. data-gen does not: a ticket is about checkout, which never has an
 -- incident, so nothing the responder answers changes the simulation. (D-050, D-068, D-073)
 --
 -- Its own table, one per use case, shaped by its input (D-073) and named after the use case
@@ -572,7 +572,7 @@ WITH (
 -- The ticket comes first, copied from ticket_triage: enough to say which ticket, from where, about
 -- what, without a join. Not service_name (always checkout), and not the priority, the description
 -- or the classifier's reason as columns, which ticket_triage holds for the same ticket_id: the ops
--- wall and `uv run evaluate` know each ticket's priority from support_tickets (D-089). Then the
+-- dashboard and `uv run evaluate` know each ticket's priority from support_tickets (D-089). Then the
 -- decision: action is the responder's answer as it parsed, ROLLBACK, SCALE_OUT or
 -- INVESTIGATE_UPSTREAM, and null when the call failed or the answer did not parse; readers take
 -- anything but the three as invalid (D-097); reason is the responder's explanation; agent_input is the
@@ -594,13 +594,13 @@ WITH (
 -- both, and a null one would fail the INSERT. `uv run reset` writes a tombstone for every key,
 -- and Flink reads a tombstone as a DELETE of its key, so whatever is computed from this table
 -- downstream (the progress statement's score) takes those decisions back out.
--- 'value.fields-include' = 'all' keeps the key columns in the value too, so ops-wall and
+-- 'value.fields-include' = 'all' keeps the key columns in the value too, so dashboard and
 -- `uv run evaluate` find every column in the value as before; a tombstone has no value, so
 -- only a reader that acts on one decodes the key.
 --
 -- Otherwise the options of ticket_triage, 1 ms watermark included. Read-uncommitted matters
 -- here too: a committed reader would see each decision up to a minute late (D-063), and the
--- wall, which reads a record's Kafka timestamp as the moment the responder's run ended, would
+-- dashboard, which reads a record's Kafka timestamp as the moment the responder's run ended, would
 -- draw it that much later. Delete cleanup (not compaction) with 24h stays, as on
 -- service_deployments: the upsert comes from the changelog mode and the key, not from
 -- compaction, and `uv run reset-all` still empties the topic with delete-records, which Kafka
@@ -661,7 +661,7 @@ WITH (
 -- that never changed, and a target that was always null, because there is never a version or a
 -- replica count to give.
 --
--- The ops wall and `uv run evaluate` read it; ops-sim never does. A correct metric decision
+-- The dashboard and `uv run evaluate` read it; data-gen never does. A correct metric decision
 -- resolves its incident (D-065), but a ticket is about checkout, which never has an incident,
 -- so nothing the responder answers changes the simulation.
 --
@@ -807,7 +807,7 @@ WITH (
 -- columns (sql/code-security/01_create_table_cve_findings.sql), so this statement is all you
 -- write for it. The columns are named rather than `SELECT *`, to show that a finding moves as
 -- it is (an INSERT is positional).
--- It reads from the earliest offset, its table's default, so it replays the reports ops-sim has
+-- It reads from the earliest offset, its table's default, so it replays the reports data-gen has
 -- written (up to 24 hours). It calls no model.
 -- Running it twice copies every finding twice. To start clean, run `uv run reset`, then both
 -- statements again. reset also drops the agents, the tool and the connection, so create
@@ -835,7 +835,7 @@ WHERE `rn` = 1;
 -- others, so it exists before section 6. Lab 6.1's second statement writes it: an INSERT
 -- that copies the critical findings (CVSS 9.0 or more) out of cve_findings, where its first
 -- statement keeps each finding once, column for column. Lab 6.4 reads it: the security agent
--- gets one call per critical finding. ops-wall reads it too. (D-050, D-070, D-088)
+-- gets one call per critical finding. dashboard reads it too. (D-050, D-070, D-088)
 --
 -- The same nine columns and options as cve_scans and cve_findings, 1 ms watermark included, so
 -- the filter is a plain WHERE on cvss_score and nothing else changes on the way. A finding
@@ -974,7 +974,7 @@ WITH (
 -- unchanged, as patch; 6.4 reads the commit and the patch's start and finish out of it. This is
 -- the only file in the workshop with USING TOOLS, which is why it is the only agent with
 -- max_iterations: a tool call, then the answer.
--- request_timeout 60 keeps one decision inside the wall's 60 s give-up: the model twice and the
+-- request_timeout 60 keeps one decision inside the dashboard's 60 s give-up: the model twice and the
 -- patch agent's 4 to 10 s, against the tool's own 30 s.
 --
 -- patch_agent_tool must exist (6.2), and so must `uv run patch-agent` on your laptop, behind
@@ -1057,7 +1057,7 @@ WITH (
 -- then, and running it again is harmless: IF NOT EXISTS leaves the existing table as it is. Lab 6.4
 -- writes it: the security agent's answer for each critical_cves row, one row per finding, with what
 -- the patch agent on the participant's laptop answered when the security agent called it (lab 6.2's
--- tool). ops-wall reads it. (D-050, D-070, D-091)
+-- tool). dashboard reads it. (D-050, D-070, D-091)
 --
 -- The finding comes first, copied from critical_cves: enough to say which finding in which
 -- repository, without a join. Then the decision: action is the security agent's answer as it
@@ -1082,13 +1082,13 @@ WITH (
 -- both, and a null one would fail the INSERT. `uv run reset` writes a tombstone for every key,
 -- and Flink reads a tombstone as a DELETE of its key, so whatever is computed from this table
 -- downstream (the progress statement's score) takes those decisions back out.
--- 'value.fields-include' = 'all' keeps the key columns in the value too, so ops-wall and the
+-- 'value.fields-include' = 'all' keeps the key columns in the value too, so dashboard and the
 -- Real-Time Context Engine find every column in the value as before; a tombstone has no
 -- value, so only a reader that acts on one decodes the key.
 --
 -- Otherwise the options of critical_cves, 1 ms watermark included. Read-uncommitted matters
 -- here too: a committed reader would see each decision up to a minute late (D-063), and the
--- wall would draw it that much later. Delete cleanup (not compaction) with 24h stays, as on
+-- dashboard would draw it that much later. Delete cleanup (not compaction) with 24h stays, as on
 -- service_deployments: the upsert comes from the changelog mode and the key, not from
 -- compaction, and `uv run reset-all` still empties the topic with delete-records, which Kafka
 -- rejects on a compact-only topic. One bucket keeps the order. Not checked live: whether
@@ -1144,7 +1144,7 @@ WITH (
 -- There is no filter here, because 6.1 already kept only the critical findings: about 1.2
 -- calls a minute once it has caught up, half of them PATCH.
 --
--- Every critical finding is written, DISMISS ones included, so the ops wall sees each
+-- Every critical finding is written, DISMISS ones included, so the dashboard sees each
 -- decision. The finding's time, id, repository, CVE and score are copied as they came.
 --
 -- The agent reads the finding as one JSON object, built with JSON_OBJECT (D-092): each column
@@ -1178,11 +1178,11 @@ WITH (
 -- call fails at its agent card and the answer is Flink's error, which is no JSON: a null action,
 -- and no commit.
 --
--- Time zones: event_time is a TIMESTAMP(3), a date and time with no zone. ops-sim writes it as
--- epoch milliseconds, so it holds the UTC time, and the ops wall reads it as UTC. The patch
+-- Time zones: event_time is a TIMESTAMP(3), a date and time with no zone. data-gen writes it as
+-- epoch milliseconds, so it holds the UTC time, and the dashboard reads it as UTC. The patch
 -- agent writes its times in UTC too (the Z), and TO_TIMESTAMP reads a string under the UTC+0
 -- time zone into a TIMESTAMP(3), whatever time zone the workspace runs your statement in. So
--- patch_started_at and patch_finished_at hold UTC like event_time, and the wall compares them
+-- patch_started_at and patch_finished_at hold UTC like event_time, and the dashboard compares them
 -- as they are. (TO_TIMESTAMP_LTZ would make an instant, and casting it to the column's
 -- TIMESTAMP(3) would use the workspace's time zone, D-054.) The format quotes T and Z as
 -- letters to match, each quote doubled inside the SQL string.
@@ -1242,7 +1242,7 @@ FROM (
 -- in sql/insert_hackathon_ready.sql, which writes its one record. Both run in every environment,
 -- not behind deploy_labs, after the progress INSERT.
 --
--- `uv run validate-setup` prints that record, and `uv run ops-wall --validate-setup` shows it
+-- `uv run validate-setup` prints that record, and `uv run dashboard --validate-setup` shows it
 -- in the browser. Reading it proves a participant's credential card, Kafka key, Schema Registry
 -- key and network path, ahead of the hackathon. Neither reader needs Flink.
 --
@@ -1271,7 +1271,7 @@ WITH (
 -- ============================================================
 -- The setup check's one record, into hackathon_ready (sql/hackathon_ready.sql). The platform
 -- team's Terraform runs this INSERT once, right after creating the table, in every environment.
--- It is bounded: it writes the row and completes. `uv run validate-setup` and `uv run ops-wall
+-- It is bounded: it writes the row and completes. `uv run validate-setup` and `uv run dashboard
 -- --validate-setup` read the record back.
 
 INSERT INTO `hackathon_ready` VALUES ('OK', 'If you can read this you are ready for the hackathon');
@@ -1433,7 +1433,7 @@ GROUP BY `service_name`;
 -- SINGLE SOURCE OF TRUTH for the service_health schema. The platform team's
 -- Terraform (platform-team/modules/workshop_stack/statements.tf) creates this table
 -- together with the source tables, so it exists before any lab. Attendees only
--- write the INSERT in sql/payments/02_insert_service_health.sql; ops-wall and `uv run evaluate`
+-- write the INSERT in sql/payments/02_insert_service_health.sql; dashboard and `uv run evaluate`
 -- read it, and so does the health agent's INSERT in section 4 (lab 4.3, D-072). (D-050)
 --
 -- The 19 columns are the 19 columns of the 2.5 INSERT's query, in the same order: the
@@ -1446,7 +1446,7 @@ GROUP BY `service_name`;
 -- purpose: the Cloud Console workspace submits statements with sql.local-time-zone set to
 -- the browser's zone (GMT+01:00 was observed), and a cast to TIMESTAMP(3) would store that
 -- local wall-clock time, not UTC. Its gap to window_end is the real-time delay; the ops
--- wall draws each anomaly from it (D-054).
+-- dashboard draws each anomaly from it (D-054).
 --
 -- Types: only the two status columns were ever observed on Confluent Cloud
 -- (VARCHAR(10), D-025). The rest are derived from the SQL (SUM of a nullable INT is a
@@ -1503,7 +1503,7 @@ WITH (
 -- columns (sql/payments/01_create_table_service_health.sql), so this one statement is all you
 -- write. One row per service (payments, D-068) per 10-second window, in the table's column order
 -- (the INSERT is positional).
--- Reads both sources from the earliest offset, so it replays the history ops-sim has built
+-- Reads both sources from the earliest offset, so it replays the history data-gen has built
 -- (up to 24 hours) and trains on it: no reset needed.
 -- Running it twice writes every window twice. To change the query and start clean, run
 -- `uv run reset`, then run the new INSERT. reset also drops the agents, so create them again
@@ -1665,7 +1665,7 @@ WITH (
 -- already done, then, and running it again is harmless: IF NOT EXISTS leaves the existing table as
 -- it is. One agent writes it, in the second INSERT of lab 4.3 (05_insert_payments_decisions.sql):
 -- the health agent's answer on each window the ARIMA detector flags on payments, in latency or in
--- traffic (service_health, lab 2.5). ops-sim, ops-wall and `uv run evaluate` read it. (D-050,
+-- traffic (service_health, lab 2.5). data-gen, dashboard and `uv run evaluate` read it. (D-050,
 -- D-065, D-068, D-072, D-091)
 --
 -- One decisions table per use case, named after it (D-091): the release agent (lab 4.3) writes
@@ -1676,7 +1676,7 @@ WITH (
 -- web-gateway's decisions alone. No agent_name and no service_name: the table says which agent
 -- wrote it and for which service (D-094, D-098). The readers take the service from the table:
 -- the progress statement writes it as a literal, as it does for checkout_decisions and
--- code_security_decisions, and ops-sim, the ops wall, `uv run evaluate` and `uv run debug-agent`
+-- code_security_decisions, and data-gen, the dashboard, `uv run evaluate` and `uv run debug-agent`
 -- know it from the topic they read.
 --
 -- Deliberately small (D-034): what happened, and what to do. Only a ROLLBACK
@@ -1697,8 +1697,8 @@ WITH (
 -- Cloud wants the key columns first, so the key is the leading column. `uv run reset` writes
 -- a tombstone for every key, and Flink reads a tombstone as a DELETE of its key, so whatever is
 -- computed from this table downstream (the progress statement's score) takes those decisions
--- back out. 'value.fields-include' = 'all' keeps the key column in the value too, so ops-sim,
--- ops-wall and `uv run evaluate` find every column in the value as before; a tombstone has no
+-- back out. 'value.fields-include' = 'all' keeps the key column in the value too, so data-gen,
+-- dashboard and `uv run evaluate` find every column in the value as before; a tombstone has no
 -- value, so only a reader that acts on one decodes the key.
 --
 -- Delete cleanup (not compaction) with 24h stays, as on service_deployments: the upsert comes
@@ -1824,10 +1824,10 @@ FROM (
 -- (platform-team/modules/workshop_stack/statements.tf) creates this table and then starts the
 -- INSERT in sql/insert_progress.sql, which keeps it filled from answer_key and the four decision
 -- tables. Both run in every environment, not behind deploy_labs: the score belongs to the
--- platform, like the tables, and no lab writes it. ops-wall reads it for its score table. (D-076)
+-- platform, like the tables, and no lab writes it. dashboard reads it for its score table. (D-076)
 --
 -- One row per service_name of answer_key: web-gateway, payments, checkout and code-security.
--- There is no Total row; the wall adds the four up. Over everything the topics hold, each row
+-- There is no Total row; the dashboard adds the four up. Over everything the topics hold, each row
 -- counts:
 -- - anomalies: the anomalies in answer_key, each counted once, by its first record (ended_at
 --   NULL). It is an exact count, not a judgment, so it includes the few still in flight.
@@ -1836,7 +1836,7 @@ FROM (
 --   commit_sha.
 -- - wrong_action: anomalies whose decision has another action. An agent's invalid answer counts
 --   here, a null action (a failed call or an answer that did not parse, D-097) included, and so
---   do OBSERVE on an incident and a PATCH with no commit_sha: the patch failed, and the wall's
+--   do OBSERVE on an incident and a PATCH with no commit_sha: the patch failed, and the dashboard's
 --   Issues panel already counts that as missed.
 -- - false_alarms: decisions that match no anomaly and do something: ROLLBACK,
 --   INVESTIGATE_UPSTREAM, SCALE_OUT or PATCH. OBSERVE and DISMISS are "no action", and OBSERVE
@@ -1869,7 +1869,7 @@ FROM (
 -- Delete cleanup (not compaction) with 24h, as on the decision tables: the upsert comes from the
 -- changelog mode and the key, not from compaction, and `uv run reset-all` empties the topic with
 -- delete-records, which Kafka rejects on a compact-only topic. A row is rewritten whenever its
--- counts change, and ops-sim adds anomalies all day, so 24 h retention never expires a live row.
+-- counts change, and data-gen adds anomalies all day, so 24 h retention never expires a live row.
 -- Read-uncommitted, like the other tables. One bucket keeps the order. No watermark: nothing
 -- reads this table by event time. Not checked live: whether Confluent Cloud accepts
 -- 'value.fields-include' and the key column first. IF NOT EXISTS never changes an existing
@@ -1900,8 +1900,8 @@ WITH (
 -- Source table: answer_key (simulator ground truth for every use case, append-only)
 --
 -- SINGLE SOURCE OF TRUTH for the answer_key schema. The platform team's Terraform
--- (platform-team/modules/workshop_stack/statements.tf) creates this table; the generator (opsgen)
--- writes to it, and the progress statement, the dashboard (ops-wall) and `uv run evaluate`
+-- (platform-team/modules/workshop_stack/statements.tf) creates this table; the generator (datagen)
+-- writes to it, and the progress statement, the dashboard (dashboard) and `uv run evaluate`
 -- read from it. The .avsc copy in schemas/ is for --dry-run and the schema-vs-DDL drift test
 -- only (tests/test_schema_vs_ddl.py), never for live serialization.
 --
@@ -1920,7 +1920,7 @@ WITH (
 -- cve_scans record, so the absence is reliable within a second.
 --
 -- Two records per incident, tied by trace_id: one when degradation starts (ended_at NULL) and
--- one when it ends (ended_at set), so the wall can still draw an incident that a correct
+-- one when it ends (ended_at set), so the dashboard can still draw an incident that a correct
 -- answer ended early (D-065). deadline is fixed when the incident starts, from the engine's
 -- cap, and does not move when an agent ends it early. Tickets and findings get one record each.
 --
@@ -1965,8 +1965,8 @@ WITH (
 --
 -- SINGLE SOURCE OF TRUTH for the cve_scans schema. The platform team's
 -- Terraform (platform-team/modules/workshop_stack/statements.tf) creates this table;
--- the generator (opsgen) writes to it, lab 6.1 routes its critical findings, and the
--- dashboard (ops-wall) reads from it. The .avsc copy in schemas/ is for --dry-run and
+-- the generator (datagen) writes to it, lab 6.1 routes its critical findings, and the
+-- dashboard (dashboard) reads from it. The .avsc copy in schemas/ is for --dry-run and
 -- the schema-vs-DDL drift test only (tests/test_schema_vs_ddl.py), never for live
 -- serialization.
 --
@@ -2020,7 +2020,7 @@ WITH (
 -- Source table: service_deployments (upsert, current state per service)
 --
 -- SINGLE SOURCE OF TRUTH for the service_deployments schema. The platform team's
--- Terraform creates this table; the generator (opsgen) and dashboard serialize
+-- Terraform creates this table; the generator (datagen) and dashboard serialize
 -- against the schema Flink registers from this DDL. The .avsc copy in schemas/ is
 -- for --dry-run and the drift test only.
 --
@@ -2073,7 +2073,7 @@ WITH (
 --
 -- SINGLE SOURCE OF TRUTH for the service_metrics schema. The platform team's
 -- Terraform (platform-team/modules/workshop_stack/statements.tf) creates this table;
--- the generator (opsgen) and the dashboard (ops-wall) serialize/deserialize
+-- the generator (datagen) and the dashboard (dashboard) serialize/deserialize
 -- against whatever schema Flink registers in Schema Registry from this DDL. The
 -- .avsc copy in schemas/ is for --dry-run and the schema-vs-DDL drift test only
 -- (tests/test_schema_vs_ddl.py), never for live serialization.
@@ -2122,8 +2122,8 @@ WITH (
 --
 -- SINGLE SOURCE OF TRUTH for the support_tickets schema. The platform team's
 -- Terraform (platform-team/modules/workshop_stack/statements.tf) creates this table;
--- the generator (opsgen) writes to it, lab 5.1's two lanes classify its tickets, the P1s
--- and the rest (D-089), and the dashboard (ops-wall) reads from it. The .avsc copy in
+-- the generator (datagen) writes to it, lab 5.1's two lanes classify its tickets, the P1s
+-- and the rest (D-089), and the dashboard (dashboard) reads from it. The .avsc copy in
 -- schemas/ is for --dry-run and the schema-vs-DDL drift test only
 -- (tests/test_schema_vs_ddl.py), never for live serialization.
 --
@@ -2170,7 +2170,7 @@ WITH (
 --
 -- SINGLE SOURCE OF TRUTH for the web_gateway_logs schema (D-102). The platform team's
 -- Terraform (platform-team/modules/workshop_stack/statements.tf) creates this table; the
--- generator (opsgen) serializes against whatever schema Flink registers in Schema Registry
+-- generator (datagen) serializes against whatever schema Flink registers in Schema Registry
 -- from this DDL (auto.register.schemas off, use.latest.version on). The .avsc copy in schemas/
 -- is for --dry-run and the schema-vs-DDL drift test only (tests/test_schema_vs_ddl.py), never
 -- for live serialization.
@@ -2187,7 +2187,7 @@ WITH (
 --
 -- No service_name: only web-gateway writes logs here, so the table says the service, as
 -- service_error_rate does since D-099. There is no Kafka message key: a log line has no field
--- to key on, so the generator produces each record with no key (opsgen/kafka_io.py).
+-- to key on, so the generator produces each record with no key (datagen/kafka_io.py).
 --
 -- The watermark trails event_time by 1 ms, as service_metrics' does: one producer writes
 -- the topic's one partition in order, so no line arrives late, and the tick at a window's end
@@ -2222,7 +2222,7 @@ WITH (
 -- together with the others, so it exists before any lab. Attendees only write the
 -- INSERT in lab 2.2: web-gateway's error rate over each window against a fixed 25 %
 -- threshold (D-067). The release agent's INSERT (lab 4.3, web-gateway's use case, D-072),
--- ops-wall and `uv run evaluate` read it.
+-- dashboard and `uv run evaluate` read it.
 --
 -- The 11 columns are the 11 columns of the 2.2 INSERT's query, in the same order: the INSERT is
 -- positional. No service_name: every row is web-gateway's, so the table says it, as the
@@ -2285,7 +2285,7 @@ WITH (
 -- so this one statement is all you write. One row per web-gateway 10-second window, in the table's
 -- column order (the INSERT is positional). The service is only filtered on, not written: every row
 -- is web-gateway's (D-099). The release agent reads the HIGH rows (lab 4.3).
--- Reads both sources from the earliest offset, so it replays the history ops-sim has built
+-- Reads both sources from the earliest offset, so it replays the history data-gen has built
 -- (up to 24 hours): there is nothing to train, so its verdicts are right from the first row.
 -- Running it twice writes every window twice. To change the query and start clean, run
 -- `uv run reset`, then run the new INSERT. reset also drops the agents, so create them again
@@ -2401,7 +2401,7 @@ WITH (
 -- gateway's own code) from a network fault (all INFO lines), which breaches the metrics the same
 -- way but leaves the logs normal.
 --
--- Reads web_gateway_logs from the earliest offset, so it replays the history ops-sim has built
+-- Reads web_gateway_logs from the earliest offset, so it replays the history data-gen has built
 -- (up to 24 hours): there is nothing to train, so the windows are right from the first row.
 -- Running it twice writes every window twice. To change the query and start clean, run
 -- `uv run reset`, then run the new INSERT.
@@ -2497,7 +2497,7 @@ WITH (
 -- already done, then, and running it again is harmless: IF NOT EXISTS leaves the existing table as
 -- it is. One agent writes it, in the first INSERT of lab 4.3 (07_insert_web_gateway_decisions.sql):
 -- the release agent's answer on each window where web-gateway's error rate is HIGH
--- (service_error_rate, lab 2.2). ops-sim, ops-wall and `uv run evaluate` read it. (D-050, D-065,
+-- (service_error_rate, lab 2.2). data-gen, dashboard and `uv run evaluate` read it. (D-050, D-065,
 -- D-067, D-072, D-091)
 --
 -- One decisions table per use case, named after it (D-091): the health agent (lab 4.3) writes
@@ -2508,8 +2508,8 @@ WITH (
 -- payments' decisions alone. No agent_name, no trigger and no service_name: the table says which
 -- agent wrote it and for which service, and its one trigger is always ERROR_RATE_HIGH (D-094,
 -- D-098). The readers take the service from the table: the progress statement writes it as a
--- literal, as it does for checkout_decisions and code_security_decisions, and ops-sim, the ops
--- wall, `uv run evaluate` and `uv run debug-agent` know it from the topic they read.
+-- literal, as it does for checkout_decisions and code_security_decisions, and data-gen, the ops
+-- dashboard, `uv run evaluate` and `uv run debug-agent` know it from the topic they read.
 --
 -- Deliberately small (D-034): what happened, and what to do. Only a ROLLBACK
 -- carries a target. The columns the agent read stay in `service_error_rate` for the same
@@ -2529,8 +2529,8 @@ WITH (
 -- Cloud wants the key columns first, so the key is the leading column. `uv run reset` writes
 -- a tombstone for every key, and Flink reads a tombstone as a DELETE of its key, so whatever is
 -- computed from this table downstream (the progress statement's score) takes those decisions
--- back out. 'value.fields-include' = 'all' keeps the key column in the value too, so ops-sim,
--- ops-wall and `uv run evaluate` find every column in the value as before; a tombstone has no
+-- back out. 'value.fields-include' = 'all' keeps the key column in the value too, so data-gen,
+-- dashboard and `uv run evaluate` find every column in the value as before; a tombstone has no
 -- value, so only a reader that acts on one decodes the key.
 --
 -- Delete cleanup (not compaction) with 24h stays, as on service_deployments: the upsert comes
@@ -2624,8 +2624,8 @@ WITH (
 -- upper-cased and trimmed, the target and the reason trimmed, and a target of N/A as null. A key
 -- that is not there reads as null, and so does every key of an answer JSON_VALUE cannot parse: a
 -- failed call, whose answer is Flink's error, or text before the object. Nothing here checks the
--- action against the agent's answers (D-097): the readers do. The progress statement, ops-sim,
--- the ops wall and `uv run evaluate` take any action but ROLLBACK or OBSERVE, a null one
+-- action against the agent's answers (D-097): the readers do. The progress statement, data-gen,
+-- the dashboard and `uv run evaluate` take any action but ROLLBACK or OBSERVE, a null one
 -- included, as an invalid answer, and a wrong one. raw_response always keeps the full answer,
 -- which says what went wrong.
 INSERT INTO `web_gateway_decisions`

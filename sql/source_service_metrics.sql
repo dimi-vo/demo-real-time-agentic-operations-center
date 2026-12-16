@@ -2,7 +2,7 @@
 --
 -- SINGLE SOURCE OF TRUTH for the service_metrics schema. `uv run create-statements`
 -- creates this table;
--- the generator (opsgen) and the dashboard (ops-wall) serialize/deserialize
+-- the generator (datagen) and the dashboard (dashboard) serialize/deserialize
 -- against whatever schema Flink registers in Schema Registry from this DDL. The
 -- .avsc copy in schemas/ is for --dry-run and the schema-vs-DDL drift test only
 -- (tests/test_schema_vs_ddl.py), never for live serialization.

@@ -1,20 +1,20 @@
-"""`uv run reset-all` (the full wipe, archived by D-071): what it stops, drops and empties,
+"""`uv run reset --all` (the full wipe, D-071, D-127): what it stops, drops and empties,
 driven through `main(argv)` against a fake Flink session and a fake Kafka admin (the
 `install_fakes` fixture in tests/conftest.py).
 
-The pinned lists matter: the output tables are the platform team's, so `reset-all` empties
+The pinned lists matter: the output tables are the platform team's, so `reset --all` empties
 their topics and never drops them, and it must purge every source topic the generator writes to.
 It stops the platform's progress INSERT with every running statement and empties `progress` too
-(D-076), so the score starts over when the platform team runs `uv run create-statements`."""
+(D-076), so the score starts over when `uv run create-statements` runs again."""
 
 from pathlib import Path
 
 import pytest
 
-from opsgen.state import state_path
-from scripts import reset_all as reset
+from datagen.state import state_path
+from scripts import reset
 from scripts.common.lab_objects import LAB_AGENTS
-from scripts.reset_all import OUTPUT_TOPICS, PROGRESS_TOPIC, SOURCE_TOPICS
+from scripts.reset import OUTPUT_TOPICS, PROGRESS_TOPIC, SOURCE_TOPICS
 
 ALL_TOPICS = (*SOURCE_TOPICS, *OUTPUT_TOPICS, PROGRESS_TOPIC)
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,7 +29,7 @@ def test_source_topics_include_the_answer_key():
 
 
 def test_source_topics_are_exactly_the_generator_streams():
-    # Mirror of opsgen/kafka_io.py: the five topics the KafkaSink writes to, checkout's tickets
+    # Mirror of datagen/kafka_io.py: the five topics the KafkaSink writes to, checkout's tickets
     # (D-068), the scanner's findings (D-070) and the one answer key for all of them (D-076)
     # included.
     assert set(SOURCE_TOPICS) == {
@@ -43,7 +43,7 @@ def test_source_topics_are_exactly_the_generator_streams():
 
 
 def test_the_source_topics_are_every_topic_the_generator_writes():
-    from opsgen import kafka_io
+    from datagen import kafka_io
 
     written = {value for name, value in vars(kafka_io).items() if name.endswith("_TOPIC")}
     assert written == set(SOURCE_TOPICS)
@@ -74,7 +74,7 @@ def test_output_topics_are_exactly_the_twelve_lab_tables():
 def run_reset(install_fakes):
     def run(*args, **fakes):
         h = install_fakes(reset, topics=fakes.pop("topics", ALL_TOPICS), **fakes)
-        reset.main(["--creds", h.card, *args])
+        reset.main(["--creds", h.card, "--all", *args])
         return h
 
     return run
@@ -85,7 +85,7 @@ def test_empties_all_nineteen_topics(run_reset):
     assert len(ALL_TOPICS) == 19
     h = run_reset()
     assert sorted(h.admin.emptied) == sorted(ALL_TOPICS)
-    # The decision topics too, with delete-records: they keep delete cleanup, and reset-all deletes
+    # The decision topics too, with delete-records: they keep delete cleanup, and reset --all deletes
     # every statement downstream of them, so no tombstone is needed (D-076).
     assert h.kafka.produced == []
 
@@ -95,18 +95,15 @@ def test_keep_source_empties_only_the_output_topics_and_the_score(run_reset):
     assert sorted(h.admin.emptied) == sorted((*OUTPUT_TOPICS, PROGRESS_TOPIC))
 
 
-def test_stops_the_progress_insert_and_says_the_platform_team_must_run_create_statements(run_reset, capsys):
-    # D-076: reset-all deletes every running statement, the platform's progress INSERT included,
-    # and only the platform team's create-statements starts it again.
+def test_stops_the_progress_insert_and_says_to_run_create_statements_again(run_reset, capsys):
+    # D-076: reset --all deletes every running statement, the platform's progress INSERT included,
+    # and only create-statements starts it again.
     progress_insert = (ROOT / "sql/insert_progress.sql").read_text()
     h = run_reset(statements=[statement("insert-progress", progress_insert)])
     assert ("deleted", "insert-progress") in h.events
     assert PROGRESS_TOPIC in h.admin.emptied
     tail = capsys.readouterr().out.split("Reset complete.", 1)[1]
-    assert (
-        "progress INSERT, the running score, was stopped too: ask your platform team to run `uv run create-statements`"
-        in tail
-    )
+    assert "progress INSERT, the running score, was stopped too: run `uv run create-statements` again" in tail
 
 
 def test_drops_the_agents_then_the_tool_then_the_connection_and_never_a_table(run_reset):
@@ -150,7 +147,7 @@ def test_a_drop_that_fails_is_a_problem_and_the_rest_are_still_dropped(install_f
 
     monkeypatch.setattr(h.session, "wait", wait)
     with pytest.raises(SystemExit) as exit_:
-        reset.main(["--creds", h.card])
+        reset.main(["--creds", h.card, "--all"])
     assert exit_.value.code == 1
     out = capsys.readouterr().out
     assert len(h.session.submitted) == 8
@@ -158,14 +155,6 @@ def test_a_drop_that_fails_is_a_problem_and_the_rest_are_still_dropped(install_f
     assert out.count(": dropped") == 7
     assert f"Reset finished with problems: drop {failing}" in out
     assert sorted(h.admin.emptied) == sorted(ALL_TOPICS)
-
-
-def test_the_next_steps_name_every_insert_and_agent_lab_in_order(run_reset, capsys):
-    run_reset()
-    out = capsys.readouterr().out
-    tail = out[out.index("Reset complete.") :]
-    assert "INSERTs (2.2, 2.5, 4.3, 5.1, 5.2's router, 5.3, 6.1 and 6.4)" in tail
-    assert "create the agents again in labs 4.2, 5.1, 5.3, 6.2 (the patch agent's connection and tool)\nand 6.3" in tail
 
 
 def test_stops_running_statements_before_emptying_any_topic(run_reset):
@@ -182,7 +171,7 @@ def test_stops_running_statements_before_emptying_any_topic(run_reset):
 
 
 def test_a_completed_create_agent_statement_is_deleted_before_the_agent_is_dropped(install_fakes, monkeypatch):
-    # D-124: create-statements --labs skips a statement whose SQL it already finds, so the CREATE
+    # D-124: create-statements --with-solution skips a statement whose SQL it already finds, so the CREATE
     # left behind would keep the dropped agent from ever coming back.
     h = install_fakes(
         reset,
@@ -196,7 +185,7 @@ def test_a_completed_create_agent_statement_is_deleted_before_the_agent_is_dropp
     monkeypatch.setattr(
         h.session, "submit", lambda sql, label="aiops": h.events.append(("submitted", sql)) or submit(sql)
     )
-    reset.main(["--creds", h.card])
+    reset.main(["--creds", h.card, "--all"])
     assert ("deleted", "create-cve-findings") not in h.events  # names no lab object
     drop = ("submitted", "DROP AGENT IF EXISTS `health_agent`;")
     assert h.events.index(("deleted", "create-health-agent")) < h.events.index(drop)
@@ -251,7 +240,7 @@ def test_deletes_the_generator_state_file(run_reset, tmp_path):
 
 def test_keep_source_keeps_the_generator_state_file(run_reset, tmp_path, capsys):
     # The kept source topics hold the incidents, versions, tickets and findings the file counts
-    # past, so deleting it would make the next ops-sim reuse their ids next to them (D-046,
+    # past, so deleting it would make the next data-gen reuse their ids next to them (D-046,
     # D-067, D-068, D-070).
     path = _state_file(tmp_path)
     before = path.read_text()
@@ -260,18 +249,21 @@ def test_keep_source_keeps_the_generator_state_file(run_reset, tmp_path, capsys)
     assert "Kept the generator's persisted state" in capsys.readouterr().out
 
 
-def test_refuses_while_a_local_ops_sim_runs(install_fakes, monkeypatch, capsys):
+def test_refuses_while_a_local_data_gen_runs(install_fakes, monkeypatch, capsys):
     h = install_fakes(reset, topics=ALL_TOPICS)
-    monkeypatch.setattr(reset, "_local_ops_sim", lambda: ["123  uv run ops-sim"])
+    monkeypatch.setattr(reset, "_local_data_gen", lambda: ["123  uv run data-gen"])
     with pytest.raises(SystemExit) as exit_:
-        reset.main(["--creds", h.card])
+        reset.main(["--creds", h.card, "--all"])
     assert exit_.value.code == 1
     assert h.admin.emptied == [] and h.session.submitted == []
-    assert "Stop `uv run ops-sim`" in capsys.readouterr().out
-    reset.main(["--creds", h.card, "--force"])  # --force overrides the guard
+    assert "Stop `uv run data-gen`" in capsys.readouterr().out
+    reset.main(["--creds", h.card, "--all", "--force"])  # --force overrides the check
     assert sorted(h.admin.emptied) == sorted(ALL_TOPICS)
 
 
-def test_with_labs_is_gone():
-    with pytest.raises(SystemExit):
-        reset.main(["--with-labs"])
+def test_keep_source_goes_ahead_while_a_local_data_gen_runs(install_fakes, monkeypatch):
+    # D-127: the sources stay, so there is nothing for the generator to refill.
+    h = install_fakes(reset, topics=ALL_TOPICS)
+    monkeypatch.setattr(reset, "_local_data_gen", lambda: pytest.fail("--keep-source looks for no data-gen"))
+    reset.main(["--creds", h.card, "--all", "--keep-source"])
+    assert sorted(h.admin.emptied) == sorted((*OUTPUT_TOPICS, PROGRESS_TOPIC))

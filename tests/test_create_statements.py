@@ -22,8 +22,8 @@ SQL = ROOT / "sql"
 URL = "https://patch-agent.example"
 MODEL = "anthropic.claude-haiku-4-5"
 
-ALL = cs.selected(labs=True)
-PLATFORM = cs.selected(labs=False)
+ALL = cs.selected(with_solution=True)
+PLATFORM = cs.selected(with_solution=False)
 SQLS = {e.path: cs.prepare(SQL, e.path, MODEL, URL) for e in ALL}
 BY_PATH = {e.path: e for e in ALL}
 
@@ -135,9 +135,9 @@ def rtce(monkeypatch):
     return state
 
 
-def run(fake, rtce, labs=False):
+def run(fake, rtce, with_solution=False):
     rtce["fake"] = fake
-    entries = ALL if labs else PLATFORM
+    entries = ALL if with_solution else PLATFORM
     return cs.run(fake, entries, SQLS, ("key", "secret"), "env-1", RESOURCES)
 
 
@@ -165,11 +165,11 @@ def test_each_name_is_platform_and_the_path_under_sql():
         assert re.fullmatch(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?", name), name
 
 
-def test_the_default_run_sends_the_15_platform_statements_and_labs_all_43():
+def test_the_default_run_sends_the_15_platform_statements_and_with_solution_all_43():
     assert len(PLATFORM) == 15
     assert len(ALL) == 43
     assert [e.set for e in ALL].count(cs.INTERMEDIATE) == 8
-    assert [e.set for e in ALL].count(cs.LAB) == 20
+    assert [e.set for e in ALL].count(cs.SOLUTION) == 20
     assert PLATFORM == [e for e in ALL if e.set == cs.PLATFORM]
     assert BY_PATH[cs.RTCE_AFTER].set == cs.PLATFORM
 
@@ -259,9 +259,9 @@ def test_the_connection_endpoint_becomes_the_url_whatever_the_file_holds(tmp_pat
 _CREATES = re.compile(r"\bCREATE (?:TABLE|MODEL|AGENT|TOOL|CONNECTION)(?: IF NOT EXISTS)? `(\w+)`")
 
 
-@pytest.mark.parametrize("labs", [False, True])
-def test_every_object_a_statement_names_is_created_by_an_earlier_one(labs):
-    entries = cs.selected(labs)
+@pytest.mark.parametrize("with_solution", [False, True])
+def test_every_object_a_statement_names_is_created_by_an_earlier_one(with_solution):
+    entries = cs.selected(with_solution)
     creator = {}
     for i, e in enumerate(ALL):
         for obj in _CREATES.findall(SQLS[e.path]):
@@ -338,7 +338,7 @@ def test_users_are_the_later_statements_using_the_object_directly_or_through_ano
 
 def test_a_fresh_environment_gets_every_statement_in_order_and_rtce_after_its_table(rtce, capsys):
     fake = FakeFlink()
-    assert run(fake, rtce, labs=True) == 0
+    assert run(fake, rtce, with_solution=True) == 0
     assert fake.ops("create") == [e.name for e in ALL]
     assert fake.ops("delete") == []
     order = [n for o, n in fake.calls if o in ("create", "rtce") and not n.startswith("platform-ready-")]
@@ -376,7 +376,7 @@ def test_never_ready_stops_before_anything_is_sent(rtce, monkeypatch, capsys):
 def test_a_second_run_skips_everything(rtce, capsys):
     fake = FakeFlink(existing=existing_all(ALL, lambda e: "RUNNING" if is_insert(e) else "COMPLETED"))
     rtce["exists"] = True
-    assert run(fake, rtce, labs=True) == 0
+    assert run(fake, rtce, with_solution=True) == 0
     assert fake.ops("create") == []
     assert fake.ops("delete") == []
     out = capsys.readouterr().out
@@ -421,7 +421,7 @@ def test_a_failure_stops_the_run_and_says_why(rtce, capsys):
         details={failing.name: "Table 'ticket_verdicts' not found"},
         exceptions={failing.name: [{"timestamp": "2026-12-10T10:14:03Z", "message": "ValidationException: boom"}]},
     )
-    assert run(fake, rtce, labs=True) == 1
+    assert run(fake, rtce, with_solution=True) == 1
     created = fake.ops("create")
     assert created[-1] == failing.name
     assert created == [e.name for e in ALL[: ALL.index(failing) + 1]]
@@ -455,7 +455,7 @@ def test_a_changed_connection_is_rebuilt_with_what_uses_it(rtce, capsys):
     existing[CONNECTION.name] = (SQLS[CONNECTION.path].replace(URL, OLD_URL), "COMPLETED")
     fake = FakeFlink(existing=existing)
     rtce["exists"] = True
-    assert run(fake, rtce, labs=True) == 0
+    assert run(fake, rtce, with_solution=True) == 0
     assert fake.ops("delete") == [SECURITY_INSERT.name, SECURITY_AGENT.name, TOOL.name, CONNECTION.name]
     assert fake.drops() == DROPS_FOR_THE_CONNECTION
     first_drop = next(i for i, (o, n) in enumerate(fake.calls) if o == "create" and n.startswith("platform-drop-"))
@@ -481,7 +481,7 @@ def test_a_wrong_patch_agent_url_is_fixed_by_running_again_with_the_right_one(rt
     # The tunnel is up and the tfvars file holds its URL: the same command again.
     fake.outcomes.clear()
     fake.calls.clear()
-    assert run(fake, rtce, labs=True) == 0
+    assert run(fake, rtce, with_solution=True) == 0
     assert fake.ops("delete") == [TOOL.name, CONNECTION.name]
     assert fake.drops() == DROPS_FOR_THE_CONNECTION
     assert fake.ops("create") == [CONNECTION.name, TOOL.name, SECURITY_AGENT.name, SECURITY_INSERT.name]
@@ -493,7 +493,7 @@ def test_a_failed_lab_object_is_rebuilt_alone_when_nothing_uses_it_yet(rtce):
     existing = existing_all(ALL[: ALL.index(agent)], lambda e: "RUNNING" if is_insert(e) else "COMPLETED")
     existing[agent.name] = (SQLS[agent.path], "FAILED")
     fake = FakeFlink(existing=existing)
-    assert run(fake, rtce, labs=True) == 0
+    assert run(fake, rtce, with_solution=True) == 0
     assert fake.ops("delete") == [agent.name]
     assert fake.drops() == ["DROP AGENT IF EXISTS `release_agent`;"]
     assert fake.calls.index(("delete", agent.name)) < fake.calls.index(("create", agent.name))
@@ -512,7 +512,7 @@ def test_a_failed_drop_stops_the_run_and_stays_for_the_console(rtce, capsys):
         return create(name, sql)
 
     fake.create = refuse_the_tool_drop
-    assert run(fake, rtce, labs=True) == 1
+    assert run(fake, rtce, with_solution=True) == 1
     assert fake.drops() == DROPS_FOR_THE_CONNECTION[:2]
     assert CONNECTION.name in fake.statements, "the old connection statement stays until its object is dropped"
     assert [n for n in fake.statements if n.startswith("platform-drop-patch-agent-tool-")]
@@ -558,7 +558,7 @@ def test_a_409_with_other_sql_stops_the_run(rtce, capsys):
     assert f"NAME TAKEN  {progress.name}" in capsys.readouterr().out
 
 
-def test_a_run_without_labs_leaves_the_labs_statements_alone(rtce):
+def test_a_run_without_the_solution_leaves_the_solutions_statements_alone(rtce):
     lab = BY_PATH["code-security/09_insert_code_security_decisions.sql"]
     fake = FakeFlink(existing={lab.name: ("INSERT INTO `code_security_decisions` SELECT 'old'", "FAILED")})
     assert run(fake, rtce) == 0
@@ -621,7 +621,7 @@ def test_a_dry_run_says_a_changed_connection_is_rebuilt_with_what_uses_it(rtce, 
 def test_there_is_no_flag_for_the_patch_agent_url():
     """It comes from Terraform alone (spec decision 4): a flag could pass a URL that has left it."""
     with pytest.raises(SystemExit) as e:
-        cs._parse(["--environment", "env-1", "--labs", "--patch-agent-url", URL])
+        cs._parse(["--environment", "env-1", "--with-solution", "--patch-agent-url", URL])
     assert e.value.code == 2
 
 
@@ -819,7 +819,7 @@ def test_a_missing_tfvars_file_is_named(tmp_path):
 
 
 def test_the_demo_tfvars_gives_the_key_the_environment_and_the_endpoint(tfvars):
-    s = given("--tfvars", str(tfvars()), "--labs")
+    s = given("--tfvars", str(tfvars()), "--with-solution")
     assert (s.key, s.secret, s.environment, s.patch_agent_url) == (
         "TFKEY",
         "TFSECRET",
@@ -830,12 +830,12 @@ def test_the_demo_tfvars_gives_the_key_the_environment_and_the_endpoint(tfvars):
 
 
 def test_a_given_environment_wins_over_the_tfvars_file(tfvars):
-    s = given("--tfvars", str(tfvars()), "--labs", "--environment", "env-9")
+    s = given("--tfvars", str(tfvars()), "--with-solution", "--environment", "env-9")
     assert (s.environment, s.patch_agent_url) == ("env-9", "https://tunnel.trycloudflare.com")
     assert s.from_tfvars == ("the key", "patch_agent_url")
 
 
-def test_without_labs_the_tfvars_endpoint_is_not_used(tfvars):
+def test_without_the_solution_the_tfvars_endpoint_is_not_used(tfvars):
     s = given("--tfvars", str(tfvars()))
     assert s.patch_agent_url is None
     assert "patch_agent_url" not in s.from_tfvars
@@ -869,35 +869,36 @@ def test_without_an_environment_anywhere_it_says_so(tfvars):
         given("--tfvars", str(path))
 
 
-def test_labs_wont_run_when_the_tfvars_file_sets_no_patch_agent_url(tfvars):
+def test_with_solution_wont_run_when_the_tfvars_file_sets_no_patch_agent_url(tfvars):
     path = tfvars('confluent_cloud_api_key = "K"\nconfluent_cloud_api_secret = "S"\nenvironment_name = "e"\n')
-    with pytest.raises(SystemExit, match=re.escape('has no patch_agent_url = "..." line, so --labs won\'t run')):
-        given("--tfvars", str(path), "--labs")
+    message = 'has no patch_agent_url = "..." line, so --with-solution won\'t run'
+    with pytest.raises(SystemExit, match=re.escape(message)):
+        given("--tfvars", str(path), "--with-solution")
 
 
-def test_labs_wont_run_when_the_root_no_longer_declares_patch_agent_url(tfvars):
+def test_with_solution_wont_run_when_the_root_no_longer_declares_patch_agent_url(tfvars):
     """The URL has left Terraform: the variable is gone, even if the tfvars line stayed behind."""
     path = tfvars(variables='variable "environment_name" {\n  type = string\n}\n')
     with pytest.raises(SystemExit, match=re.escape('declares no variable "patch_agent_url"')) as e:
-        given("--tfvars", str(path), "--labs")
-    assert "has left Terraform, so --labs won't run" in str(e.value)
+        given("--tfvars", str(path), "--with-solution")
+    assert "has left Terraform, so --with-solution won't run" in str(e.value)
 
 
-def test_labs_wont_run_without_a_tfvars_file():
-    with pytest.raises(SystemExit, match=re.escape("--labs takes lab 6.2's endpoint from Terraform")):
-        given("--environment", "env-1", "--labs", environ={cs.KEY_VAR: "K", cs.SECRET_VAR: "S"})
+def test_with_solution_wont_run_without_a_tfvars_file():
+    with pytest.raises(SystemExit, match=re.escape("--with-solution takes lab 6.2's endpoint from Terraform")):
+        given("--environment", "env-1", "--with-solution", environ={cs.KEY_VAR: "K", cs.SECRET_VAR: "S"})
 
 
 def test_the_variable_may_be_declared_in_any_tf_file_of_the_root(tfvars, tmp_path):
     path = tfvars(variables="")
     (tmp_path / "main.tf").write_text('locals {}\n\nvariable "patch_agent_url" {\n  type = string\n}\n')
-    assert given("--tfvars", str(path), "--labs").patch_agent_url == "https://tunnel.trycloudflare.com"
+    assert given("--tfvars", str(path), "--with-solution").patch_agent_url == "https://tunnel.trycloudflare.com"
 
 
 def test_a_commented_out_declaration_does_not_count(tfvars):
     path = tfvars(variables='# variable "patch_agent_url" {\n#   type = string\n# }\n')
     with pytest.raises(SystemExit, match="has left Terraform"):
-        given("--tfvars", str(path), "--labs")
+        given("--tfvars", str(path), "--with-solution")
 
 
 def test_main_takes_everything_from_the_tfvars_file_and_says_so(monkeypatch, rtce, tfvars, capsys):
@@ -911,7 +912,7 @@ def test_main_takes_everything_from_the_tfvars_file_and_says_so(monkeypatch, rtc
     with_tunnel = cs.prepare(SQL, connection.path, MODEL, "https://tunnel.trycloudflare.com")
     fake = FakeFlink(existing={connection.name: (with_tunnel, "COMPLETED")})
     monkeypatch.setattr(FlinkSession, "for_environment", staticmethod(lambda **kw: fake))
-    cs.main(["--tfvars", str(path), "--labs", "--dry-run"])
+    cs.main(["--tfvars", str(path), "--with-solution", "--dry-run"])
     assert seen == {"key": "TFKEY"}
     out = capsys.readouterr().out
     assert re.search(rf"{connection.name}\s+skip \(COMPLETED\)", out), "the tfvars endpoint is in the SQL"

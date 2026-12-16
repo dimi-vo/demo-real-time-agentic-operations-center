@@ -8,7 +8,7 @@ output "demo" {
     format("Cluster:       %s\n", module.workshop_stack.cluster_id),
     format("Patch agent:   %s (lab 6.2's patch_agent_connection points here)\n", var.patch_agent_url),
     format("Presenter:     %s (EnvironmentAdmin)\n", var.presenter_email),
-    "\nThen the statements, the labs' included:\n  uv run create-statements --tfvars terraform/demo/terraform.tfvars --labs\n",
-    format("\nThe presenter runs:\n  uv run deploy --environment %s --demo\n", confluent_environment.main.display_name),
+    "\nThen the statements, the solution included:\n  uv run create-statements --tfvars terraform/demo/terraform.tfvars --with-solution\n",
+    format("\nThe presenter runs:\n  uv run deploy --environment %s\n", confluent_environment.main.display_name),
   ])
 }

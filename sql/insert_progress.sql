@@ -40,13 +40,13 @@
 -- bound an interval join anyway (the planner silently falls back to a regular join), and a
 -- deduplication after the join could still produce updates. Regular joins and an aggregation
 -- that retracts handle a late lab, and a tombstone too: the decision tables are upsert tables,
--- so a tombstone from `uv run reset` reaches this INSERT as a DELETE, the joins and the rank
--- take that decision back out, and the counts drop. It sets no state time-to-live, so that the
--- joins remember every row a tombstone may take back out; a count does not drop when 24 h
--- retention deletes old records from a topic.
+-- so a tombstone from `uv run reset --use-case` reaches this INSERT as a DELETE, the joins and
+-- the rank take that decision back out, and the counts drop. It sets no state time-to-live, so
+-- that the joins remember every row a tombstone may take back out; a count does not drop when
+-- 24 h retention deletes old records from a topic.
 --
 -- No offset hints: answer_key and the four decision tables all start at the earliest offset by
--- default, as in lab 6.1, so a start counts everything the topics hold. `uv run reset`
+-- default, as in lab 6.1, so a start counts everything the topics hold. `uv run reset --all`
 -- deletes every statement that names a lab agent, tool or connection, even in a string, so this
 -- statement names none of them.
 --

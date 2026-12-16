@@ -17,27 +17,21 @@ and every participant is **EnvironmentAdmin** on the environment. Each team take
 and its own row in `progress`, keyed by service, and each team creates the tables in between
 itself (D-090). So teams don't need tables of their own from the platform, only a way to start a
 single use case over: `uv run reset --use-case <service>`. Per-team clusters were rejected: each
-cluster would need its own `ops-sim`, because the generator reacts to its own cluster's
-decisions, and the ops wall and the deploy would have to handle several clusters.
+cluster would need its own `data-gen`, because the generator reacts to its own cluster's
+decisions, and the dashboard and the deploy would have to handle several clusters.
 
 **Isolation between teams is by convention only.** Every participant can see and change every
 team's work, the platform's statements included. Terraform knows neither who is in a team nor
 which use case it takes: you tell the teams.
 
-**Three commands change in a shared environment.** The deploy writes `AIOPS_SHARED_ENV=1` into
-every credential card unless it is run with `--demo`, which only the demo's presenter uses
-(D-123). With that line in the card:
+**Two commands need an explicit flag, in every environment** (D-127):
 
-- live `uv run ops-sim` refuses without `--presenter`, because a second generator would double
+- live `uv run data-gen` refuses without `--presenter`, because a second generator would double
   every team's source data;
-- `uv run reset-all` refuses without `--presenter`, because it stops every running statement in
-  the environment, the progress `INSERT` included;
-- a plain `uv run reset` refuses, because it would delete every team's statements, agents and
-  decisions. `uv run reset --use-case <service>`, with `--topics` or `--prefix` for the team's
-  own topics, is the way to start over.
-
-Nothing else is guarded. `setup-rtce`, `destroy`, `evaluate`, `ops-wall` and `patch-agent` touch
-nothing shared, and `ops-sim --dry-run` needs no card.
+- `uv run reset` does nothing on its own. `uv run reset --use-case <service>`, with `--topics` or
+  `--prefix` for the team's own topics, is the way to start over. `uv run reset --all` stops
+  every running statement in the environment, the progress `INSERT` included, and empties every
+  topic: the presenter's, after the workshop.
 
 ## The platform team
 
@@ -110,7 +104,7 @@ Edit `terraform.tfvars`:
 - Optionally `region` (default `us-east-1`) and `flink_max_cfu` (default 50). `flink_max_cfu` is
   the ceiling for each pool, the platform pool included.
 
-There is no patch agent URL, so `create-statements --labs` refuses this root: the participants
+There is no patch agent URL, so `create-statements --with-solution` refuses this root: the participants
 write every lab statement, lab 6.2's connection included (D-085).
 
 ### 3. Run the offline checks
@@ -131,8 +125,8 @@ participant, the `workshop` output, and the input validations.
 
 Instructors rehearse in a demo environment ([`../demo/`](../demo/README.md)), **never in the
 shared environment.** A rehearsal's source data, decisions and score would sit in the shared
-topics from the start. Only `reset-all` empties the sources, and it stops the progress `INSERT`
-until the next `create-statements`.
+topics from the start. Only `reset --all` empties the sources, and it stops the progress
+`INSERT` until the next `create-statements`.
 
 ### 4. Apply
 
@@ -208,7 +202,7 @@ Participants, each EnvironmentAdmin on the environment (2):
 
 `validation` prints one Console link to the `service_metrics` topic's **schema** tab. The topic
 must exist and have a registered schema: the topics stay empty until the presenter starts
-`ops-sim`, so a registered schema, not messages, is what proves the `CREATE TABLE` ran.
+`data-gen`, so a registered schema, not messages, is what proves the `CREATE TABLE` ran.
 
 The platform's fifteen statements, named `platform-…`, should be `COMPLETED`, apart from the
 progress `INSERT`, `RUNNING`, all on the platform pool.
@@ -228,7 +222,7 @@ and the use case it takes ([the use cases](#the-use-cases)).
 
 ### 6. Tear down
 
-1. The presenter stops `ops-sim`. Whoever runs the patch agent stops it and its tunnel.
+1. The presenter stops `data-gen`. Whoever runs the patch agent stops it and its tunnel.
 2. **Each participant runs `uv run destroy`.** It deletes the three API keys their deploy minted
    and their local card; the environment stays.
 3. **You run, from this folder,** `terraform destroy`. It lists everything it will delete and
@@ -249,13 +243,7 @@ and the use case it takes ([the use cases](#the-use-cases)).
    your credential card. With one environment visible, it uses that one. **If your key sees
    more than one,** for example because you are an OrganizationAdmin, it asks "Which
    environment?"; or add `--environment <name>`.
-2. **Check that the card says shared.** In its Ready block, the deploy prints the shared
-   environment's name as `Catalog:` and `Shared:   yes`, and at the end: "This is a shared
-   environment: the presenter runs the generator; watch the ops wall on the shared screen."
-   Your card's `.md` has a "Shared environment" section, and its `.env` ends with
-   `AIOPS_SHARED_ENV=1`. If the catalog is another environment, or `Shared:` says
-   `no (--demo)`, see [Troubleshooting](#troubleshooting).
-3. **Check that you're ready for the hackathon:**
+2. **Check that you're ready for the hackathon:**
 
     ```bash
     uv run validate-setup
@@ -265,20 +253,19 @@ and the use case it takes ([the use cases](#the-use-cases)).
    the keys on your card, and prints
    `{"status":"OK","details":"If you can read this you are ready for the hackathon"}`. If it
    can't, it says why on one line, such as a missing topic (ask the platform team to run
-   `uv run create-statements` again) or a refused key. `uv run ops-wall --validate-setup` shows the same record in
+   `uv run create-statements` again) or a refused key. `uv run dashboard --validate-setup` shows the same record in
    your browser, with "Waiting for the setup check…" until it arrives.
-4. **Use your team's pool** for every statement you start, `<team>-pool`: pick
+3. **Use your team's pool** for every statement you start, `<team>-pool`: pick
    it in the Console or in VS Code. The card's `AIOPS_COMPUTE_POOL_ID` is the platform pool,
    which runs the platform's statements, the score among them. Statements of yours on it would
    share its CFUs with the score.
-5. **Don't run `ops-sim`.** The presenter runs the only generator; a second one would double
-   every team's source topics. The deploy doesn't offer to start it, and `ops-sim` refuses
-   anyway. `uv run ops-wall` is fine on your own laptop: it only reads.
-6. **Start over with `uv run reset --use-case <service>`** ([The scoped reset](#the-scoped-reset)),
-   after stopping your team's statements: it deletes none. A plain `uv run reset`, which the
-   labs' own notes name, refuses here.
-7. **Never run `uv run reset-all`.** It would stop every team's statements; it refuses anyway.
-8. **When you're finished,** run `uv run destroy`.
+4. **Don't run `data-gen`.** The presenter runs the only generator; a second one would double
+   every team's source topics. `uv run dashboard` is fine on your own laptop: it only reads.
+5. **Start over with `uv run reset --use-case <service>`** ([The scoped reset](#the-scoped-reset)),
+   after stopping your team's statements: it deletes none. `uv run reset` on its own does
+   nothing.
+6. **Never run `uv run reset --all`.** It would stop every team's statements.
+7. **When you're finished,** run `uv run destroy`.
 
 Several people in a team may run statements. Not overwriting each other is the team's job.
 
@@ -287,7 +274,7 @@ Several people in a team may run statements. Not overwriting each other is the t
 Participants do sections 2 to 6. Sections 7 to 9 (the Real-Time Context Engine and Lightning)
 are out. Each team takes one use case. **Payments is the joker,** left for a team that finishes
 early, and a fast team can take more than one. The names are the ones in `progress`, on the ops
-wall, and in `--use-case`.
+dashboard, and in `--use-case`.
 
 | Use case | Labs | Input topics | Decision table | Lab objects |
 |---|---|---|---|---|
@@ -331,7 +318,7 @@ run prints that warning first.
   prefix matches nothing.
 - **Everything else stays:** every statement, agent, tool and connection, the other use cases'
   decision tables, the sources, `answer_key`, `progress`, the progress `INSERT` and the
-  presenter's `ops-sim`.
+  presenter's `data-gen`.
 - **The score:** that service's row drops back. `correct`, `wrong_action` and `false_alarms` go
   to 0, and `anomalies` keeps counting. They climb again as your statements, started again with
   Run, replay from the earliest offset, over the up to 24 hours the source topics keep.
@@ -339,7 +326,7 @@ run prints that warning first.
 
 ## The presenter's runbook
 
-You run the only live `ops-sim` and the ops wall on the shared screen, and, if the code-security
+You run the only live `data-gen` and the dashboard on the shared screen, and, if the code-security
 team uses yours, the patch agent behind its tunnel. Your email must be in `participant_emails`.
 
 1. **Keep the laptop awake,** from before the apply to the end of the workshop. Plug it in and
@@ -349,7 +336,7 @@ team uses yours, the patch agent behind its tunnel. Your email must be in `parti
     caffeinate -dis
     ```
 
-   `pmset -g assertions` lists its assertions while it runs. When the Mac sleeps, `ops-sim` runs
+   `pmset -g assertions` lists its assertions while it runs. When the Mac sleeps, `data-gen` runs
    only in short dark wakes and fills the gaps with past event times, and a tunnel on it dies, so
    every patch fails. On a long run on 2026-11-29 the Mac idle-slept on battery and most `PATCH`
    decisions came back `FAILED`. After a stall, check `pmset -g log | grep -E 'Sleep|DarkWake'`
@@ -375,24 +362,22 @@ team uses yours, the patch agent behind its tunnel. Your email must be in `parti
    As an OrganizationAdmin you see every environment; without `--environment`, the deploy asks
    "Which environment?". If you still have a card for
    another environment, such as the demo's, the deploy stops with "run `uv run destroy` first":
-   run `uv run destroy`, then deploy again. Leave out `--demo`, and check that the deploy prints
-   `Shared:   yes`.
+   run `uv run destroy`, then deploy again.
 4. **Start the generator** after `create-statements`, and leave it running for the whole workshop:
 
     ```bash
-    uv run ops-sim --presenter
+    uv run data-gen --presenter
     ```
 
    It fails on its first `answer_key` record until `create-statements` has registered that
    topic's schema.
-5. **Open the ops wall on the shared screen:** `uv run ops-wall`. Add `--host 0.0.0.0` to show it
+5. **Open the dashboard on the shared screen:** `uv run dashboard`. Add `--host 0.0.0.0` to show it
    on a second device.
-6. **Never run `reset-all` during the workshop.** It stops every running statement in the
+6. **Never run `reset --all` during the workshop.** It stops every running statement in the
    environment, every team's and the progress `INSERT`, drops every agent, the tool and the
-   connection, and empties all seventeen topics. `uv run reset-all --presenter` is for
-   afterwards only. The platform team then runs `create-statements` again, which starts the
-   progress `INSERT` again, `FAILED` or not.
-   Your own plain `uv run reset` refuses too: it has no `--presenter`.
+   connection, and empties every topic. `uv run reset --all` is for afterwards only. The
+   platform team then runs `create-statements` again, which starts the progress `INSERT` again,
+   `FAILED` or not.
 
 ### If the tunnel URL changes
 
@@ -410,24 +395,23 @@ so the code-security team starts its use case over with the new URL:
 
 ## Troubleshooting
 
-The three guards print their reason on the first line and the way out on the second.
+`data-gen`'s refusal prints its reason on the first line and the way out on the second.
 
 | You see | What it means |
 |---|---|
-| `Error: this card is for a shared environment, where a second live ops-sim would double every team's source topics.` | `ops-sim` was started with a shared card. A participant: don't; the presenter's generator is already running. The presenter: add `--presenter`. |
-| `Error: this card is for a shared environment, where reset-all would stop every team's statements (insert-progress too) and empty all 17 topics.` | Start your use case over with `uv run reset --use-case <service>` instead. The presenter, after the workshop only: add `--presenter`. A separate check stops `reset-all` while a local `ops-sim` runs; only `--force` gets past that one. |
-| `Error: this card is for a shared environment, where a plain reset would delete every team's statements, agents and decisions.` | Add `--use-case <web-gateway\|payments\|checkout\|code-security>`. There is no way past this guard: the full wipe is `reset-all --presenter`, after the workshop. |
+| `Error: a second live data-gen would double every source topic.` | `data-gen` was started without `--presenter`. A participant: don't; the presenter's generator is already running. The presenter: add `--presenter`. |
+| `error: pass --all, or --use-case, --topics or --prefix` | `uv run reset` on its own does nothing. Start your use case over with `uv run reset --use-case <web-gateway\|payments\|checkout\|code-security>`. |
 | ``Error: your card points at <name> (<id>), not <wanted>; run `uv run destroy` first.`` | `--environment` names another environment than the card you already have, for example the presenter's demo card. A re-run keeps its card's environment, so run `uv run destroy`, then the deploy again. |
 | `No environment you can see has the ID or the name '<name>'.` | A typo, or you aren't bound yet: your email isn't in `participant_emails`, or the apply hasn't run. The message lists the environments your key sees. |
 | `<n> environments you can see are named '<name>'` | Pass the environment's ID to `--environment` instead. `terraform output -raw workshop` shows it. |
 | `Your Global key sees no environment you're directly bound to.` | Your email is missing from `participant_emails`, the apply hasn't run, or you signed in with another account. |
 | `Your platform team hasn't provisioned <name> (<id>) yet` | The environment is incomplete, most likely a stopped apply. The platform team re-runs the `plan -out` / `apply` / `rm` commands ([If the apply or create-statements stops](../README.md#if-the-apply-or-create-statements-stops)). |
 | `Confluent Cloud refused a new Global key` | You already hold the 2 Global keys a user may own. Delete one under **API keys → My account**, then deploy again. |
-| The Ready block's `Catalog:` isn't the shared environment, or `Shared:` says `no (--demo)` | You picked another environment at "Which environment?", or the card was written with `--demo` (a re-run keeps its card's value). Run `uv run destroy`, then `uv run deploy --environment <name>`, without `--demo`. |
+| The Ready block's `Catalog:` isn't the shared environment | You picked another environment at "Which environment?". Run `uv run destroy`, then `uv run deploy --environment <name>`. |
 | Lab 6.2's `CREATE CONNECTION` fails: the connection already exists | Someone in the team already created it: the environment holds one. Run only 6.2's `CREATE TOOL`, or, to point it elsewhere, see [If the tunnel URL changes](#if-the-tunnel-url-changes). |
 | 6.4 writes decisions with a null action whose answer starts "Exception while initializing A2A client" | Flink can't reach the patch agent: it or its tunnel is down, or the tunnel's URL changed ([If the tunnel URL changes](#if-the-tunnel-url-changes)). |
 | ``✗ table <name> is missing — ask your platform team to run `uv run create-statements`.`` (or `✗ model llm_textgen_model …`), from the readiness check at the end of the deploy | A statement didn't complete. The platform team runs `uv run create-statements --tfvars terraform/shared-env/terraform.tfvars` again ([4. Apply](#4-apply)). |
-| The ops wall's score table shows 0 anomalies while `ops-sim` runs; or `The platform's progress INSERT, the running score, was stopped too: …` at the end of `reset-all --presenter` | The progress `INSERT` isn't running: someone ran `reset-all --presenter`, or it went `FAILED`. The platform team runs `create-statements` again, which recreates it. |
+| The dashboard's score table shows 0 anomalies while `data-gen` runs; or `The progress INSERT, the running score, was stopped too: …` at the end of `reset --all` | The progress `INSERT` isn't running: someone ran `reset --all`, or it went `FAILED`. The platform team runs `create-statements` again, which recreates it. |
 
 <details>
 <summary>Reference</summary>

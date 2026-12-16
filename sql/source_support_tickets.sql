@@ -2,8 +2,8 @@
 --
 -- SINGLE SOURCE OF TRUTH for the support_tickets schema. `uv run create-statements`
 -- creates this table;
--- the generator (opsgen) writes to it, lab 5.1's two lanes classify its tickets, the P1s
--- and the rest (D-089), and the dashboard (ops-wall) reads from it. The .avsc copy in
+-- the generator (datagen) writes to it, lab 5.1's two lanes classify its tickets, the P1s
+-- and the rest (D-089), and the dashboard (dashboard) reads from it. The .avsc copy in
 -- schemas/ is for --dry-run and the schema-vs-DDL drift test only
 -- (tests/test_schema_vs_ddl.py), never for live serialization.
 --

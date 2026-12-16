@@ -65,7 +65,7 @@ def decode_key(key: bytes | None, topic: str, key_deserializer) -> dict | None:
     """A message's Avro key as a dict of the table's primary-key columns, or None without one. A
     primitive string key is a ``service_name`` (``service_deployments``, D-048).
 
-    The one key decoder: `read_topic` and the ops wall's consumer threads both read an upsert
+    The one key decoder: `read_topic` and the dashboard's consumer threads both read an upsert
     table's keys with it."""
     if key is None:
         return None

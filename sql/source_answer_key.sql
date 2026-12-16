@@ -1,8 +1,8 @@
 -- Source table: answer_key (simulator ground truth for every use case, append-only)
 --
 -- SINGLE SOURCE OF TRUTH for the answer_key schema. `uv run create-statements` creates this
--- table; the generator (opsgen)
--- writes to it, and the progress statement, the dashboard (ops-wall) and `uv run evaluate`
+-- table; the generator (datagen)
+-- writes to it, and the progress statement, the dashboard (dashboard) and `uv run evaluate`
 -- read from it. The .avsc copy in schemas/ is for --dry-run and the schema-vs-DDL drift test
 -- only (tests/test_schema_vs_ddl.py), never for live serialization.
 --
@@ -21,7 +21,7 @@
 -- cve_scans record, so the absence is reliable within a second.
 --
 -- Two records per incident, tied by trace_id: one when degradation starts (ended_at NULL) and
--- one when it ends (ended_at set), so the wall can still draw an incident that a correct
+-- one when it ends (ended_at set), so the dashboard can still draw an incident that a correct
 -- answer ended early (D-065). deadline is fixed when the incident starts, from the engine's
 -- cap, and does not move when an agent ends it early. Tickets and findings get one record each.
 --

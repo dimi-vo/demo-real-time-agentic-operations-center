@@ -180,9 +180,9 @@ def test_epoch_seconds_formats():
 
 def _gen_records(incident_id="INC0001", start=T0, duration=40):
     """The two answer_key records the generator writes for one BAD_DEPLOY (D-076)."""
-    from opsgen.engine import BAD_DEPLOY
-    from opsgen.engine import Incident as GenIncident
-    from opsgen.groundtruth import end_record, start_record
+    from datagen.engine import BAD_DEPLOY
+    from datagen.engine import Incident as GenIncident
+    from datagen.groundtruth import end_record, start_record
 
     gen = GenIncident(
         incident_id=incident_id, type=BAD_DEPLOY, service_name="web-gateway",
@@ -208,7 +208,7 @@ def test_opposite_signal_in_the_end_window_is_an_echo_not_wrong_direction():
 
 
 def test_fractional_ended_at_takes_effect_at_the_next_tick():
-    # logged ended_at = started + 49.5 s; ops-sim ends it at the 50 s tick
+    # logged ended_at = started + 49.5 s; data-gen ends it at the 50 s tick
     inc = _inc("checkout", 40, 2, 49.5)
     assert inc.effective_end == inc.started_at + 50
     inc2 = _inc("checkout", 40, 2, 50.0)
@@ -227,7 +227,7 @@ def test_rollback_window_found_with_a_fractional_ended_at():
 
 
 def test_signals_next_to_a_data_gap_are_restart_artifacts():
-    # windows 0-99, gap (ops-sim stopped) for 100-104, then 105-199
+    # windows 0-99, gap (data-gen stopped) for 100-104, then 105-199
     rows = _series("checkout", 100, {99: {"trf": "LOW"}}) + [
         _row("checkout", k, trf="LOW" if k in (105, 110) else "NORMAL") for k in range(105, 200)
     ]
@@ -253,11 +253,11 @@ def test_rescale_confidence_widens_symmetric_bounds():
 def test_only_the_web_gateway_and_payments_records_of_the_answer_key_are_incidents():
     """D-076: answer_key holds every use case's truth. A ServiceNow ticket's id shares the INC
     prefix with an incident's, so the service tells them apart, not the id. Records written the
-    way ops-sim writes them; a ticket or finding record never has an ended_at, but even one with
+    way data-gen writes them; a ticket or finding record never has an ended_at, but even one with
     an ended_at is no incident."""
-    from opsgen.findings import SERVICE as FINDING_SERVICE
-    from opsgen.groundtruth import answer_key_record
-    from opsgen.tickets import SERVICE as TICKET_SERVICE
+    from datagen.findings import SERVICE as FINDING_SERVICE
+    from datagen.groundtruth import answer_key_record
+    from datagen.tickets import SERVICE as TICKET_SERVICE
 
     start, end = _gen_records("INC0041872")
     ms = int(T0 * 1000)

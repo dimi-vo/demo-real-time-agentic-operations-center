@@ -2,21 +2,21 @@
 
 It sends the workshop's statements, read straight from sql/, to one environment the platform team
 built: by default the 15 every environment gets (the six source tables, the four decision tables,
-progress, the model, the progress INSERT and the setup check's two), and with `--labs` the demo
-stack's 43 (also the eight intermediate tables and the labs' twenty statements, lab 6.2's
-connection pointed at the demo root's patch_agent_url). It also turns the Real-Time Context Engine on for
-code_security_decisions, right after that table. The environment, the cluster, the pools and the
-role bindings are Terraform's.
+progress, the model, the progress INSERT and the setup check's two), and with `--with-solution` the
+demo stack's 43: also the solution, the eight intermediate tables and the labs' twenty statements,
+lab 6.2's connection pointed at the demo root's patch_agent_url (D-129). It also turns the
+Real-Time Context Engine on for code_security_decisions, right after that table. The environment,
+the cluster, the pools and the role bindings are Terraform's.
 
 - The key is the platform team's Global key: confluent_cloud_api_key and _secret in the
   Terraform root's tfvars file (`--tfvars`), else CONFLUENT_CLOUD_API_KEY and
   CONFLUENT_CLOUD_API_SECRET. The same file's environment_name stands in for `--environment`
-  when it isn't given, so the demo is `--tfvars terraform/demo/terraform.tfvars --labs`. The
+  when it isn't given, so the demo is `--tfvars terraform/demo/terraform.tfvars --with-solution`. The
   statements run as the key's owner, on the platform pool, in the environment's catalog and the
   cluster's database.
-- Lab 6.2's endpoint comes from Terraform only: with `--labs`, the root `--tfvars` belongs to must
+- Lab 6.2's endpoint comes from Terraform only: with `--with-solution`, the root `--tfvars` belongs to must
   declare `variable "patch_agent_url"` and the file must set it. If the URL has left Terraform,
-  `--labs` doesn't run; there is no flag to pass it another way.
+  `--with-solution` doesn't run; there is no flag to pass it another way.
 - Each statement has a fixed name, `platform-` and its path under sql/ (sql/source_answer_key.sql
   is platform-source-answer-key), and every run finds it by that name: the live statements are the
   only state. One already RUNNING or COMPLETED with the same SQL is skipped; a FAILED or STOPPED
@@ -61,12 +61,12 @@ _DECLARES_PATCH_AGENT_URL = re.compile(r'^variable\s+"patch_agent_url"\s*\{', re
 _TFVARS_STRING = re.compile(r'^\s*([A-Za-z_]\w*)\s*=\s*"([^"]*)"', re.MULTILINE)
 DEFAULT_MODEL = "anthropic.claude-haiku-4-5"
 
-PLATFORM, INTERMEDIATE, LAB = "platform", "intermediate", "lab"
+PLATFORM, INTERMEDIATE, SOLUTION = "platform", "intermediate", "solution"
 
 # Every statement, in the order they are sent. The source tables, the output tables in the order
 # the labs fill them, progress, the model, the progress INSERT, the setup check's table and
-# INSERT, then the labs' statements in lab order. "platform" is always sent, "intermediate" and
-# "lab" only with --labs.
+# INSERT, then the labs' statements in lab order. "platform" is always sent; "intermediate" and
+# "solution", the solution, only with --with-solution.
 STATEMENTS: tuple[tuple[str, str], ...] = (
     ("source_service_metrics.sql", PLATFORM),
     ("source_service_deployments.sql", PLATFORM),
@@ -91,26 +91,26 @@ STATEMENTS: tuple[tuple[str, str], ...] = (
     ("insert_progress.sql", PLATFORM),
     ("hackathon_ready.sql", PLATFORM),
     ("insert_hackathon_ready.sql", PLATFORM),
-    ("web-gateway/02_insert_service_error_rate.sql", LAB),
-    ("payments/02_insert_service_health.sql", LAB),
-    ("web-gateway/04_insert_web_gateway_log_windows.sql", LAB),
-    ("web-gateway/05_create_agent_release_agent.sql", LAB),
-    ("payments/03_create_agent_health_agent.sql", LAB),
-    ("web-gateway/07_insert_web_gateway_decisions.sql", LAB),
-    ("payments/05_insert_payments_decisions.sql", LAB),
-    ("checkout/02_create_agent_p1_ticket_classifier.sql", LAB),
-    ("checkout/03_create_agent_non_p1_ticket_classifier.sql", LAB),
-    ("checkout/04_insert_ticket_verdicts_p1.sql", LAB),
-    ("checkout/05_insert_ticket_verdicts_non_p1.sql", LAB),
-    ("checkout/08_insert_ticket_triage_and_backlog.sql", LAB),
-    ("checkout/09_create_agent_ticket_responder.sql", LAB),
-    ("checkout/11_insert_checkout_decisions.sql", LAB),
-    ("code-security/02_insert_cve_findings.sql", LAB),
-    ("code-security/04_insert_critical_cves.sql", LAB),
-    ("code-security/05_create_connection_patch_agent_connection.sql", LAB),
-    ("code-security/06_create_tool_patch_agent_tool.sql", LAB),
-    ("code-security/07_create_agent_security_agent.sql", LAB),
-    ("code-security/09_insert_code_security_decisions.sql", LAB),
+    ("web-gateway/02_insert_service_error_rate.sql", SOLUTION),
+    ("payments/02_insert_service_health.sql", SOLUTION),
+    ("web-gateway/04_insert_web_gateway_log_windows.sql", SOLUTION),
+    ("web-gateway/05_create_agent_release_agent.sql", SOLUTION),
+    ("payments/03_create_agent_health_agent.sql", SOLUTION),
+    ("web-gateway/07_insert_web_gateway_decisions.sql", SOLUTION),
+    ("payments/05_insert_payments_decisions.sql", SOLUTION),
+    ("checkout/02_create_agent_p1_ticket_classifier.sql", SOLUTION),
+    ("checkout/03_create_agent_non_p1_ticket_classifier.sql", SOLUTION),
+    ("checkout/04_insert_ticket_verdicts_p1.sql", SOLUTION),
+    ("checkout/05_insert_ticket_verdicts_non_p1.sql", SOLUTION),
+    ("checkout/08_insert_ticket_triage_and_backlog.sql", SOLUTION),
+    ("checkout/09_create_agent_ticket_responder.sql", SOLUTION),
+    ("checkout/11_insert_checkout_decisions.sql", SOLUTION),
+    ("code-security/02_insert_cve_findings.sql", SOLUTION),
+    ("code-security/04_insert_critical_cves.sql", SOLUTION),
+    ("code-security/05_create_connection_patch_agent_connection.sql", SOLUTION),
+    ("code-security/06_create_tool_patch_agent_tool.sql", SOLUTION),
+    ("code-security/07_create_agent_security_agent.sql", SOLUTION),
+    ("code-security/09_insert_code_security_decisions.sql", SOLUTION),
 )
 
 MODEL_FILE = "create_model_llm_textgen.sql"
@@ -181,14 +181,14 @@ class Settings:
     key: str
     secret: str
     environment: str
-    patch_agent_url: str | None  # only with --labs, and only from Terraform
+    patch_agent_url: str | None  # only with --with-solution, and only from Terraform
     from_tfvars: tuple[str, ...]  # what the tfvars file gave, for the first line printed
 
 
 def settings(args: argparse.Namespace, environ: dict[str, str]) -> Settings:
     """The key, the environment and lab 6.2's endpoint. The key from the tfvars file, else the
     two environment variables; the environment from --environment, else the tfvars file; the
-    endpoint, with --labs, from Terraform alone (`terraform_patch_agent_url`)."""
+    endpoint, with --with-solution, from Terraform alone (`terraform_patch_agent_url`)."""
     tfvars = read_tfvars(args.tfvars) if args.tfvars is not None else {}
     used: list[str] = []
     if args.tfvars is not None:
@@ -211,7 +211,7 @@ def settings(args: argparse.Namespace, environ: dict[str, str]) -> Settings:
             raise SystemExit(f"Pass --environment, or --tfvars with an {TFVARS_ENVIRONMENT} line.")
         used.append(TFVARS_ENVIRONMENT)
     url = None
-    if args.labs:
+    if args.with_solution:
         url = terraform_patch_agent_url(args.tfvars, tfvars)
         used.append(TFVARS_PATCH_AGENT_URL)
     return Settings(key, secret, environment, url, tuple(used))
@@ -220,19 +220,19 @@ def settings(args: argparse.Namespace, environ: dict[str, str]) -> Settings:
 def terraform_patch_agent_url(path: Path | None, tfvars: dict[str, str]) -> str:
     """Lab 6.2's endpoint as Terraform holds it: the tfvars file's patch_agent_url, in a root that
     declares the variable. Anything else stops the run: the URL has left Terraform (or was never
-    given), and --labs doesn't run without it."""
+    given), and --with-solution doesn't run without it."""
     if path is None:
         raise SystemExit(
-            "--labs takes lab 6.2's endpoint from Terraform: pass --tfvars terraform/demo/terraform.tfvars."
+            "--with-solution takes lab 6.2's endpoint from Terraform: pass --tfvars terraform/demo/terraform.tfvars."
         )
     root = path.parent
     if not any(_DECLARES_PATCH_AGENT_URL.search(tf.read_text()) for tf in sorted(root.glob("*.tf"))):
         raise SystemExit(
             f'{root} declares no variable "patch_agent_url": lab 6.2\'s endpoint has left Terraform, '
-            "so --labs won't run."
+            "so --with-solution won't run."
         )
     if TFVARS_PATCH_AGENT_URL not in tfvars:
-        raise SystemExit(f'{path} has no {TFVARS_PATCH_AGENT_URL} = "..." line, so --labs won\'t run.')
+        raise SystemExit(f'{path} has no {TFVARS_PATCH_AGENT_URL} = "..." line, so --with-solution won\'t run.')
     return tfvars[TFVARS_PATCH_AGENT_URL]
 
 
@@ -241,9 +241,9 @@ def statement_name(path: str) -> str:
     return "platform-" + re.sub(r"[/_]", "-", path.removesuffix(".sql"))
 
 
-def selected(labs: bool) -> list[Entry]:
+def selected(with_solution: bool) -> list[Entry]:
     """The statements a run sends, in order."""
-    return [Entry(path, kind) for path, kind in STATEMENTS if labs or kind == PLATFORM]
+    return [Entry(path, kind) for path, kind in STATEMENTS if with_solution or kind == PLATFORM]
 
 
 def strip_comments(sql: str) -> str:
@@ -642,7 +642,7 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
             "Create the platform's Flink statements from sql/ in one environment, and turn RTCE on for "
             "code_security_decisions. Uses the Global key in --tfvars, else in CONFLUENT_CLOUD_API_KEY and "
             "CONFLUENT_CLOUD_API_SECRET; --tfvars also gives the environment unless it is passed, and with "
-            "--labs lab 6.2's endpoint, which only Terraform can give. Safe to run again: unchanged "
+            "--with-solution lab 6.2's endpoint, which only Terraform can give. Safe to run again: unchanged "
             "statements are skipped, failed or changed ones recreated, and a failed or changed agent, tool "
             "or connection rebuilt with what uses it."
         )
@@ -653,9 +653,9 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
         help="The environment's ID or exact name. Default: environment_name in --tfvars.",
     )
     parser.add_argument(
-        "--labs",
+        "--with-solution",
         action="store_true",
-        help="Also the eight intermediate tables and the labs' twenty statements (the demo stack). "
+        help="Also the solution: the eight intermediate tables and the labs' twenty statements (the demo). "
         "Needs --tfvars of a root that declares patch_agent_url and sets it: lab 6.2's endpoint.",
     )
     parser.add_argument(
@@ -669,7 +669,7 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
         metavar="PATH",
         help="A Terraform root's tfvars file, e.g. terraform/demo/terraform.tfvars: the key from its "
         "confluent_cloud_api_key and _secret, environment_name unless --environment is given, and with "
-        "--labs patch_agent_url. Without it, CONFLUENT_CLOUD_API_KEY and CONFLUENT_CLOUD_API_SECRET.",
+        "--with-solution patch_agent_url. Without it, CONFLUENT_CLOUD_API_KEY and CONFLUENT_CLOUD_API_SECRET.",
     )
     parser.add_argument("--dry-run", action="store_true", help="Print what each statement would get; change nothing.")
     return parser.parse_args(argv)
@@ -681,7 +681,7 @@ def main(argv: list[str] | None = None) -> None:
     key, secret = given.key, given.secret
     if given.from_tfvars:
         print(f"From {args.tfvars}: {', '.join(given.from_tfvars)}.")
-    entries = selected(args.labs)
+    entries = selected(args.with_solution)
     sql_dir = get_project_root() / "sql"
     sqls = {e.path: prepare(sql_dir, e.path, args.model, given.patch_agent_url) for e in entries}
 
@@ -697,7 +697,7 @@ def main(argv: list[str] | None = None) -> None:
         key=key,
         secret=secret,
     )
-    what = "with the labs" if args.labs else "the platform's"
+    what = "with the solution" if args.with_solution else "the platform's"
     print(f"{env.name} ({env.id}): {len(entries)} statements, {what}, on pool {resources.compute_pool_id}\n")
     if args.dry_run:
         try:

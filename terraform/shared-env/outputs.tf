@@ -34,12 +34,12 @@ output "workshop" {
 }
 
 # The platform team's check once `uv run create-statements` has run: one Console link to the
-# service_metrics topic's schema. The topic is empty until the presenter runs `uv run ops-sim`, but the registered
+# service_metrics topic's schema. The topic is empty until the presenter runs `uv run data-gen`, but the registered
 # schema proves the CREATE TABLE ran. Print it with `terraform output -raw validation`.
 output "validation" {
   description = "A Console link to the shared cluster's service_metrics topic schema"
   value = format(
-    "Once `uv run create-statements` has run, check in the Console that the environment has the twelve tables, the model and the running progress INSERT (the registered schema proves the CREATE TABLE ran; the topics stay empty until the presenter runs ops-sim):\n\n   %s/clusters/%s/topics/service_metrics/message-viewer?tab=schema\n",
+    "Once `uv run create-statements` has run, check in the Console that the environment has the twelve tables, the model and the running progress INSERT (the registered schema proves the CREATE TABLE ran; the topics stay empty until the presenter runs data-gen):\n\n   %s/clusters/%s/topics/service_metrics/message-viewer?tab=schema\n",
     local.environment_url,
     module.workshop_stack.cluster_id,
   )

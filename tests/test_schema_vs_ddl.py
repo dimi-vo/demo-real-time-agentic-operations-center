@@ -248,7 +248,7 @@ def test_each_decisions_table_is_keyed_by_its_leading_columns(table):
     sql = _sql(f"*_create_table_{table}.sql")
     assert _primary_key(sql) == DECISION_KEYS[table]
     assert list(_ddl_columns(sql))[: len(DECISION_KEYS[table])] == DECISION_KEYS[table]
-    # Delete cleanup stays, as on service_deployments: reset-all empties every topic with
+    # Delete cleanup stays, as on service_deployments: reset --all empties every topic with
     # delete-records, which Kafka rejects on a compact-only topic.
     assert "'kafka.cleanup-policy' = 'delete'" in sql and "compact'" not in sql
 
@@ -320,7 +320,7 @@ def test_p1_tickets_is_gone():
 def test_the_ticket_output_tables_take_support_tickets_options(table):
     # The same WITH options, bucket and 1 ms watermark as support_tickets: append-only and
     # read-uncommitted, so neither the router nor the responder waits about a minute for a commit
-    # (D-063), and neither does the wall for a verdict or a ticket decision (D-073). checkout_decisions
+    # (D-063), and neither does the dashboard for a verdict or a ticket decision (D-073). checkout_decisions
     # adds its key (D-076), and nothing else.
     def tail(name):
         sql = _sql(name)

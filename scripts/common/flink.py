@@ -1,7 +1,7 @@
 """A thin Flink SQL statement API over the Confluent Cloud REST endpoint.
 
 Used to: check the tables and the model exist at deploy time (`SHOW TABLES`,
-`SHOW MODELS`), delete statements and drop the agents in `reset` and `reset-all`, and create the
+`SHOW MODELS`), delete statements and drop the agents in `reset --all`, and create the
 platform's statements by name in `create-statements` (D-121), which alone uses the retrying calls.
 """
 

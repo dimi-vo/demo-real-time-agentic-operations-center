@@ -13,18 +13,18 @@ the source of truth for `docs/data-flow.html`, the drawing, which
 | Purple dashed box, `external agent · A2A` tag | An agent outside Confluent Cloud, called over A2A |
 | Purple dashed container, `LangGraph` tab, solid purple boxes inside | With **LangGraph** pressed: the patch agent's LangGraph deployment, a graph of agents (D-114) |
 | Purple dashed edge | The Real-Time Context Engine: the LangGraph deployment reads a topic over MCP |
-| Grey outlined box, `app` tag | A process outside Confluent Cloud: ops-sim, the ops wall, `evaluate` |
+| Grey outlined box, `app` tag | A process outside Confluent Cloud: data-gen, the dashboard, `evaluate` |
 | ○ outline circle with a glyph | One operation of a Flink statement that computes (D-118): ⋈ with a clock a temporal join, ⋈ a join, three boxes a tumbling window, Σ an aggregation, a spike a detection (a threshold or ARIMA); its caption gives the specifics |
 | ◇ outline diamond, maybe with a glyph | One operation that keeps some rows: plain a filter, 1 a dedup (the first of each key), a fork a route (one topic into two by a column, out of its top and bottom corners, with what goes each way captioned on its right) |
 | Coloured dashed outline | A use case; it wraps everything that belongs to it, and two outlines overlap where a topic belongs to both |
 | Faint solid outline, label on its edge | A group that is not a use case: the ground truth, and the score |
 | Faint solid frame | Confluent Cloud: everything inside it runs there |
 
-The drawing follows the wall's theme, dark or light (D-101, D-106). A row of buttons under its
+The drawing follows the dashboard's theme, dark or light (D-101, D-106). A row of buttons under its
 subtitle, **Focus: All · web-gateway · payments · checkout · Code security incidents**, picks the
 use cases shown: each use case's button toggles it, several at once, and what belongs to none of
 the picked ones is hidden (D-115). With none picked, or after **All**, every use case shows.
-ops-sim, the ground truth, the score and the ops wall belong to every use case, so they stay.
+data-gen, the ground truth, the score and the dashboard belong to every use case, so they stay.
 
 A button after the focus row, **Patch agent: LangGraph**, opens the patch agent into its LangGraph
 deployment (D-114): the patch agent as the supervisor, the one the security agent still calls over
@@ -40,32 +40,32 @@ edges, give way to one box, **Your pipeline · Flink statements and Streaming Ag
 topic's arrow runs into the box's left side, and an arrow out of its right side into each use
 case's decisions table, in their rows; the A2A edge leaves the box's bottom. The use cases keep
 their outlines, under the box, but lose their subtitles, which name the approach ("ARIMA anomaly
-detection"). ops-sim, the loop, the ground truth, the score, the ops wall, the patch agent and the
+detection"). data-gen, the loop, the ground truth, the score, the dashboard, the patch agent and the
 LangGraph view stay as they are, and the focus works as before. The legend swaps agent and the
 two Flink shapes for the box and "Flink statement", the progress statement. A second click, or
 **P**, shows the solution again; **P** toggles it either way, on the diagram's own page and over the
-wall.
+dashboard.
 
-The ops wall reads every topic but `web_gateway_logs`, `web_gateway_log_windows`, `cve_findings`, `ticket_triage` and `ticket_backlog`, so it has no edges. `evaluate` scores the agents' outputs against
+The dashboard reads every topic but `web_gateway_logs`, `web_gateway_log_windows`, `cve_findings`, `ticket_triage` and `ticket_backlog`, so it has no edges. `evaluate` scores the agents' outputs against
 `answer_key`.
 
 ## Simple version
 
 `docs/data-flow-simple.html` (`.scratch/data-flow/build_simple.py`, D-119) draws the three use cases
 without payments, each a row of four unnamed nodes: an **input** topic, **Flink**, **Streaming
-Agents**, a **decisions** topic. No topic or agent is named. No score, no buttons; ops-sim, the
-answer key, the ops wall, the external agent over A2A and the web-gateway loop are drawn as in the
+Agents**, a **decisions** topic. No topic or agent is named. No score, no buttons; data-gen, the
+answer key, the dashboard, the external agent over A2A and the web-gateway loop are drawn as in the
 full diagram.
 
 ## Outside Confluent Cloud
 
-- **ops-sim** writes the five inputs (`service_metrics`, `service_deployments`,
+- **data-gen** writes the five inputs (`service_metrics`, `service_deployments`,
   `web_gateway_logs`, `support_tickets`, `cve_scans`) and `answer_key`, the one answer key for every use case
   (D-076). It reads `web_gateway_decisions` and `payments_decisions`: a correct decision
   resolves its incident. That loop is the self-healing.
 - **patch agent** (`uv run patch-agent`, on the participant's laptop) patches a CVE when the
   security agent asks, and replies with the commit.
-- **ops wall · evaluate** read `answer_key`. The wall reads every other topic too but
+- **dashboard · evaluate** read `answer_key`. The dashboard reads every other topic too but
   `web_gateway_logs`, `web_gateway_log_windows`, `cve_findings`, `ticket_triage` and
   `ticket_backlog` (its ticket verdicts come from `ticket_verdicts`), and `progress` fills its
   score table.
@@ -128,7 +128,7 @@ repeated the agent call would run it once per INSERT. This way each ticket costs
 
 Only HIGH verdicts reach the responder, whatever the ticket's priority: a filter in its INSERT.
 `checkout_decisions` is the responder's own table (D-073, D-091): each row is the ticket's time,
-id, source and subject, then the decision. ops-sim never reads it.
+id, source and subject, then the decision. data-gen never reads it.
 
 ### Code security incidents · critical CVEs
 
@@ -162,7 +162,7 @@ overlaps it before its deadline, in event time, from `web_gateway_decisions` and
 `payments_decisions` read as one through a `UNION ALL`; a ticket or a finding by its id) and
 keeps four counts per use case in `progress`: anomalies, correct, wrong action and false alarms.
 The four decision tables are upsert tables, so when `uv run reset` writes a tombstone for every
-decision, the statement takes those decisions back out of the counts by itself. The ops wall
+decision, the statement takes those decisions back out of the counts by itself. The dashboard
 reads `progress` for its score table.
 
 ## Shared topics
@@ -190,7 +190,7 @@ units are kept for the LangGraph view.
          │ ┌web-gateway─────────────────────────────────────────────────────────────────────────────────────────────────┼──────────────┼────────────┐   │
          │ │ web_gateway_logs ○ ── web_gateway_log_windows ┐ (join on window_end)                                       │              │            │   │
          │ │              ○ ── service_error_rate ─────────┴ release_agent ─────────────────────────────────────────────┼──▸ web_gateway_decisions ─┼─┐ │
-ops-sim ─┤ │ service_deployments ┄┄ (band shared by web-gateway and payments)                                           │                           │ │ │
+data-gen ─┤ │ service_deployments ┄┄ (band shared by web-gateway and payments)                                           │                           │ │ │
          │ │ service_metrics                                                                                            └──────┐                    │ │ │
          │ └payments──────○ ── service_health ── health_agent ─────────────────────────────────────────────────────────────▸ payments_decisions ────┴─┤ │
          │                                                                                                                                            │ │
@@ -201,7 +201,7 @@ ops-sim ─┤ │ service_deployments ┄┄ (band shared by web-gateway and pa
          │                                                                                                       └───────┬────────────┴───────────────┘ │
          │  ground truth:  answer_key ─┐     ⇅ (tab down)                                 score: the 4 decision tables ▸ ○ ▸ progress                   │
          └─────────────────────────────┼─────────────────────────────────────────────────────────────────────────────────▲──────────────────────────────┘
-               ops wall · evaluate     └──── under the frame, past patch agent (external) ───────────────────────────────┘
+               dashboard · evaluate     └──── under the frame, past patch agent (external) ───────────────────────────────┘
 ```
 
 - The web-gateway and payments containers overlap in the horizontal band that holds
@@ -235,10 +235,10 @@ ops-sim ─┤ │ service_deployments ┄┄ (band shared by web-gateway and pa
 - With **LangGraph** pressed, the patch agent's box becomes the LangGraph deployment, under the
   frame from below the A2A edge: the supervisor on top, its three agents in a row under it. The code
   security container's dip widens to wrap it. The Real-Time Context Engine's edge leaves the
-  deployment's left side, runs under the ops wall (captioned there), up between the ops-sim bus and
+  deployment's left side, runs under the dashboard (captioned there), up between the data-gen bus and
   the frame, and into `web_gateway_logs` from below.
   `answer_key`'s bus runs 117 units lower, under the deployment.
-- ops wall · evaluate sits below the frame, under the ground-truth strip.
+- dashboard · evaluate sits below the frame, under the ground-truth strip.
 - The score group sits bottom right, under `checkout_decisions`: the progress statement, then
   `progress` in the decision tables' column. `code_security_decisions` comes into the statement
   from the left; `checkout_decisions` comes down out of its column, and the two section 4 tables
@@ -251,4 +251,4 @@ ops-sim ─┤ │ service_deployments ┄┄ (band shared by web-gateway and pa
   agent's purple `#C4A7FF`. Blue, green and magenta pass the dataviz palette validator as a set
   (dark surface, all pairs), although since D-073 only web-gateway and payments overlap. Cyan
   passes against magenta, its only neighbour.
-- Fonts: Geist and Geist Mono, embedded. Background `#08090B` with the wall's 24 px dot grid.
+- Fonts: Geist and Geist Mono, embedded. Background `#08090B` with the dashboard's 24 px dot grid.

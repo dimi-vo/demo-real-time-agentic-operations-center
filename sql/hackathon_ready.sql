@@ -2,9 +2,9 @@
 --
 -- SINGLE SOURCE OF TRUTH for the hackathon_ready schema. `uv run create-statements` creates
 -- this table and then runs the INSERT in sql/insert_hackathon_ready.sql, which writes its one
--- record. Both run in every environment, without --labs, after the progress INSERT.
+-- record. Both run in every environment, without --with-solution, after the progress INSERT.
 --
--- `uv run validate-setup` prints that record, and `uv run ops-wall --validate-setup` shows it
+-- `uv run validate-setup` prints that record, and `uv run dashboard --validate-setup` shows it
 -- in the browser. Reading it proves a participant's credential card, Kafka key, Schema Registry
 -- key and network path, ahead of the hackathon. Neither reader needs Flink.
 --

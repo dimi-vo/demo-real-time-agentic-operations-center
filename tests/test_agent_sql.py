@@ -64,9 +64,9 @@ from pathlib import Path
 
 import pytest
 
-from opsgen import finding_templates
-from opsgen.finding_templates import ARCHIVED, DEV_ONLY, DISMISS, DISMISS_REASONS, NOT_CALLED, PATCH, FindingTemplate
-from opsgen.ticket_templates import POOLS, TEMPLATES, Template
+from datagen import finding_templates
+from datagen.finding_templates import ARCHIVED, DEV_ONLY, DISMISS, DISMISS_REASONS, NOT_CALLED, PATCH, FindingTemplate
+from datagen.ticket_templates import POOLS, TEMPLATES, Template
 from scripts.evaluation.decisions import ACTIONS as METRIC_ACTIONS
 from scripts.evaluation.decisions import (
     AGENT_FOR_TRIGGER,
@@ -749,7 +749,7 @@ _NOT_A_PARAPHRASE = 0.6
 
 def _assert_written_for_the_prompt(example: _TicketExample) -> None:
     """D-089: an agent never sees a live template as its example, filled in or closely reworded,
-    or ops-sim's tickets that match it would score on recall of the example."""
+    or data-gen's tickets that match it would score on recall of the example."""
     assert example.template is None, example.subject
     for t in TEMPLATES:
         assert _similarity(example.subject, t.subject) < _NOT_A_PARAPHRASE, (example.subject, t.subject)
@@ -815,7 +815,7 @@ def test_the_understated_example_is_high_whatever_its_wording_and_its_priority()
 def test_each_classifier_insert_writes_its_lanes_verdicts_to_ticket_verdicts(name):
     """D-089 decisions 3 and 5: one statement, reading support_tickets with its lane's priority
     filter, its only WHERE, below the LATERAL join; every verdict is written, LOW ones included,
-    so the router, the wall and `evaluate` see each one. The earliest offset and the filter below
+    so the router, the dashboard and `evaluate` see each one. The earliest offset and the filter below
     the join are checked with the other INSERTs."""
     sql = read(name)
     body = sql[sql.index("INSERT INTO") :]
@@ -1558,7 +1558,7 @@ def test_table_is_an_upsert_table_keyed_by_window_and_readable_before_commit(met
 
 
 def test_table_is_created_by_the_platform_team_and_can_be_emptied(metric_table):
-    """D-050: Terraform runs this DDL, so it must be re-runnable; `reset-all` empties the topic
+    """D-050: Terraform runs this DDL, so it must be re-runnable; `reset --all` empties the topic
     with delete-records, which needs delete cleanup (D-076: `reset` tombstones its keys)."""
     name, table_sql = metric_table
     assert f"CREATE TABLE IF NOT EXISTS `{METRIC_TABLES[name]}`" in table_sql
@@ -1651,7 +1651,7 @@ def test_the_ticket_table_declares_the_columns_in_order(ticket_table_sql):
 
 
 def test_the_ticket_table_is_created_by_the_platform_team_and_can_be_emptied(ticket_table_sql):
-    """D-050: Terraform runs this DDL too, so it must be re-runnable; `reset-all` empties the
+    """D-050: Terraform runs this DDL too, so it must be re-runnable; `reset --all` empties the
     topic with delete-records, which needs delete cleanup. D-076: an upsert table keyed by the
     ticket's event_time and id, which `reset` tombstones."""
     assert "CREATE TABLE IF NOT EXISTS `checkout_decisions`" in ticket_table_sql

@@ -1,10 +1,10 @@
-"""The progress INSERT (D-076) must keep the contract it shares with its table, with what ops-sim
+"""The progress INSERT (D-076) must keep the contract it shares with its table, with what data-gen
 writes to answer_key and with the four decision tables.
 
 The platform team's Terraform runs sql/insert_progress.sql in every environment, into the table
 of sql/sink_progress.sql. Flink SQL can't run offline, so these tests read the two files: the
 INSERT writes the table's columns in order, each count the sum of its own column; its service
-names are the ones ops-sim writes; the anomalies are counted once, by their first record; the two
+names are the ones data-gen writes; the anomalies are counted once, by their first record; the two
 metric services' tables are read as one, through one UNION ALL (D-091); an incident takes its
 earliest overlapping window, on the labs' 10-second windows, and a ticket or
 a finding its own id's decision; each false-alarm list is what its decision table can hold that
@@ -21,10 +21,10 @@ from pathlib import Path
 
 import pytest
 
-from opsgen import engine, findings, tickets
-from opsgen.finding_templates import DISMISS, PATCH
-from opsgen.services import metric_service_names
-from opsgen.ticket_templates import ACTIONS as TICKET_ACTIONS
+from datagen import engine, findings, tickets
+from datagen.finding_templates import DISMISS, PATCH
+from datagen.services import metric_service_names
+from datagen.ticket_templates import ACTIONS as TICKET_ACTIONS
 from scripts.evaluation.decisions import ALLOWED_ACTIONS, HEALTH_AGENT, RELEASE_AGENT
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -190,7 +190,7 @@ def test_the_table_is_an_upsert_table_keyed_by_service_name_with_int_counts():
 # --- what it reads -------------------------------------------------------------------------
 
 
-def test_the_service_names_are_the_ones_ops_sim_writes():
+def test_the_service_names_are_the_ones_data_gen_writes():
     """The four rows of progress are answer_key's four service names (D-076): web-gateway and
     payments for an incident, checkout for a ticket, code-security for a finding."""
     with_incidents = {engine.DEPLOY_CLOCK_SERVICE, *itertools.chain(*engine.CANDIDATES.values())}
@@ -534,7 +534,7 @@ def test_the_table_header_says_what_it_counts_and_what_it_does_not():
         "An upsert table, keyed by service_name",
         "'value.fields-include' = 'all' keeps service_name in the value",
         "Delete cleanup (not compaction)",
-        "The platform owns the INSERT, and `uv run reset` never touches it or this table",
+        "The platform owns the INSERT, and `uv run reset --use-case` never touches it or this table",
     ):
         assert phrase in header, phrase
 

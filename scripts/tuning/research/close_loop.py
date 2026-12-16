@@ -15,7 +15,7 @@ schedule is the same whatever the agents do.
 How it runs: the real generator through `sweep.simulate` (aligned start, D-059 data and rests),
 the AR(1) replica at `sweep.CURRENT` (or a stated confidence), scored with
 `scripts.evaluation.detection.score` (evaluate's code). The fix is modelled by `FixEngine`, an
-`opsgen.engine.Engine` subclass patched into `opsgen.simulation` per worker (opsgen itself is
+`datagen.engine.Engine` subclass patched into `datagen.simulation` per worker (datagen itself is
 untouched):
 - at an incident's start, if the scenario fixes it, `degradation_end` becomes start + fix, so
   the effect stops on the fix tick, a BAD_DEPLOY's ROLLBACK fires there, and the end event (and
@@ -46,8 +46,8 @@ from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 
-import opsgen.engine as eng
-import opsgen.simulation as sim_mod
+import datagen.engine as eng
+import datagen.simulation as sim_mod
 import scripts.evaluation.detection as det
 import scripts.tuning.sweep as sw
 

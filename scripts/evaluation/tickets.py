@@ -60,7 +60,7 @@ Pure functions over plain data, so they're unit-tested offline. The definitions 
 - **Timing.** The medians of ticket `event_time` → its `ticket_verdicts` record's Kafka
   timestamp, per lane, since that is the SLA point; and over both lanes of that → its
   `checkout_decisions` record's Kafka timestamp, the moment the responder answered, which takes
-  in the router's hop. The tables keep create-time timestamps, and the ops wall reads them the
+  in the router's hop. The tables keep create-time timestamps, and the dashboard reads them the
   same way.
 - **Acceptance.** Each classifier at least 95 %, the non-P1 lane's outages caught at least
   95 %, the responder at least 95 %, and none of each routing problem. A lane with no scored
@@ -76,7 +76,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from statistics import median
 
-from opsgen.services import TICKET_SERVICES
+from datagen.services import TICKET_SERVICES
 from scripts.common.topic_reader import KAFKA_TIMESTAMP, epoch_seconds
 from scripts.evaluation.decisions import INVALID, INVESTIGATE_UPSTREAM, ROLLBACK
 from scripts.evaluation.detection import NO_DATA, UNLOGGED_TAIL_SECONDS
@@ -153,8 +153,8 @@ def answer_keys_from_records(records: Iterable[dict]) -> list[AnswerKey]:
     """The truly HIGH tickets in a set of `answer_key` records (D-076), read from the topic or
     from a `--dump-answer-key` file: the records of the ticket service, checkout. The others
     are incidents and findings. The service tells them apart, not the id: a ServiceNow ticket id
-    shares the INC prefix with an incident id. The services come from ops-sim, which writes the
-    records, as on the ops wall."""
+    shares the INC prefix with an incident id. The services come from data-gen, which writes the
+    records, as on the dashboard."""
     return [AnswerKey.from_record(r) for r in records if r.get("service_name") in TICKET_SERVICES and r.get("trace_id")]
 
 
@@ -189,7 +189,7 @@ class TicketDecision:
     """A `checkout_decisions` row (D-073): the ticket as `ticket_triage` had it, then the
     responder's answer. Not a `DecisionRow`, whose `from_record` needs the window and the service
     a ticket decision doesn't have. The action is never null in the table; one outside the
-    responder's three, a blank included, reads as INVALID, as it does on the ops wall (D-093)."""
+    responder's three, a blank included, reads as INVALID, as it does on the dashboard (D-093)."""
 
     ticket_id: str
     event_time: float  # when the ticket was created, copied from ticket_triage

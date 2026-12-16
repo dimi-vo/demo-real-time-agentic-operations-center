@@ -537,8 +537,8 @@ def test_the_command_reads_the_input_topic_only_for_a_missing_decision(monkeypat
     assert "✅ ZD-1 · checkout" in out
 
 
-def test_topics_are_read_uncommitted_as_the_wall_reads_them(monkeypatch):
-    """Flink commits about once a minute: a committed read would lag the wall by that much (D-063)."""
+def test_topics_are_read_uncommitted_as_the_dashboard_reads_them(monkeypatch):
+    """Flink commits about once a minute: a committed read would lag the dashboard by that much (D-063)."""
     calls: list[dict] = []
 
     def fake_read_topic(card, topic, **kwargs):
@@ -568,7 +568,7 @@ def test_the_command_stops_on_a_missing_table_and_says_what_fills_an_empty_one(m
     assert "`payments_decisions` has no rows yet. Run the INSERT in sql/payments/05_insert_payments_decisions.sql" in (
         out
     )
-    assert "`answer_key` has no rows yet. Run ops-sim to fill it." in out
+    assert "`answer_key` has no rows yet. Run data-gen to fill it." in out
     assert "Nothing to show in the last 60 minutes." in out
 
 

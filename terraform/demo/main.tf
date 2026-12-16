@@ -4,14 +4,13 @@
 # binding, and in it the workshop's cluster and platform pool (../modules/workshop_stack).
 #
 # The statements come after the apply: `uv run create-statements --tfvars
-# terraform/demo/terraform.tfvars --labs` creates the platform's and the labs' 43, lab 6.2's
-# connection pointing at patch_agent_url, and code_security_decisions' RTCE topic (D-121, D-122).
-# patch_agent_url is here for the script alone: no resource uses it, and --labs won't run without
-# it.
+# terraform/demo/terraform.tfvars --with-solution` creates the platform's and the solution's 43,
+# lab 6.2's connection pointing at patch_agent_url, and code_security_decisions' RTCE topic
+# (D-121, D-122, D-129). patch_agent_url is here for the script alone: no resource uses it, and
+# --with-solution won't run without it.
 #
 # Its own root, with its own state and tfvars. The environment is named as given; the presenter
-# passes it to `uv run deploy --environment <name> --demo`, whose --demo writes a card without
-# the shared environment's guards (D-123).
+# can pass it to `uv run deploy --environment <name>`, which skips the "Which environment?" prompt.
 #
 # Run with a Global key owned by an OrganizationAdmin. It creates no service accounts and no
 # API keys: that one key is the provider credential.

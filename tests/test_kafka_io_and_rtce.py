@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from opsgen.kafka_io import key_payload
+from datagen.kafka_io import key_payload
 from scripts.setup_rtce import LIGHTNING_QUERIES, LIGHTNING_QUERY, basic_token, lightning_command
 
 
@@ -26,7 +26,7 @@ def _kafka_sink(monkeypatch):
     fake serializer returns what it was asked to encode, and against which subject."""
     from confluent_kafka.serialization import MessageField
 
-    from opsgen import kafka_io
+    from datagen import kafka_io
 
     produced, serializer_conf = [], {}
 
@@ -78,7 +78,7 @@ def test_kafka_sink_produces_tickets_and_a_high_ones_answer_key_keyed_by_raw_str
     # D-068: no key schemas. A ticket is keyed by its service name, like service_metrics; its
     # answer-key record by its trace id, the ticket id. Both value schemas are looked up, never
     # registered. D-076: a LOW ticket has no answer-key record.
-    from opsgen.tickets import NewTicket
+    from datagen.tickets import NewTicket
 
     sink, produced, serializer_conf = _kafka_sink(monkeypatch)
     high = {"event_time": 1_800_000_005_000, "ticket_id": "INC0041872", "source": "SERVICENOW",
@@ -100,7 +100,7 @@ def test_kafka_sink_produces_findings_and_a_critical_ones_answer_key_keyed_by_ra
     # D-070: no key schemas. A finding is keyed by its repository, as support_tickets is by its
     # service; its answer-key record by its trace id, the finding id. Both value schemas are
     # looked up. D-076: a finding that isn't critical has no answer-key record.
-    from opsgen.findings import NewFinding
+    from datagen.findings import NewFinding
 
     sink, produced, serializer_conf = _kafka_sink(monkeypatch)
     critical = {"event_time": 1_800_000_005_000, "finding_id": "SCAN-000007", "repository": "payments",
@@ -123,7 +123,7 @@ def test_kafka_sink_produces_findings_and_a_critical_ones_answer_key_keyed_by_ra
 def test_kafka_sink_says_on_stderr_when_a_record_is_not_delivered(monkeypatch, capsys):
     # D-110: a refused or timed-out record used to vanish without a word. The producer's
     # delivery callback reports a failure and stays quiet on success.
-    from opsgen import kafka_io
+    from datagen import kafka_io
 
     sink, _, _ = _kafka_sink(monkeypatch)
     callback = sink._producer.conf["on_delivery"]
@@ -132,7 +132,7 @@ def test_kafka_sink_says_on_stderr_when_a_record_is_not_delivered(monkeypatch, c
     callback(None, msg)
     assert capsys.readouterr().err == ""
     callback("Local: Message timed out", msg)
-    assert capsys.readouterr().err == "ops-sim: record not delivered to answer_key: Local: Message timed out\n"
+    assert capsys.readouterr().err == "data-gen: record not delivered to answer_key: Local: Message timed out\n"
 
 
 @pytest.mark.parametrize(("queued", "line"), [(0, ""), (3, "3 record(s) were still queued at exit")])

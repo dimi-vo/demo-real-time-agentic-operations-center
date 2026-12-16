@@ -27,7 +27,7 @@ Pure functions over plain data, so they're unit-tested offline. The definitions
   threshold rightly fired on something that is no incident. Blips never breach (D-082), so in
   practice each is a network fault, which has no `answer_key` record. Those in range are listed
   for information, outside the false-positive rate. payments has no such signal.
-- **Restart artifacts.** When `ops-sim` stops and restarts, the windows on either side
+- **Restart artifacts.** When `data-gen` stops and restarts, the windows on either side
   of the gap hold only part of the normal traffic, so the detectors rightly flag them.
   Signals in the last window before a gap and in the minute after it are counted as
   `restart`, outside the false-positive rate (which is about normal operation).
@@ -44,7 +44,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from itertools import pairwise
 
-from opsgen.services import METRIC_SERVICES
+from datagen.services import METRIC_SERVICES
 from scripts.common.topic_reader import epoch_seconds
 
 WINDOW_SECONDS = 10.0
@@ -58,7 +58,7 @@ RESTART_SECONDS = 60.0
 # row can't be part of one.
 UNLOGGED_TAIL_SECONDS = 100.0
 # The services whose answer_key records are incidents: the metric services, web-gateway and
-# payments (D-076). Taken from ops-sim, which writes the records, so the two can't drift apart.
+# payments (D-076). Taken from data-gen, which writes the records, so the two can't drift apart.
 # The topic's other services are checkout's tickets and code-security's findings.
 INCIDENT_SERVICES = tuple(s.name for s in METRIC_SERVICES)
 
@@ -218,7 +218,7 @@ class Incident:
 
     @property
     def effective_end(self) -> float:
-        """When the incident really ended. ops-sim acts on 1-second ticks counted from
+        """When the incident really ended. data-gen acts on 1-second ticks counted from
         `started_at`, so an `ended_at` between ticks takes effect at the next tick (logs
         written before D-028 have such fractional durations; newer ones are whole seconds)."""
         return self.started_at + math.ceil(self.ended_at - self.started_at - 1e-6)

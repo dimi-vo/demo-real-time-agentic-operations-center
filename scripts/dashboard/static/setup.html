@@ -1,0 +1,96 @@
+<!doctype html>
+<!-- The setup check (`uv run dashboard --validate-setup`, scripts/dashboard/setup_check.py): one card
+     in the dashboard's palette, its theme (D-101) and fonts, on its dotted page. "Waiting for the setup check…" until
+     hackathon_ready's record arrives, with the reason underneath while the topic is missing or the
+     keys are refused; then the record's details and its status. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Setup check — Dashboard</title>
+  <link rel="icon" type="image/svg+xml" href="/static/confluent-mark.svg" />
+  <link rel="stylesheet" href="/static/dashboard.css" />
+  <script src="/static/theme.js"></script>
+  <style>
+    body { display: grid; place-items: center; }
+    .setup {
+      width: min(680px, 100%); padding: 40px 44px;
+      background: var(--surface); border: 1px solid var(--hairline); border-radius: 12px;
+    }
+    .setup-eyebrow {
+      font-family: var(--mono); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--text-3);
+    }
+    .setup h1 { margin: 8px 0 28px; font-size: 28px; font-weight: 600; }
+    .setup-waiting { display: flex; align-items: center; gap: 12px; font-size: 18px; color: var(--text-2); }
+    .setup-lamp {
+      width: 10px; height: 10px; border-radius: 50%; background: var(--accent);
+      animation: blink 1.2s ease-in-out infinite;
+    }
+    .setup-reason {
+      margin: 18px 0 0; padding: 12px 14px; border-left: 2px solid var(--crit); background: var(--raised);
+      color: var(--text-soft); font-family: var(--mono); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere;
+    }
+    .setup-chip {
+      display: inline-block; padding: 4px 12px; border: 1px solid currentColor; border-radius: 999px;
+      font-family: var(--mono); font-size: 14px; font-weight: 600;
+    }
+    .setup-chip.ok { color: var(--green); }
+    .setup-chip.bad { color: var(--crit); }
+    .setup-details { margin: 20px 0 0; font-size: 26px; line-height: 1.35; }
+    [hidden] { display: none !important; }
+    @media (prefers-reduced-motion: reduce) { .setup-lamp { animation: none; } }
+  </style>
+</head>
+<body>
+  <main class="setup" aria-live="polite">
+    <span class="setup-eyebrow">Dashboard · Setup check</span>
+    <h1>Hackathon setup</h1>
+    <div id="waiting">
+      <div class="setup-waiting"><span class="setup-lamp" aria-hidden="true"></span><span>Waiting for the setup check…</span></div>
+      <p id="reason" class="setup-reason" hidden></p>
+    </div>
+    <div id="result" hidden>
+      <span id="status" class="setup-chip"></span>
+      <p id="details" class="setup-details"></p>
+    </div>
+  </main>
+  <script>
+    // Each push is SetupCheckState.snapshot(): {record: {status, details} or null,
+    // connectionErrors: {topic: {code, detail, ts}}}.
+    const $ = (id) => document.getElementById(id);
+
+    function showReason(text) {
+      $("reason").textContent = text;
+      $("reason").hidden = !text;
+    }
+
+    function render(snap) {
+      const record = snap.record;
+      $("waiting").hidden = Boolean(record);
+      $("result").hidden = !record;
+      if (record) {
+        $("status").textContent = record.status;
+        $("status").className = `setup-chip ${record.status === "OK" ? "ok" : "bad"}`;
+        $("details").textContent = record.details;
+      } else {
+        showReason(Object.values(snap.connectionErrors || {}).map((e) => e.detail).join("\n"));
+      }
+    }
+
+    function connect() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/ws`);
+      ws.onmessage = (e) => {
+        try { render(JSON.parse(e.data)); }
+        catch (err) { console.error("bad snapshot", err); }
+      };
+      ws.onclose = () => {
+        if ($("result").hidden) showReason("Lost the connection to the dashboard; reconnecting…");
+        setTimeout(connect, 1500);
+      };
+    }
+    connect();
+  </script>
+</body>
+</html>

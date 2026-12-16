@@ -46,7 +46,7 @@
               whose traffic is far below it.</p>
             <p>You run the on-call automation: every anomaly gets the fix that ends it, and nothing else gets a fix.
               A fix that lands while the anomaly is still live is carried out at once, and you'll see it on the ops
-              wall.</p>
+              dashboard.</p>
           </div>
         </div>
 
@@ -319,7 +319,7 @@
       <section class="sec" aria-labelledby="s-score">
         <header class="sec-head"><h3 id="s-score">How you're scored</h3></header>
         <div class="prose">
-          <p>Every anomaly counts once, by your first row whose window overlaps it. Your score shows on the ops wall
+          <p>Every anomaly counts once, by your first row whose window overlaps it. Your score shows on the dashboard
             as it changes, and in the <code>progress</code> table. <code>uv run debug-agent</code> (see the
             <a href="hints.html#debug-agent">hints page</a>) prints your rows as they're scored, each with what
             your agent was given, what it answered, and what it should have answered:</p>

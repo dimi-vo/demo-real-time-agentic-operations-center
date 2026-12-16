@@ -6,7 +6,7 @@ Both are released under the SIL Open Font License, Version 1.1: <https://openfon
 `geist.woff2` and `geist-mono.woff2` are the latin-subset WOFF2 files Google Fonts serves,
 variable fonts covering weights 400–700. They are copied unchanged from the bundle of the
 target design, `inspiration/Ops wall redesign.html` (its `__bundler/manifest` entries
-`66d41e19-…` and `1d8f4f5e-…`), so `uv run ops-wall` depends on no CDN at render time
+`66d41e19-…` and `1d8f4f5e-…`), so `uv run dashboard` depends on no CDN at render time
 (D-040, D-068). That file's opening comment, which carries both licences, follows unchanged.
 
 ```text

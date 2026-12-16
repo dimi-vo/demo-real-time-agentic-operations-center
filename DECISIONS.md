@@ -7464,3 +7464,72 @@ the object isn't, and its DROP may fail.
 **Impact.** `scripts/create_statements.py` (`lab_object`, `users`, `_drop`, `_clear_for_rebuild`,
 `decide`'s `rebuild`, `RESET_STEP` gone), `tests/test_create_statements.py`, `terraform/demo/README.md`,
 `.scratch/statements-rest-api/spec.md` (decision 11).
+
+### D-127 · DECISION · No `deploy --demo`: explicit flags instead of a shared card
+**What.** The user found `uv run deploy --demo` confusing: one deploy flag decided, through the
+card's `AIOPS_SHARED_ENV=1`, whether `ops-sim`, `reset` and `reset-all` refused (D-079, D-123).
+On 2026-12-16 they asked to drop it and have the commands take the right flags instead.
+**Choice.**
+- `deploy --demo` is gone, with the `AIOPS_SHARED_ENV` card field, `is_shared_env`, the Ready
+  block's `Shared:` line and closing lines, and the card `.md`'s "Shared environment" section. An
+  old card's field is ignored. `deploy --environment` stays.
+- `uv run reset` on its own does nothing: an argparse error says to pass `--all`, or `--use-case`,
+  `--topics` or `--prefix`. `--all` is the old `reset-all`, with `--keep-source` and `--force`; it
+  goes alone, and those two go only with it. Its local ops-sim check runs only without
+  `--keep-source`, since kept sources leave nothing to refill. The scoped resets are unchanged.
+- The old plain reset (delete the lab statements, tombstone every decision, keep the sources and
+  the progress INSERT) is gone, with its matcher (`writes_output_table`, `is_target`). The demo
+  starts over with `reset --all --keep-source`, then `create-statements --labs`.
+- `uv run reset-all` is gone: its code is `reset --all` in `scripts/reset.py`.
+- Live `ops-sim` requires `--presenter` in every environment, the demo's included, so a
+  participant can't start a second generator. `--dry-run` needs no flag.
+**Consequences.** Replaces D-123's card guard; D-079's guards are now flags. No command reads the
+environment's kind any more. `ops-wall --demo` is a separate flag and stays.
+**Impact.** `deploy.py`, `scripts/preprovisioned/provision.py`, `scripts/common/{card,credentials}.py`,
+`scripts/reset.py`, `scripts/reset_all.py` (deleted), `pyproject.toml`, `opsgen/cli.py`, comments in
+`scripts/common/{topics,flink,lab_objects}.py`, `scripts/opswall/state.py` and
+`sql/{sink,insert}_progress.sql`; the reset, deploy, card and guard tests; `terraform/demo/`
+(`outputs.tf`, `main.tf`, `terraform.tfvars.example`, test); the three READMEs.
+
+### D-128 · DECISION · `ops-sim` is `data-gen`, `ops-wall` is `dashboard`
+**What.** On 2026-12-16 the user asked to rename the two commands, and chose to rename everything
+with them: the prose and the Python packages too.
+**Choice.**
+- `uv run ops-sim` is `uv run data-gen`, and its package `opsgen/` is `datagen/` (tests in
+  `datagen/tests/`). `uv run ops-wall` is `uv run dashboard`, and `scripts/opswall/` is
+  `scripts/dashboard/`, its `opswall.{css,js}` `dashboard.{css,js}`, `OpsWallState`
+  `DashboardState`, `tests/test_opswall_*.py` `tests/test_dashboard_*.py` and
+  `tests/fixtures/opswall/` `tests/fixtures/dashboard/`.
+- In prose "the ops wall" and "the wall" are "the dashboard"; "wall-clock" stays. The page's CSS
+  class `.wall` is `.dashboard`, and the localStorage keys are `dashboard.theme` and
+  `dashboard.textSize`, so a browser's saved theme and text size start over. The Kafka consumer
+  groups' prefixes and the loggers follow (`data-gen-decisions-…`, `dashboard.server`).
+- `reset --all` looks for a running `data-gen` (`datagen`, `datagen.cli`).
+- History is left as it was: earlier decisions here, `PLAN.md`, `checkpoints/` and `.scratch/`,
+  apart from the `.scratch` builders of `docs/data-flow*.html` and `docs/insert-progress.html`.
+  `inspiration/Ops wall redesign.html` and the `opswall-redesign` issues keep their names.
+**Consequences.** The flags are unchanged: `data-gen --presenter` (D-127), `dashboard --demo`,
+`dashboard --validate-setup`. The comments of ten platform SQL files changed (the six sources,
+`hackathon_ready`'s two and `progress`'s two), so the next `create-statements` recreates those
+statements; `CREATE TABLE IF NOT EXISTS` leaves the tables as they are.
+**Impact.** Every tracked file outside the history that named either command, both packages,
+`pyproject.toml` (entry points, wheel packages, sdist, testpaths), `site/`, `docs/`, the
+READMEs, `terraform/shared-env/outputs.tf`, `all-sql-statements.txt`.
+
+### D-129 · DECISION · `create-statements --labs` is `--with-solution`
+**What.** On 2026-12-16 the user found `--labs` unclear: it doesn't say that the run also creates
+the solution, the statements the attendees write in the labs.
+**Choice.** The flag is `--with-solution`, with no `--labs` alias. It still adds the eight
+intermediate tables and the labs' twenty statements to the platform's fifteen, and still needs
+`--tfvars` of a root that declares `patch_agent_url`. In text that means what the flag adds, "the
+labs' statements" is "the solution", as in the data-flow diagram's presentation view (D-116);
+"lab 6.2" and "lab objects" keep meaning the exercises. In code, `args.labs` is
+`args.with_solution`, `selected(labs)` `selected(with_solution)` and the statement kind `LAB`
+(`"lab"`) `SOLUTION` (`"solution"`).
+**Consequences.** The demo output prints the command with `--with-solution`. Two platform SQL
+files' comments changed (`hackathon_ready.sql`, `sink_progress.sql`), so the next
+`create-statements` recreates those statements.
+**Impact.** `scripts/create_statements.py`, `tests/test_create_statements.py`, comments in
+`scripts/reset.py` and `tests/test_reset_all.py`; `terraform/demo/` (`outputs.tf`, `main.tf`,
+`variables.tf`, `terraform.tfvars.example`, its test), `terraform/modules/workshop_stack/main.tf`;
+the three READMEs.

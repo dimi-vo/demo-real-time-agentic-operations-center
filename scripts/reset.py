@@ -1,87 +1,63 @@
-"""`uv run reset` — start your work over while ops-sim keeps producing (D-071).
+"""`uv run reset` — start work over (D-071, D-127). On its own it does nothing: pass `--all`,
+or one or more of `--use-case`, `--topics` and `--prefix`.
 
-For iterating on your detection, your filters and your agents: change the SQL, reset, run it
-again, and the whole retained history flows through the new version.
+`--all` is the full wipe, the presenter's. It:
 
-A plain `uv run reset` starts the reference labs over, every use case at once. It:
+1. refuses while a local `uv run data-gen` is producing, since emptying the sources would only
+   refill them (`--force` overrides; with `--keep-source` there is nothing to refill, so no check);
+2. deletes every running Flink statement, the platform's progress INSERT among them (D-076), and
+   every statement, in any phase, that names a lab agent, the tool or the connection outside a
+   comment (`uses_lab_object`), and waits until they are gone. Their COMPLETED CREATEs would
+   otherwise outlive the objects step 3 drops, and `create-statements --with-solution` skips a statement
+   whose SQL it already finds, so the objects would never come back (D-124);
+3. drops the six agents, then lab 6.2's `patch_agent_tool`, then `patch_agent_connection`, since
+   each uses the next (D-070). `CREATE AGENT`, `TOOL` and `CONNECTION` have no `IF NOT EXISTS`;
+4. empties the six source topics, the twelve lab output topics and `progress`, all with
+   delete-records. The tables are the platform team's (D-050), so they stay. Only demo/ creates
+   the intermediate ones (D-090), so one that is missing is skipped without a word;
+5. deletes the generator's persisted state: the ground truth lives in `answer_key` (D-076).
 
-1. deletes every statement, in any phase, that writes one of the twelve lab output tables
-   (`INSERT INTO service_error_rate`, web-gateway's `web_gateway_log_windows` (D-102),
-   `service_health`, section 4's `web_gateway_decisions` and
-   `payments_decisions`, section 5's `ticket_verdicts`, `ticket_triage`, `ticket_backlog` and
-   `checkout_decisions`, section 6's `cve_findings`, `critical_cves` and
-   `code_security_decisions`, also from inside a statement set, as lab 5.2's router writes two
-   of them) or names one of the six agents, lab 6.2's `patch_agent_tool` or
-   `patch_agent_connection` outside a comment (an `AI_RUN_AGENT` SELECT, or the CREATE that made
-   the object). It prints each one's SQL first, the way back if the workspace cell is gone, then
-   waits until they are gone. If one stays, it drops nothing, deletes no record and exits
-   nonzero, because a running INSERT would write into an emptied topic again, or write a
-   decision again after its tombstone;
-2. drops the six agents, then the tool, then the connection, since each uses the next
-   (D-070). `CREATE AGENT`, `CREATE TOOL` and `CREATE CONNECTION` have no `IF NOT EXISTS`, so
-   labs 4.2, 5.1, 5.3, 6.2 and 6.3 could not run again otherwise, changed or not;
-3. writes a tombstone for every decision in `web_gateway_decisions`, `payments_decisions`,
-   `checkout_decisions` and `code_security_decisions` (D-076). They are upsert tables keyed by
-   their leading columns, and Flink reads a tombstone as a DELETE of its key, so every statement
-   downstream of them, the platform's running score in `progress` among them, takes those
-   decisions back out. Emptying the topics would not: a running statement that has already read
-   a record never hears that it is gone. The topics are read uncommitted, since a statement just
-   deleted can leave a transaction open;
-4. empties the other eight output topics, the intermediate ones, with delete-records. The tables
-   are the platform team's (D-050), so they stay. Only demo/ creates them (D-090), so one that is
-   missing is skipped without a word.
+`--keep-source` skips the source topics in step 4 and keeps the state file in step 5: the kept
+topics hold the incidents, versions, tickets and findings it counts past (D-046, D-067, D-068,
+D-070). Nothing is rebuilt: `uv run create-statements` starts the progress INSERT again.
 
-It never touches the five source topics ops-sim writes to, ops-sim itself, or the generator's
-persisted state: they keep filling throughout the workshop. Nor does it touch the platform's
-progress INSERT or the `progress` table it writes (D-076): that INSERT writes no lab output
-table and names no lab object, so neither matcher picks it, and it retracts the tombstoned
-decisions by itself. Every lab INSERT reads its source
-from the earliest offset (D-071), so the INSERTs run again replay up to 24 h of history into
-the emptied topics with no duplicates, and write each replayed decision under the key its
-tombstone deleted; the agents call the model for every replayed row.
-Statements are matched on their SQL text: comments, backticks, catalog and database prefixes
-and letter case are ignored. A statement set (`EXECUTE STATEMENT SET BEGIN ... END`) is matched
-by the INSERTs inside it: lab 5.2's router names no agent, and its text starts with EXECUTE.
-Nothing is rebuilt automatically: the SQL stays in your workspace, so click Run to start a
-statement again. For the full wipe, the source topics and
-the generator state included, use `uv run reset-all`.
-
-`--use-case`, `--topics` and `--prefix` start one team's own work over instead (D-079, D-090),
-and combine in one run: `uv run reset --use-case checkout --prefix team-checkout`. None of them
-deletes a statement or drops an agent, since teams name their own and reset can't find them by
-the labs' names. So a header says to stop your own statements first: a running INSERT writes
-into an emptied topic again, or a decision again after its tombstone.
+`--use-case`, `--topics` and `--prefix` start one team's own work over (D-079, D-090), and combine
+in one run: `uv run reset --use-case checkout --prefix team-checkout`. None of them deletes a
+statement or drops an agent, since teams name their own and reset can't find them by the labs'
+names. So a header says to stop your own statements first: a running INSERT writes into an
+emptied topic again, or a decision again after its tombstone.
 
 - `--use-case web-gateway|payments|checkout|code-security` tombstones every live key of that use
-  case's own decision table (D-091), as step 3 does for all four: web_gateway_decisions,
-  payments_decisions, checkout_decisions or code_security_decisions. USE_CASES holds which.
-  `progress` takes them back out, so that use case's score drops back, and climbs again as its
-  decisions are written again.
+  case's own decision table (D-091): web_gateway_decisions, payments_decisions,
+  checkout_decisions or code_security_decisions. USE_CASES holds which. They are upsert tables,
+  and Flink reads a tombstone as a DELETE, so `progress` takes them back out: that use case's
+  score drops back, and climbs again as its decisions are written again. The topic is read
+  uncommitted, since a statement just deleted can leave a transaction open.
 - `--topics a,b,c` empties the named topics, and `--prefix <p>` every topic whose name starts
   with `<p>` (a plain prefix, no glob), with delete-records. The cluster's topics are listed
   first, then the chosen ones emptied. The whole command refuses, exiting nonzero with nothing
-  emptied or tombstoned, if any named or matched topic is one of the five source topics,
+  emptied or tombstoned, if any named or matched topic is one of the source topics,
   `progress` or `hackathon_ready`, an internal topic (a name starting with `_`), or a decision
   table, whose message points to `--use-case`. A named topic that doesn't exist, or a prefix that
   matches nothing, is reported the same way: exit nonzero, nothing done.
-
-In a shared environment (a card with `AIOPS_SHARED_ENV=1`) a plain reset refuses, with no
-`--presenter` way past it: the presenter's full wipe is `uv run reset-all --presenter`.
-`--use-case`, `--topics` and `--prefix` work there as anywhere, with no `--presenter`.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import re
+import subprocess
 import sys
 import textwrap
 from collections.abc import Collection
+from pathlib import Path
 
 from dotenv import dotenv_values
 
-from scripts.common.credentials import is_shared_env, resolve_card
-from scripts.common.flink import FlinkSession, wait_until_gone
+from datagen.state import state_path
+from scripts.common.credentials import resolve_card
+from scripts.common.flink import TERMINAL_PHASES, FlinkSession, wait_until_gone
 from scripts.common.lab_objects import LAB_OBJECT_NAMES, drop_lab_objects
 from scripts.common.paths import get_project_root
 from scripts.common.topics import (
@@ -96,12 +72,12 @@ from scripts.common.topics import (
     topic_names,
 )
 
-WAIT_TIMEOUT_SECONDS = 60
-POLL_SECONDS = 2
+DATA_GEN_TOKENS = ("data-gen", "datagen.cli", "datagen")
+STATEMENTS_GONE_TIMEOUT = 60  # seconds
 
 
 # Each use case's decision table, every key of which `reset --use-case` tombstones (D-079, D-090):
-# one table per use case (D-091). The names are the ones in `progress` and on the ops wall.
+# one table per use case (D-091). The names are the ones in `progress` and on the dashboard.
 USE_CASES = {
     "web-gateway": "web_gateway_decisions",
     "payments": "payments_decisions",
@@ -110,7 +86,7 @@ USE_CASES = {
 }
 
 # The topics `--topics` and `--prefix` refuse to empty besides the decision tables and the
-# internal ones (D-090): ops-sim's inputs, the running score and the setup check. Nothing would
+# internal ones (D-090): data-gen's inputs, the running score and the setup check. Nothing would
 # write the last one again.
 PROTECTED_TOPICS = (*SOURCE_TOPICS, PROGRESS_TOPIC, HACKATHON_READY_TOPIC)
 
@@ -120,25 +96,12 @@ SCOPED_WARNING = (
     "INSERT writes into an emptied topic again, or a decision again after its tombstone."
 )
 
-# No `--presenter` in it: a plain reset has no way past this guard (D-079).
-SHARED_ENV_REFUSAL = (
-    "Error: this card is for a shared environment, where a plain reset would delete every team's statements, "
-    "agents and decisions.\n"
-    f"Start your own work over instead: `uv run reset --use-case <{'|'.join(USE_CASES)}>` for your decisions, "
-    "`--topics a,b,c` or `--prefix <p>` for your own topics."
-)
-
 
 def _either(names: tuple[str, ...]) -> str:
     """`a`, `a or b`, `a, b or c`."""
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} or {names[-1]}"
 
 
-_IDENT = r"(?:`[^`]+`|\w+)"
-_INSERT_INTO = re.compile(rf"INSERT\s+INTO\s+({_IDENT}(?:\s*\.\s*{_IDENT})*)(?![\w`])", re.IGNORECASE)
-# A statement set, Confluent Cloud's way to run several INSERTs as one statement (D-089): lab
-# 5.2's router. Its INSERTs follow BEGIN, each ended by a semicolon, then END.
-_STATEMENT_SET = re.compile(r"EXECUTE\s+STATEMENT\s+SET\s+BEGIN\b", re.IGNORECASE)
 _LAB_OBJECT = re.compile(rf"(?<!\w)(?:{'|'.join(LAB_OBJECT_NAMES)})(?!\w)", re.IGNORECASE)
 # A column or table COMMENT '...' (quotes doubled inside): the platform team's DDL names the
 # agents in them (06_create_table_web_gateway_decisions.sql, 04_create_table_payments_decisions.sql),
@@ -172,116 +135,12 @@ def _strip_comments(sql: str) -> str:
     return "".join(out)
 
 
-def _split_statements(sql: str) -> list[str]:
-    """The SQL cut at every semicolon outside a quoted string or a backticked name."""
-    parts: list[str] = []
-    start, i, n = 0, 0, len(sql)
-    while i < n:
-        c = sql[i]
-        if c in "'`":
-            end = sql.find(c, i + 1)
-            i = n if end == -1 else end + 1
-        elif c == ";":
-            parts.append(sql[start:i])
-            start = i = i + 1
-        else:
-            i += 1
-    return [*parts, sql[start:]]
-
-
-def _insert_targets(sql: str) -> list[str]:
-    """The tables a statement inserts into, lowercased and without backticks or prefixes: one for
-    `INSERT INTO t ...`, one per INSERT for a statement set (`EXECUTE STATEMENT SET BEGIN INSERT
-    INTO a ...; INSERT INTO b ...; END`), none for anything else. Comments are ignored."""
-    text = _strip_comments(sql).lstrip()
-    m = _STATEMENT_SET.match(text)
-    heads = _split_statements(text[m.end() :]) if m else [text]
-    targets = []
-    for head in heads:
-        insert = _INSERT_INTO.match(head.lstrip())
-        if insert:
-            targets.append(re.findall(_IDENT, insert.group(1))[-1].strip("`").lower())
-    return targets
-
-
-def writes_output_table(sql: str, tables: Collection[str] = OUTPUT_TOPICS) -> bool:
-    """True when the statement is `INSERT INTO <one of tables> ...`, or a statement set with such
-    an INSERT in it (lab 5.2's router, D-089): by default every output table (OUTPUT_TOPICS).
-
-    Matching is on the text: comments, backticks, catalog and database prefixes and letter case
-    are ignored. A SELECT, or an INSERT into another table, is not a target."""
-    return any(table in tables for table in _insert_targets(sql))
-
-
 def uses_lab_object(sql: str, objects: Collection[str] = LAB_OBJECT_NAMES) -> bool:
     """True when the statement names one of `objects` (by default every agent, lab 6.2's tool and
     its connection) as a whole word, in any letter case, outside a comment (quoted, as
     `AI_RUN_AGENT` takes it, counts; a `COMMENT '...'` clause does not)."""
     named = _LAB_OBJECT.findall(_COMMENT_CLAUSE.sub(" ", _strip_comments(sql)))
     return any(name.lower() in objects for name in named)
-
-
-def is_target(sql: str) -> bool:
-    """Whether the plain reset deletes the statement: whether it writes an output table or uses a
-    lab object."""
-    return writes_output_table(sql) or uses_lab_object(sql)
-
-
-def _targets(session: FlinkSession) -> list[tuple[str, str]]:
-    """(name, SQL) of every statement, in any phase, that writes an output table or uses a lab
-    object."""
-    found = []
-    for st in session.list_statements():
-        sql = st.get("spec", {}).get("statement", "") or ""
-        if is_target(sql):
-            found.append((st.get("name", ""), sql))
-    return found
-
-
-def _clean_up(session: FlinkSession, card: dict) -> list[str]:
-    """Steps 2 to 4, once the statements are gone: drop the objects, tombstone the decisions and
-    empty the intermediate topics, skipping one that is missing (D-090). Returns the problems."""
-    problems = drop_lab_objects(session, label="aiops-reset")
-    problems += tombstone_topics(
-        card, DECISION_TOPICS, "Deleting every decision with a tombstone (upsert tables, so Flink retracts them)..."
-    )
-    return problems + empty_topics(
-        card,
-        INTERMEDIATE_TOPICS,
-        "Emptying the other output topics (the tables stay)...",
-        skip_missing=INTERMEDIATE_TOPICS,
-    )
-
-
-def _print_next_steps() -> None:
-    print("\nNext, run your statements again with Run in the Flink workspace. Every INSERT reads from the")
-    print("earliest offset, so the only rule is CREATE before INSERT. In lab order:")
-    print("  1. 2.2 and 2.5: your `INSERT INTO service_error_rate` (02_insert_service_error_rate.sql),")
-    print("     `INSERT INTO service_health` (02_insert_service_health.sql) and `INSERT INTO")
-    print("     web_gateway_log_windows` (04_insert_web_gateway_log_windows.sql).")
-    print("  2. 4.2's agents (05_create_agent_release_agent.sql, 03_create_agent_health_agent.sql), then")
-    print("     4.3's INSERTs (07_insert_web_gateway_decisions.sql, 05_insert_payments_decisions.sql).")
-    print("  3. 5.1's two agents (02_create_agent_p1_ticket_classifier.sql,")
-    print("     03_create_agent_non_p1_ticket_classifier.sql), then its two INSERTs")
-    print("     (04_insert_ticket_verdicts_p1.sql, 05_insert_ticket_verdicts_non_p1.sql).")
-    print("  4. 5.2's router, one statement set (08_insert_ticket_triage_and_backlog.sql).")
-    print("  5. 5.3's agent, then its INSERT (09_create_agent_ticket_responder.sql,")
-    print("     11_insert_checkout_decisions.sql).")
-    print("  6. 6.1's two INSERTs in order, one at a time (02_insert_cve_findings.sql, then")
-    print("     04_insert_critical_cves.sql): `INSERT INTO cve_findings`, then `INSERT INTO critical_cves`.")
-    print("  7. Start `uv run patch-agent` and its tunnel, then 6.2's connection and tool with the new")
-    print("     tunnel URL (05_create_connection_patch_agent_connection.sql, then")
-    print("     06_create_tool_patch_agent_tool.sql), 6.3's agent (07_create_agent_security_agent.sql), and")
-    print("     6.4's INSERT (09_insert_code_security_decisions.sql). Started before the patch agent and")
-    print("     its tunnel are up, 6.4 writes FAILED for every replayed finding.")
-    print("\nEach INSERT replays up to 24 hours of history. The agents call the model for every replayed")
-    print("anomaly, ticket and critical finding first, so the ops wall shows misses until they have")
-    print("caught up.")
-    print("\nThe decisions in web_gateway_decisions, payments_decisions, checkout_decisions and")
-    print("code_security_decisions were deleted with a tombstone per key, not emptied: they are upsert")
-    print("tables, and Flink reads a tombstone as a DELETE, so whatever counts them takes them back out.")
-    print("Each replayed decision writes its key again.")
-    print("\nRestart the ops wall (Ctrl-C, then `uv run ops-wall`) for a clean view.")
 
 
 def _choose_topics(present: Collection[str], named: list[str], prefix: str | None) -> list[str]:
@@ -302,7 +161,7 @@ def _refusal(topics: Collection[str]) -> str | None:
         return None
     lines = ["Error: reset won't empty these topics, so it emptied and tombstoned nothing:"]
     if protected:
-        lines.append(f"  {', '.join(protected)}: the platform's (ops-sim's inputs, progress and hackathon_ready).")
+        lines.append(f"  {', '.join(protected)}: the platform's (data-gen's inputs, progress and hackathon_ready).")
     if internal:
         lines.append(f"  {', '.join(internal)}: internal (the name starts with _).")
     if decisions:
@@ -360,32 +219,70 @@ def _scoped_reset(card: dict, use_case: str | None, named: list[str] | None, pre
         print("\n" + textwrap.fill(paragraph, width=100))
 
 
-def _reset_every_use_case(card: dict) -> None:
-    """The plain reset, steps 1 to 4."""
-    session = FlinkSession(card)
-    targets = _targets(session)
-    tables, objects = _either(OUTPUT_TOPICS), "a lab agent, tool or connection"
-    if targets:
-        print(f"\nDeleting {len(targets)} statement(s) that write {tables}, or use {objects}:")
-        for name, sql in targets:
-            # Printed before anything is deleted: the SQL is the way back if the workspace cell is gone.
-            print(f"\n--- {name} ---\n{sql.strip()}\n---")
-            session.stop(name)
-        stuck = wait_until_gone(session, [name for name, _ in targets], WAIT_TIMEOUT_SECONDS, POLL_SECONDS)
-        if stuck:
-            print(f"\nStill running after {WAIT_TIMEOUT_SECONDS} s: {', '.join(stuck)}")
-            print("Nothing was dropped or emptied, because a running INSERT would write into the topic again.")
-            print("Delete them in the Confluent Cloud console, then run `uv run reset` again.")
-            sys.exit(1)
-        print("\nThey are gone.")
-    else:
-        print(f"\nNo statement writes {tables}, or uses {objects}.")
+def _local_data_gen() -> list[str]:
+    """The `ps` lines of every local data-gen but this process."""
+    try:
+        result = subprocess.run(["ps", "-eo", "pid=,args="], capture_output=True, text=True, timeout=15)
+    except Exception:
+        return []
+    me = os.getpid()
+    found = []
+    for line in result.stdout.splitlines():
+        pid_text, _, args = line.strip().partition(" ")
+        if not pid_text.isdigit() or int(pid_text) == me:
+            continue
+        toks = args.split()
+        if any(t == m or t.endswith(f"/{m}") for t in toks for m in DATA_GEN_TOKENS):
+            found.append(f"{pid_text}  {args.strip()}")
+    return found
 
-    problems = _clean_up(session, card)
+
+def _delete_statements(session: FlinkSession) -> list[str]:
+    """Delete every statement that is still running, and every one, in any phase, that names a lab
+    agent, tool or connection; returns the problems found."""
+    print("\nDeleting the running Flink statements, and every one that names a lab agent, tool or connection...")
+    deleted = []
+    for st in session.list_statements():
+        name = st.get("name", "")
+        phase = st.get("status", {}).get("phase", "")
+        running = phase and phase not in TERMINAL_PHASES
+        if running or uses_lab_object(st.get("spec", {}).get("statement", "") or ""):
+            session.stop(name)
+            deleted.append(name)
+    print(f"  Deleted {len(deleted)} statement(s).")
+    # An INSERT that is still writing would leave stray rows in a topic emptied below.
+    stuck = wait_until_gone(session, deleted, timeout=STATEMENTS_GONE_TIMEOUT)
+    for name in stuck:
+        print(f"  {name}: still running after {STATEMENTS_GONE_TIMEOUT} s")
+    return [f"statement {name} is still running" for name in stuck]
+
+
+def _reset_all(card: dict, root: Path, keep_source: bool) -> None:
+    """`--all`, steps 2 to 5."""
+    session = FlinkSession(card)
+    problems: list[str] = []
+    problems += _delete_statements(session)
+    problems += drop_lab_objects(session, label="aiops-reset")
+    if not keep_source:
+        problems += empty_topics(card, SOURCE_TOPICS, "Emptying the source topics...")
+    problems += empty_topics(
+        card,
+        (*OUTPUT_TOPICS, PROGRESS_TOPIC),
+        "Emptying the output topics and the score (the tables stay)...",
+        skip_missing=INTERMEDIATE_TOPICS,
+    )
+    # The generator's counters number past what the source topics hold, so the state goes with them.
+    if keep_source:
+        print("\nKept the generator's persisted state, so data-gen numbers past the kept source topics.")
+    else:
+        state_path(root).unlink(missing_ok=True)
+        print("\nDeleted the generator's persisted state.")
+
     if problems:
-        print("\nreset finished with problems: " + "; ".join(problems))
+        print("\nReset finished with problems: " + "; ".join(problems))
         sys.exit(1)
-    _print_next_steps()
+    print("\nReset complete. The tables are still there, and nothing was rebuilt.")
+    print("The progress INSERT, the running score, was stopped too: run `uv run create-statements` again.")
 
 
 def _topic_list(text: str) -> list[str]:
@@ -396,19 +293,32 @@ def _topic_list(text: str) -> list[str]:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Without options, start the reference labs over: delete the statements that write service_error_rate, "
-            "web_gateway_log_windows, service_health, web_gateway_decisions, payments_decisions, ticket_verdicts, "
-            "ticket_triage, ticket_backlog, checkout_decisions, cve_findings, critical_cves or "
-            "code_security_decisions, or use a lab "
-            "agent, tool or connection; drop the agents, the tool and the connection; delete every decision in "
-            "web_gateway_decisions, payments_decisions, checkout_decisions and code_security_decisions with a "
-            "tombstone, and empty the other eight topics. The source topics, ops-sim and its state are left alone. "
-            "With --use-case, --topics or --prefix, start your own work over instead: no statement is deleted and no "
-            "agent dropped, so stop your statements first."
+            "Start work over. On its own it does nothing: pass --all, or --use-case, --topics or --prefix. "
+            "--all stops every statement and drops the lab agents, the tool and the connection, then empties the "
+            "source, output and progress topics. --use-case, --topics and --prefix start one team's work over: no "
+            "statement is deleted and no agent dropped, so stop your statements first."
         ),
         epilog="Your SQL stays in your workspace: click Run to start a statement again.",
     )
     parser.add_argument("--creds", help="Path to the credential card (default: resolved from credentials.env)")
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help=(
+            "Stop every running statement, the progress INSERT included, drop the lab agents, the tool and the "
+            "connection, empty the source, output and progress topics and delete the generator's state."
+        ),
+    )
+    parser.add_argument(
+        "--keep-source",
+        action="store_true",
+        help="With --all: keep the source topics and the generator's state (the output topics are always emptied).",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="With --all: empty the source topics even if a local data-gen seems to be running.",
+    )
     parser.add_argument(
         "--use-case",
         choices=tuple(USE_CASES),
@@ -432,19 +342,31 @@ def main(argv: list[str] | None = None) -> None:
         help="Empty every topic whose name starts with P (a plain prefix, no glob). The same refusals as --topics.",
     )
     args = parser.parse_args(argv)
+    scoped = args.use_case is not None or args.topics is not None or args.prefix is not None
+    if args.all and scoped:
+        parser.error("--all can't be combined with --use-case, --topics or --prefix")
+    if not args.all and (args.keep_source or args.force):
+        parser.error("--keep-source and --force go with --all")
+    if not args.all and not scoped:
+        parser.error("pass --all, or --use-case, --topics or --prefix")
+
+    if args.all and not args.keep_source and not args.force:
+        running = _local_data_gen()
+        if running:
+            print("A local generator is still producing — emptying the source topics now would just refill them:")
+            for line in running:
+                print(f"  {line}")
+            print("Stop `uv run data-gen` (Ctrl-C) and run reset again, or add --keep-source or --force.")
+            sys.exit(1)
 
     root = get_project_root()
     card_path = resolve_card(args.creds, root)
     card = {k: v or "" for k, v in dotenv_values(card_path).items()}
     print(f"Using credential card: {card_path.relative_to(root) if card_path.is_relative_to(root) else card_path}")
-    scoped = args.use_case is not None or args.topics is not None or args.prefix is not None
-    # Checked on the card just loaded, so --creds counts, and before anything connects (D-079).
-    if not scoped and is_shared_env(card):
-        sys.exit(SHARED_ENV_REFUSAL)
-    if scoped:
-        _scoped_reset(card, args.use_case, args.topics, args.prefix)
+    if args.all:
+        _reset_all(card, root, args.keep_source)
     else:
-        _reset_every_use_case(card)
+        _scoped_reset(card, args.use_case, args.topics, args.prefix)
 
 
 if __name__ == "__main__":

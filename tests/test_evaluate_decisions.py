@@ -399,7 +399,7 @@ def _main_with_tables(monkeypatch, capsys, decisions, argv=()):
 
     health = [
         json.loads(line)
-        for line in (Path(__file__).parent / "fixtures/opswall/service_health.jsonl").read_text().splitlines()
+        for line in (Path(__file__).parent / "fixtures/dashboard/service_health.jsonl").read_text().splitlines()
         if line.strip()
     ]
     # The decisions are payments' (the fixture's); web-gateway's table is there, empty, with it.
@@ -632,7 +632,7 @@ def test_the_metric_decisions_are_read_as_upsert_tables_and_their_dump_holds_the
 
     from scripts import evaluate
 
-    health = [json.loads(line) for line in (Path(__file__).parent / "fixtures/opswall/service_health.jsonl")
+    health = [json.loads(line) for line in (Path(__file__).parent / "fixtures/dashboard/service_health.jsonl")
               .read_text().splitlines() if line.strip()]  # fmt: skip
     records = [
         _keyed("09:46:00"),
@@ -678,7 +678,7 @@ def test_the_decision_half_reads_every_metric_table_as_one_list(monkeypatch, cap
 
     from scripts import evaluate
 
-    health = [json.loads(line) for line in (Path(__file__).parent / "fixtures/opswall/service_health.jsonl")
+    health = [json.loads(line) for line in (Path(__file__).parent / "fixtures/dashboard/service_health.jsonl")
               .read_text().splitlines() if line.strip()]  # fmt: skip
     web_gateway, payments = evaluate.METRIC_DECISIONS
     rows = {

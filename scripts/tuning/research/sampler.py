@@ -5,10 +5,10 @@ may not run as is.
 
 One record per service per second: the window's traffic is the SUM of 10 per-second Poisson
 counts, its latency the plain AVG of 10 per-second latencies (each the mean of that second's
-requests, or one log-normal draw when the second had none). Latencies follow opsgen's model
+requests, or one log-normal draw when the second had none). Latencies follow datagen's model
 (log-normal sigma 0.3, 0.2% slow outliers x3): exact draws for small counts, a 3-moment shifted
 gamma for large ones. `tune.py` builds its data from `window()` instead of running
-`opsgen.Simulation`, which lets it vary means and spike sizes freely; D-059 checked that the
+`datagen.Simulation`, which lets it vary means and spike sizes freely; D-059 checked that the
 two agree (means within 0.1%, spreads within 3%).
 """
 
@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import math
 
-from opsgen.distributions import latency_ms, poisson
+from datagen.distributions import latency_ms, poisson
 
 SIG = 0.3
 
@@ -44,7 +44,7 @@ def poisson_w(lam, rng):
 
 
 def latency_sum(n, med, rng):
-    """Sum of n opsgen latencies (log-normal 0.3, 0.2% x3 outliers): exact up to 200, else the
+    """Sum of n datagen latencies (log-normal 0.3, 0.2% x3 outliers): exact up to 200, else the
     log-normal part by a 3-moment shifted gamma plus exact outliers."""
     if n <= 200:
         return sum(latency_ms(med, rng) for _ in range(n))

@@ -103,7 +103,7 @@ def test_the_sweep_rate_presets_name_no_checkout():
 def test_sweep_windows_sum_traffic_and_average_the_samples(monkeypatch):
     """D-058: a window is SUM(traffic_count) and the unweighted AVG(latency_ms) of its
     per-second samples, as Flink computes it, not a request-weighted mean."""
-    import opsgen.simulation as sim_mod
+    import datagen.simulation as sim_mod
     from scripts.tuning.sweep import DataConfig, simulate
 
     class FakeDeployment:

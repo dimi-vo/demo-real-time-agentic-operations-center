@@ -17,7 +17,7 @@ from scripts.tuning.research.window_compare import SEEDS, patch
 def one(args):
     window_s, duration, seed = args
     patch(window_s)
-    import opsgen.engine as eng
+    import datagen.engine as eng
     import scripts.evaluation.detection as det
     import scripts.tuning.sweep as sw
 

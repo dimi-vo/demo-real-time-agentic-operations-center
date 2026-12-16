@@ -2,7 +2,7 @@
 --
 -- SINGLE SOURCE OF TRUTH for the web_gateway_logs schema (D-102).
 -- `uv run create-statements` creates this table; the
--- generator (opsgen) serializes against whatever schema Flink registers in Schema Registry
+-- generator (datagen) serializes against whatever schema Flink registers in Schema Registry
 -- from this DDL (auto.register.schemas off, use.latest.version on). The .avsc copy in schemas/
 -- is for --dry-run and the schema-vs-DDL drift test only (tests/test_schema_vs_ddl.py), never
 -- for live serialization.
@@ -19,7 +19,7 @@
 --
 -- No service_name: only web-gateway writes logs here, so the table says the service, as
 -- service_error_rate does since D-099. There is no Kafka message key: a log line has no field
--- to key on, so the generator produces each record with no key (opsgen/kafka_io.py).
+-- to key on, so the generator produces each record with no key (datagen/kafka_io.py).
 --
 -- The watermark trails event_time by 1 ms, as service_metrics' does: one producer writes
 -- the topic's one partition in order, so no line arrives late, and the tick at a window's end

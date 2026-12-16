@@ -1,5 +1,5 @@
 """`uv run deploy` end to end against a fake Confluent Cloud: `--environment`, the existing-card
-check, `--demo`, and what a shared card changes (spec decisions 12-15; D-123).
+check, and that it never starts the generator (spec decisions 12-15; D-127).
 
 The fakes stand in at the seams `provision` already has: the `keys` functions, the `lookup`
 fetchers (`find_resources` itself runs, over a fake `_get_list`), the readiness check and
@@ -29,12 +29,10 @@ MINE = lookup.Environment("env-2", "jane-doe-7f3a_env")  # the presenter's demo 
 SHARED = lookup.Environment("env-3", "aiops-workshop")
 OTHER = lookup.Environment("env-1", "someone-else-0000_env")
 TEAM_POOLS = ("red-pool", "blue-pool")
-OPS_SIM_HINT = "  uv run ops-sim"
-PRESENTER_HINT = "the presenter runs the generator"
 
 
-def _args(environment: str | None = None, demo: bool = False) -> argparse.Namespace:
-    return argparse.Namespace(environment=environment, demo=demo)
+def _args(environment: str | None = None) -> argparse.Namespace:
+    return argparse.Namespace(environment=environment)
 
 
 @pytest.fixture
@@ -112,52 +110,22 @@ def _card(root: Path) -> dict[str, str]:
     return {k: v or "" for k, v in dotenv_values(root / meta.load_meta(root)[meta.KEY_CARD]).items()}
 
 
-# --- --demo: the presenter's demo card -------------------------------------------------
+# --- the card and the Ready block: the same in every environment (D-127) --------------------
 
 
-def test_a_demo_deploy_suggests_the_generator_but_never_offers_to_start_it(cloud, capsys):
-    cloud.envs = [MINE]  # the only one the key sees: used without asking
-    provision.deploy(_args(demo=True), cloud.root)
-    out = capsys.readouterr().out
-    card = _card(cloud.root)
-    assert card["AIOPS_ENVIRONMENT_ID"] == MINE.id
-    assert "AIOPS_SHARED_ENV" not in card
-    assert "Shared:   no (--demo)" in out
-    assert OPS_SIM_HINT in out
-    assert PRESENTER_HINT not in out
-    assert cloud.popen == []  # and `never_input` would have failed it had it asked
-
-
-def test_demo_beats_team_pools(cloud):
-    # D-123: the pools are never looked at, so a demo card stays one wherever it points.
-    provision.deploy(_args(environment=SHARED.id, demo=True), cloud.root)
-    assert "AIOPS_SHARED_ENV" not in _card(cloud.root)
-
-
-# --- shared, the default: no generator (decision 15) ------------------------------------
-
-
-def test_a_shared_deploy_writes_the_line_and_never_starts_the_generator(cloud, capsys):
+def test_a_deploy_writes_no_shared_line_and_never_starts_the_generator(cloud, capsys):
     provision.deploy(_args(environment=SHARED.name), cloud.root)
     out = capsys.readouterr().out
     card = _card(cloud.root)
     assert card["AIOPS_ENVIRONMENT_ID"] == SHARED.id
-    assert card["AIOPS_SHARED_ENV"] == "1"
+    assert "AIOPS_SHARED_ENV" not in card
     assert card["AIOPS_COMPUTE_POOL_ID"] == "lfcp-0"  # the platform pool (decision 14)
-    assert cloud.popen == []
-    assert "ops-sim" not in out
-    assert "Shared:   yes" in out
-    assert PRESENTER_HINT in out
-    assert "your team's, <team>-pool" in out
+    assert cloud.popen == []  # and `never_input` would have failed it had it asked
+    assert "data-gen" not in out and "Shared:" not in out
+    assert "Tear down when finished:  uv run destroy" in out
 
 
-def test_without_demo_the_card_is_shared_even_with_no_team_pools(cloud):
-    # Forgetting --demo fails safe: the presenter gets the guards (D-123).
-    provision.deploy(_args(environment=MINE.id), cloud.root)
-    assert _card(cloud.root)["AIOPS_SHARED_ENV"] == "1"
-
-
-def test_a_reused_shared_card_never_starts_the_generator_either(cloud, capsys):
+def test_a_reused_card_never_starts_the_generator_either(cloud, capsys):
     provision.deploy(_args(environment=SHARED.id), cloud.root)
     capsys.readouterr()
     minted = list(cloud.minted)
@@ -166,18 +134,7 @@ def test_a_reused_shared_card_never_starts_the_generator_either(cloud, capsys):
     assert "Reusing" in out
     assert cloud.minted == minted
     assert cloud.popen == []
-    assert "ops-sim" not in out
-
-
-def test_a_reused_card_keeps_its_value_whatever_demo_says(cloud, capsys):
-    # Decision 5: switching is `uv run destroy`, then deploy; no check, no warning.
-    provision.deploy(_args(environment=SHARED.id), cloud.root)
-    capsys.readouterr()
-    provision.deploy(_args(demo=True), cloud.root)
-    out = capsys.readouterr().out
-    assert "Reusing" in out
-    assert _card(cloud.root)["AIOPS_SHARED_ENV"] == "1"
-    assert "Shared:   yes" in out
+    assert "data-gen" not in out
 
 
 # --- --environment (decision 12) ---------------------------------------------------------
@@ -237,18 +194,18 @@ def test_a_card_for_the_same_environment_is_reused(cloud, capsys, wanted):
 # --- the flag ----------------------------------------------------------------------------
 
 
-def test_deploy_help_shows_environment_and_demo(capsys):
+def test_deploy_help_shows_environment_and_no_demo(capsys):
     with pytest.raises(SystemExit) as raised:
         deploy_cli.main(["--help"])
     assert raised.value.code == 0
     out = capsys.readouterr().out
     assert "--environment" in out
-    assert "--demo" in out
+    assert "--demo" not in out
 
 
-def test_deploy_passes_environment_and_demo_through(monkeypatch):
+def test_deploy_passes_environment_through(monkeypatch):
     seen = []
     monkeypatch.setattr(deploy_cli.provision, "deploy", lambda args, root: seen.append(args))
-    deploy_cli.main(["--environment", "aiops-workshop", "--demo"])
+    deploy_cli.main(["--environment", "aiops-workshop"])
     deploy_cli.main([])
-    assert [(a.environment, a.demo) for a in seen] == [("aiops-workshop", True), (None, False)]
+    assert [a.environment for a in seen] == ["aiops-workshop", None]

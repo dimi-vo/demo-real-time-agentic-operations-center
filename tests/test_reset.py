@@ -1,19 +1,17 @@
-"""`uv run reset` (D-071): which statements it deletes, that nothing is dropped or emptied until
-they are gone, that the decision topics get a tombstone per live key instead of being emptied
-(D-076), that a missing intermediate topic is skipped (D-090), and that the source topics, ops-sim
-and its state are never touched, nor the platform's progress INSERT and its table (D-076).
+"""`uv run reset` (D-071, D-127): on its own it does nothing, and `--all` (tested in
+tests/test_reset_all.py) goes alone. What counts as using a lab object (`uses_lab_object`, which
+`--all` and create-statements share), and that the decision topics get a tombstone per live key
+instead of being emptied (D-076).
 `--use-case` only tombstones one use case's decisions, every live key of its own decision table
 (D-079, D-090, D-091). `--topics` and `--prefix` empty a team's
 own topics and refuse the platform's, the internal ones and the decision tables (D-090). Driven
 through `main(argv)`, or `tombstone_topics` directly, against a fake Flink session and a fake Kafka
 (the `install_fakes` fixture in tests/conftest.py), so no network is involved."""
 
-import re
 from pathlib import Path
 
 import pytest
 
-from opsgen.state import state_path
 from scripts import reset
 from scripts.common import topics
 from scripts.common.topics import (
@@ -24,7 +22,7 @@ from scripts.common.topics import (
     SOURCE_TOPICS,
     tombstone_topics,
 )
-from scripts.reset import OUTPUT_TOPICS, is_target, uses_lab_object, writes_output_table
+from scripts.reset import OUTPUT_TOPICS, uses_lab_object
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,37 +32,11 @@ def statement(name: str, sql: str, phase: str = "RUNNING") -> dict:
 
 
 HEALTH = "INSERT INTO `service_health`\nWITH enriched AS (SELECT 1) SELECT * FROM enriched;"
-ERRORS = "INSERT INTO `service_error_rate`\nWITH enriched AS (SELECT 1) SELECT * FROM enriched;"  # lab 2.2, D-067
 AGENT = "INSERT INTO `payments_decisions` SELECT 1;"
-# Section 5 (D-068, D-089): the two classifier lanes, the router, a statement set that names no
-# agent, and the responder, which writes its own checkout_decisions (D-073).
-P1_LANE = "-- 5.1.2\nINSERT INTO `ticket_verdicts` SELECT 1;"
-NON_P1_LANE = "-- 5.1.3\nINSERT INTO `ticket_verdicts` SELECT 1;"
-ROUTER = (ROOT / "sql/checkout/08_insert_ticket_triage_and_backlog.sql").read_text()  # the file, as pasted
-RESPONDER = "-- 5.3.1\nINSERT INTO `checkout_decisions` SELECT 1;"
-# Section 6 (D-070): the critical filter and the security agent, which writes its own table, and
-# before the filter the deduplication into cve_findings (D-088).
-FINDINGS_DEDUP = (
-    "INSERT INTO `cve_findings`\nSELECT `event_time` FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY `repository`, "
-    "`cve_id`, `package` ORDER BY `event_time` ASC) AS `rn` FROM `cve_scans`)\nWHERE `rn` = 1;"
-)
-CRITICAL_FILTER = "INSERT INTO `critical_cves`\nSELECT `event_time` FROM `cve_findings`\nWHERE `cvss_score` >= 9.0;"
-SECURITY = "-- 6.4\nINSERT INTO `code_security_decisions`\nSELECT 1;"
-# What uses a lab object without writing an output table.
+# What uses a lab object.
 CREATE_RELEASE = "CREATE AGENT `release_agent`\nUSING MODEL `m`\nUSING PROMPT 'Answer -- briefly';"
 AGENT_PROBE = "SELECT * FROM `service_health`, LATERAL TABLE(AI_RUN_AGENT('health_agent', 'hi', 1));"
 CREATE_TOOL = "CREATE TOOL `patch_agent_tool`\nUSING CONNECTION `patch_agent_connection`;"
-
-DROPS = [
-    "DROP AGENT IF EXISTS `release_agent`;",
-    "DROP AGENT IF EXISTS `health_agent`;",
-    "DROP AGENT IF EXISTS `p1_ticket_classifier`;",
-    "DROP AGENT IF EXISTS `ticket_responder`;",
-    "DROP AGENT IF EXISTS `non_p1_ticket_classifier`;",
-    "DROP AGENT IF EXISTS `security_agent`;",
-    "DROP TOOL IF EXISTS `patch_agent_tool`;",
-    "DROP CONNECTION IF EXISTS `patch_agent_connection`;",
-]
 
 
 def test_the_output_topics_are_the_twelve_the_labs_write():
@@ -109,81 +81,6 @@ def test_the_decision_topics_are_the_four_upsert_tables_and_the_other_eight_are_
             "critical_cves",
         )
     )
-
-
-# --- the matcher: what counts as "writes an output table" --------------------------
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "INSERT INTO service_health SELECT 1",
-        "INSERT INTO `service_health` SELECT 1",
-        "INSERT INTO web_gateway_decisions SELECT 1",
-        "insert into SERVICE_HEALTH select 1",
-        "INSERT  INTO\n  `service_health`\nSELECT 1",
-        "INSERT INTO `my-env`.`my-cluster`.`service_health` SELECT 1",
-        "INSERT INTO my_env.my_cluster.payments_decisions SELECT 1",
-        "INSERT INTO `env` . `cluster` . `service_health` SELECT 1",
-        "INSERT INTO `service_health`(a, b) SELECT 1, 2",
-        "INSERT INTO service_health;",
-        "-- 2.5 pasted from the file\n-- more comments\nINSERT INTO `service_health` SELECT 1",
-        "/* a block\n   comment */\nINSERT INTO service_health SELECT 1",
-        "-- c\n/* d */\n-- e\n  INSERT INTO web_gateway_decisions SELECT 1",
-        "  \n INSERT INTO service_health SELECT 1",
-        "INSERT INTO `service_error_rate` SELECT 1",
-        "INSERT INTO `ticket_verdicts` SELECT * FROM `support_tickets`",
-        "-- 5.2\nINSERT INTO my_env.my_cluster.ticket_triage SELECT 1",
-        # A statement set (D-089): matched by the INSERTs inside it, however it is written.
-        ROUTER,
-        ROUTER[ROUTER.index("EXECUTE STATEMENT SET\nBEGIN") :],
-        "execute statement set begin insert into TICKET_BACKLOG select 1; end;",
-        "EXECUTE STATEMENT SET\nBEGIN\n  INSERT INTO other_table SELECT 1;\n"
-        "  INSERT INTO `env`.`c`.`ticket_triage` SELECT 1;\nEND;",
-        "-- the router\n/* both legs */ EXECUTE  STATEMENT\n SET BEGIN -- the first\n"
-        " INSERT INTO ticket_triage SELECT 1; END;",
-        "INSERT INTO `cve_findings` SELECT * FROM (SELECT *, ROW_NUMBER() OVER (ORDER BY `event_time`) AS rn FROM t)",
-        "INSERT INTO `critical_cves` SELECT * FROM `cve_findings` WHERE `cvss_score` >= 9.0",
-        "-- 6.4\nINSERT INTO my_env.my_cluster.code_security_decisions SELECT 1",
-    ],
-)
-def test_matches_every_way_of_writing_an_insert_into_an_output_table(sql):
-    assert writes_output_table(sql)
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "INSERT INTO service_health_other SELECT 1",
-        "INSERT INTO `service_health_backup` SELECT 1",
-        "INSERT INTO my_service_health SELECT 1",
-        "SELECT * FROM service_health",
-        "SELECT * FROM `service_health` WHERE service_name = 'checkout'",
-        "INSERT INTO other_table SELECT * FROM service_health",
-        "INSERT INTO `service_health`.`other` SELECT 1",
-        "DROP TABLE service_health",
-        "CREATE AGENT `release_agent` USING MODEL m",
-        "-- INSERT INTO service_health\nSELECT 1",
-        "/* INSERT INTO service_health */ SELECT 1",
-        "",
-        "SELECT * FROM `ticket_verdicts`",
-        "INSERT INTO p1_tickets SELECT 1",  # gone since D-089: no lab writes it
-        "EXECUTE STATEMENT SET BEGIN INSERT INTO other_table SELECT 1; INSERT INTO progress SELECT 1; END;",
-        "EXECUTE STATEMENT SET BEGIN INSERT INTO other_table SELECT 'x; INSERT INTO ticket_triage'; END;",
-        "-- EXECUTE STATEMENT SET BEGIN INSERT INTO ticket_triage SELECT 1; END;\nSELECT 1",
-        "SELECT 1; INSERT INTO ticket_triage SELECT 1",  # one statement, a SELECT: no statement set
-        "INSERT INTO support_tickets SELECT 1",  # a source table: the generator's, not a lab's
-        "INSERT INTO answer_key SELECT 1",  # the generator's too (D-076)
-        "SELECT * FROM `critical_cves`",
-        "SELECT * FROM `cve_findings`",
-        "INSERT INTO cve_scans SELECT 1",  # the generator's, like support_tickets
-        "INSERT INTO `code_security_decisions_backup` SELECT 1",
-        "INSERT INTO progress SELECT 1",  # the platform's running score (D-076)
-        "INSERT INTO `my-env`.`my-cluster`.`progress` SELECT 1",
-    ],
-)
-def test_ignores_everything_else(sql):
-    assert not writes_output_table(sql)
 
 
 # --- the matcher: what counts as "uses a lab object" -------------------------------
@@ -242,18 +139,8 @@ def test_ignores_comment_mentions_and_other_names(sql):
         "sink_progress.sql",
     ],
 )
-def test_the_platform_team_ddl_is_not_a_target(ddl):
-    assert not is_target((ROOT / "sql" / ddl).read_text())
-
-
-def test_the_router_is_matched_by_its_inserts_though_it_names_no_agent():
-    """D-089, spec decision 32: lab 5.2's router starts with EXECUTE STATEMENT SET and names no
-    agent, so only its INSERTs into ticket_triage and ticket_backlog make it a target."""
-    assert re.search(r"^EXECUTE STATEMENT SET\nBEGIN\n", ROUTER, re.MULTILINE)
-    assert not uses_lab_object(ROUTER)
-    assert reset._insert_targets(ROUTER) == ["ticket_triage", "ticket_backlog"]
-    assert writes_output_table(ROUTER, ("ticket_triage",)) and writes_output_table(ROUTER, ("ticket_backlog",))
-    assert is_target(ROUTER)
+def test_the_platform_team_ddl_names_no_lab_object(ddl):
+    assert not uses_lab_object((ROOT / "sql" / ddl).read_text())
 
 
 PROGRESS_INSERT = (ROOT / "sql/insert_progress.sql").read_text()
@@ -264,21 +151,11 @@ PROGRESS_INSERT = (ROOT / "sql/insert_progress.sql").read_text()
     [PROGRESS_INSERT, PROGRESS_INSERT[PROGRESS_INSERT.index("INSERT INTO") :]],
     ids=["the file", "the statement Terraform runs"],
 )
-def test_the_progress_insert_is_not_a_target(sql):
-    """D-076: Terraform runs it in every environment, and it retracts tombstoned decisions by
-    itself. Neither matcher may pick it: it writes progress, not an output table, and it names
-    no agent, tool or connection, not even in a string, which `uses_lab_object` counts."""
-    assert not writes_output_table(sql)
+def test_the_progress_insert_names_no_lab_object(sql):
+    """D-076: create-statements runs it in every environment. It names no agent, tool or
+    connection, not even in a string, which `uses_lab_object` counts, so create-statements never
+    takes it for a user of one it rebuilds (D-126)."""
     assert not uses_lab_object(sql)
-    assert not is_target(sql)
-
-
-def test_progress_is_in_none_of_the_topic_sets_reset_touches():
-    # reset matches INSERTs into OUTPUT_TOPICS, tombstones DECISION_TOPICS and empties
-    # INTERMEDIATE_TOPICS; the source topics are ops-sim's.
-    assert PROGRESS_TOPIC == "progress"
-    for topics_ in (OUTPUT_TOPICS, DECISION_TOPICS, INTERMEDIATE_TOPICS, SOURCE_TOPICS):
-        assert PROGRESS_TOPIC not in topics_
 
 
 def test_a_comment_clause_does_not_hide_a_real_use():
@@ -452,10 +329,7 @@ def test_the_consumer_reads_uncommitted_with_a_fresh_group_and_the_admin_clients
 
 
 @pytest.fixture
-def run(install_fakes, monkeypatch):
-    monkeypatch.setattr(reset, "WAIT_TIMEOUT_SECONDS", 0.05)
-    monkeypatch.setattr(reset, "POLL_SECONDS", 0.01)
-
+def run(install_fakes):
     def go(
         *,
         statements=(),
@@ -463,12 +337,9 @@ def run(install_fakes, monkeypatch):
         topics=(*SOURCE_TOPICS, *OUTPUT_TOPICS),
         records=None,
         use_case=None,
-        shared=False,
         args=(),
     ):
         h = install_fakes(reset, statements=list(statements), stuck=stuck, topics=topics, records=records)
-        if shared:  # the line a shared environment's deploy ends the card with (D-079)
-            Path(h.card).write_text(Path(h.card).read_text() + "AIOPS_SHARED_ENV=1\n")
         reset.main(["--creds", h.card, *(["--use-case", use_case] if use_case else []), *args])
         return h
 
@@ -479,315 +350,7 @@ def deleted(h) -> set[str]:
     return {name for kind, name in h.events if kind == "deleted"}
 
 
-def test_deletes_the_output_inserts_and_whatever_uses_a_lab_object_but_not_other_statements(run):
-    h = run(
-        statements=[
-            statement("errors", ERRORS),
-            statement("health", HEALTH),
-            statement("release", "-- release\n" + AGENT),
-            statement("health-agent", AGENT.lower()),
-            statement("create-release", CREATE_RELEASE, phase="COMPLETED"),
-            statement("probe", AGENT_PROBE),
-            statement("create-tool", CREATE_TOOL, phase="COMPLETED"),
-            statement("my-exploration", "SELECT * FROM `service_health` LIMIT 5"),
-            statement("other-insert", "INSERT INTO other_table SELECT * FROM service_health"),
-            statement("answer-key-watch", "SELECT * FROM answer_key"),
-        ],
-    )
-    assert deleted(h) == {"errors", "health", "release", "health-agent", "create-release", "probe", "create-tool"}
-    assert set(h.session.statements) == {"my-exploration", "other-insert", "answer-key-watch"}
-
-
-def test_deletes_the_section_5_and_6_inserts_too(run):
-    # D-068, D-070, D-073 and D-089: the two classifier lanes, the router, the responder, the
-    # critical filter and the security agent each write their own table, and so does 6.1's
-    # deduplication (D-088).
-    h = run(
-        statements=[
-            statement("p1-lane", P1_LANE),
-            statement("router", ROUTER),
-            statement("responder", RESPONDER),
-            statement("non-p1-lane", NON_P1_LANE),
-            statement("findings-dedup", FINDINGS_DEDUP),
-            statement("critical-filter", CRITICAL_FILTER),
-            statement("security", SECURITY),
-            statement("tickets-watch", "SELECT * FROM `support_tickets` WHERE `priority` = 'P1'"),
-            statement("scans-watch", "SELECT * FROM `cve_scans` WHERE `cvss_score` >= 9.0"),
-        ],
-    )
-    assert deleted(h) == {
-        "p1-lane",
-        "router",
-        "responder",
-        "non-p1-lane",
-        "findings-dedup",
-        "critical-filter",
-        "security",
-    }
-    assert set(h.session.statements) == {"tickets-watch", "scans-watch"}
-
-
-def test_deletes_statements_that_have_already_finished_too(run):
-    # Their old copies would otherwise pile up in the statement list, one per iteration.
-    h = run(
-        statements=[
-            statement("done", HEALTH, phase="COMPLETED"),
-            statement("failed", AGENT, phase="FAILED"),
-            statement("stopped", HEALTH, phase="STOPPED"),
-            statement("live", HEALTH, phase="DEGRADED"),
-            statement("old-select", "SELECT 1", phase="COMPLETED"),
-        ],
-    )
-    assert deleted(h) == {"done", "failed", "stopped", "live"}
-    assert set(h.session.statements) == {"old-select"}
-
-
-def test_names_all_twelve_tables_when_it_deletes(run, capsys):
-    run(statements=[statement("security", SECURITY)])
-    out = capsys.readouterr().out
-    assert (
-        "write service_error_rate, web_gateway_log_windows, service_health, web_gateway_decisions, payments_decisions, "
-        "ticket_verdicts, ticket_triage, ticket_backlog, checkout_decisions, cve_findings, critical_cves or "
-        "code_security_decisions, or use a lab agent, tool or connection:" in out
-    )
-
-
-def test_deletes_then_drops_then_tombstones_the_decisions_then_empties_the_other_output_topics(run):
-    # One live decision in each decision topic: each gets its tombstone, and no decision topic is
-    # emptied, since delete-records would leave Flink's state downstream as it was (D-076).
-    live = {topic: [(f"{topic}-key".encode(), b"decision")] for topic in DECISION_TOPICS}
-    h = run(statements=[statement("health", HEALTH), statement("agent", AGENT)], records=live)
-    assert h.session.submitted == DROPS
-    assert not any("TABLE" in sql for sql in h.session.submitted)  # the tables are the platform team's
-    assert [(topic, key, value) for topic, _, key, value in h.kafka.produced] == [
-        (topic, f"{topic}-key".encode(), None) for topic in DECISION_TOPICS
-    ]
-    assert sorted(h.admin.emptied) == sorted(INTERMEDIATE_TOPICS)
-    assert [kind for kind, _ in h.events] == [
-        "deleted",
-        "deleted",
-        *["tombstoned"] * len(DECISION_TOPICS),
-        *["emptied"] * len(INTERMEDIATE_TOPICS),
-    ]
-
-
-def test_calls_each_helper_with_its_own_topics(install_fakes, monkeypatch):
-    calls = []
-    monkeypatch.setattr(reset, "tombstone_topics", lambda card, ts, heading: calls.append(("tombstone", ts)) or [])
-    monkeypatch.setattr(
-        reset, "empty_topics", lambda card, ts, heading, skip_missing: calls.append(("empty", ts, skip_missing)) or []
-    )
-    h = install_fakes(reset, topics=OUTPUT_TOPICS)
-    reset.main(["--creds", h.card])
-    # Only demo/ creates the intermediate topics (D-090): a missing one is skipped.
-    assert calls == [("tombstone", DECISION_TOPICS), ("empty", INTERMEDIATE_TOPICS, INTERMEDIATE_TOPICS)]
-
-
-def test_leaves_the_progress_insert_running_and_its_topic_alone(run):
-    # D-076: the decisions it counted are tombstoned, so its counts come down by themselves.
-    h = run(
-        statements=[statement("insert-progress", PROGRESS_INSERT), statement("health", HEALTH)],
-        topics=(*SOURCE_TOPICS, *OUTPUT_TOPICS, PROGRESS_TOPIC),
-        records={PROGRESS_TOPIC: [(b"web-gateway", b"score")]},
-    )
-    assert deleted(h) == {"health"}
-    assert "insert-progress" in h.session.statements
-    assert PROGRESS_TOPIC not in h.admin.emptied
-    assert all(topic != PROGRESS_TOPIC for topic, *_ in h.kafka.produced)
-
-
-def test_never_empties_or_tombstones_a_source_topic(run):
-    h = run(statements=[statement("health", HEALTH)], records={"answer_key": [(b"INC0042", b"incident")]})
-    assert not set(h.admin.emptied) & set(SOURCE_TOPICS)
-    assert h.kafka.produced == []
-
-
-def test_a_tombstone_that_is_not_delivered_is_a_problem_and_exits_nonzero(install_fakes, capsys):
-    h = install_fakes(reset, topics=OUTPUT_TOPICS, records={"checkout_decisions": [(b"k", b"v")]})
-    h.kafka.undelivered = 1
-    with pytest.raises(SystemExit) as exit_:
-        reset.main(["--creds", h.card])
-    assert exit_.value.code == 1
-    out = capsys.readouterr().out
-    assert "reset finished with problems: could not tombstone every key of checkout_decisions" in out
-    assert sorted(h.admin.emptied) == sorted(INTERMEDIATE_TOPICS)  # the rest still happened
-    assert "Next, run your statements again" not in out
-
-
-def test_leaves_the_generator_state_alone_even_while_ops_sim_runs(install_fakes, monkeypatch, tmp_path):
-    # ops-sim keeps producing into the source topics throughout the workshop; its state numbers
-    # past them (D-046, D-067, D-068, D-070), so it stays, and there is no ops-sim guard.
-    monkeypatch.setattr(reset, "_local_ops_sim", lambda: ["123  uv run ops-sim"], raising=False)
-    path = state_path(tmp_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text('{"incident_counter": 7, "next_finding_number": 124}')
-    before = path.read_text()
-    h = install_fakes(reset, topics=(*SOURCE_TOPICS, *OUTPUT_TOPICS))
-    reset.main(["--creds", h.card])
-    assert path.read_text() == before
-    assert sorted(h.admin.emptied) == sorted(INTERMEDIATE_TOPICS)
-
-
-def test_a_statement_that_never_goes_away_means_nothing_is_dropped_or_emptied(install_fakes, monkeypatch, capsys):
-    monkeypatch.setattr(reset, "WAIT_TIMEOUT_SECONDS", 0.05)
-    monkeypatch.setattr(reset, "POLL_SECONDS", 0.01)
-    h = install_fakes(
-        reset,
-        statements=[statement("health", HEALTH), statement("agent", AGENT)],
-        stuck=("agent",),
-        topics=OUTPUT_TOPICS,
-    )
-    with pytest.raises(SystemExit) as exit_:
-        reset.main(["--creds", h.card])
-    assert exit_.value.code == 1
-    assert h.admin.emptied == []  # a running INSERT would write into the topic again
-    assert h.session.submitted == []  # and nothing was dropped
-    out = capsys.readouterr().out
-    assert "Nothing was dropped or emptied" in out and "agent" in out
-    assert "INSERT INTO `payments_decisions` SELECT 1;" in out  # its SQL was still printed
-
-
-def test_nothing_to_delete_still_drops_and_empties_and_exits_zero(run, capsys):
-    h = run(statements=[statement("explore", "SELECT 1")])
-    assert sorted(h.admin.emptied) == sorted(INTERMEDIATE_TOPICS)
-    assert h.session.submitted == DROPS
-    assert not any(kind == "deleted" for kind, _ in h.events)
-    assert "No statement writes" in capsys.readouterr().out
-
-
-@pytest.mark.parametrize("failing", ["security_agent", "patch_agent_tool"])
-def test_a_drop_that_fails_is_a_problem_and_the_rest_still_happen(install_fakes, monkeypatch, capsys, failing):
-    h = install_fakes(reset, topics=OUTPUT_TOPICS)
-
-    def wait(name, timeout=180):  # that one DROP fails, every other one completes
-        sql = h.session.submitted[int(name.rsplit("-", 1)[1]) - 1]
-        return {"status": {"phase": "FAILED" if f"`{failing}`" in sql else "COMPLETED"}}
-
-    monkeypatch.setattr(h.session, "wait", wait)
-    with pytest.raises(SystemExit) as exit_:
-        reset.main(["--creds", h.card])
-    assert exit_.value.code == 1
-    out = capsys.readouterr().out
-    assert len(h.session.submitted) == 8
-    assert f"  {failing}: FAILED" in out
-    assert f"reset finished with problems: drop {failing}" in out
-    assert sorted(h.admin.emptied) == sorted(INTERMEDIATE_TOPICS)
-    assert "Next, run your statements again" not in out
-
-
-def test_a_missing_topic_is_reported_and_exits_nonzero(run, capsys):
-    with pytest.raises(SystemExit) as exit_:
-        run(topics=("service_health",))
-    assert exit_.value.code == 1
-    out = capsys.readouterr().out
-    assert "Topic web_gateway_decisions: MISSING" in out
-    assert "Topic service_health: cleared" in out
-
-
-def test_a_missing_intermediate_topic_is_skipped_without_a_word(run, capsys):
-    # D-090: only demo/ creates the seven intermediate tables. A hackathon environment holds the
-    # sources, the decision tables, progress and hackathon_ready.
-    h = run(
-        statements=[statement("health", HEALTH)],
-        topics=(*SOURCE_TOPICS, *DECISION_TOPICS, PROGRESS_TOPIC, HACKATHON_READY_TOPIC, "service_health"),
-    )
-    assert deleted(h) == {"health"}
-    assert h.admin.emptied == ["service_health"]  # the one that is there is still emptied
-    out = capsys.readouterr().out
-    assert "MISSING" not in out and "problems" not in out
-    assert not any(f"Topic {topic}" in out for topic in INTERMEDIATE_TOPICS if topic != "service_health")
-    assert "Next, run your statements again" in out
-
-
-def test_prints_each_deleted_statement_then_the_drops_then_what_was_tombstoned_and_emptied(run, capsys):
-    run(statements=[statement("health-1", HEALTH), statement("agent-1", AGENT)])
-    out = capsys.readouterr().out
-    # the SQL of every deleted statement, in full
-    assert "--- health-1 ---" in out and "WITH enriched AS (SELECT 1) SELECT * FROM enriched;" in out
-    assert "--- agent-1 ---" in out and AGENT in out
-    positions = [
-        out.index("health-1"),
-        out.index("Dropping the 6 agents..."),
-        out.index("  security_agent: dropped"),
-        out.index("Dropping lab 6.2's tool and connection..."),
-        out.index("  patch_agent_connection: dropped"),
-        out.index("Deleting every decision with a tombstone"),
-        out.index("Topic web_gateway_decisions: 0 key(s) tombstoned"),
-        out.index("Topic payments_decisions: 0 key(s) tombstoned"),
-        out.index("Topic code_security_decisions: 0 key(s) tombstoned"),
-        out.index("Emptying the other output topics"),
-        out.index("Topic service_health: cleared"),
-        out.index("Topic cve_findings: cleared"),
-        out.index("Topic critical_cves: cleared"),
-        out.index("Next, run your statements again"),
-    ]
-    assert positions == sorted(positions)
-
-
-def test_the_next_steps_name_every_create_and_insert_in_lab_order(run, capsys):
-    run(statements=[])
-    out = capsys.readouterr().out
-    tail = out[out.index("Next, run your statements again") :]
-    files = (
-        "02_insert_service_error_rate.sql",
-        "02_insert_service_health.sql",
-        "04_insert_web_gateway_log_windows.sql",
-        "05_create_agent_release_agent.sql",
-        "03_create_agent_health_agent.sql",
-        "07_insert_web_gateway_decisions.sql",
-        "05_insert_payments_decisions.sql",
-        "02_create_agent_p1_ticket_classifier.sql",
-        "03_create_agent_non_p1_ticket_classifier.sql",
-        "04_insert_ticket_verdicts_p1.sql",
-        "05_insert_ticket_verdicts_non_p1.sql",
-        "08_insert_ticket_triage_and_backlog.sql",
-        "09_create_agent_ticket_responder.sql",
-        "11_insert_checkout_decisions.sql",
-        "02_insert_cve_findings.sql",
-        "04_insert_critical_cves.sql",
-        "uv run patch-agent",
-        "05_create_connection_patch_agent_connection.sql",
-        "06_create_tool_patch_agent_tool.sql",
-        "07_create_agent_security_agent.sql",
-        "09_insert_code_security_decisions.sql",
-    )
-    steps = [tail.index(f) for f in files]
-    assert steps == sorted(steps)
-    # The steps name no other file, and every one they name is in sql/: D-072 renamed two.
-    named = set(re.findall(r"\b\d\d_\w+\.sql\b", tail))
-    assert named == {f for f in files if f.endswith(".sql")}
-    assert all(any((ROOT / "sql").rglob(name)) for name in named)
-    # D-071: every INSERT reads from the earliest offset, so only CREATE before INSERT matters.
-    assert "earliest" in tail and "CREATE before INSERT" in tail
-    assert "new\n     tunnel URL" in tail
-    # D-088: 6.1 is two statements, and both run again, the deduplication first.
-    assert "`INSERT INTO cve_findings`, then `INSERT INTO critical_cves`" in tail
-    assert "6.4 writes FAILED for every replayed finding" in tail
-    assert "24 hours" in tail and "the ops wall shows misses until they have\ncaught up" in tail
-    # D-076: why the decisions were tombstoned and not emptied.
-    flat = " ".join(tail.split())
-    assert (
-        "web_gateway_decisions, payments_decisions, checkout_decisions and code_security_decisions were deleted with "
-        "a tombstone per key" in flat
-    )
-    assert "upsert tables, and Flink reads a tombstone as a DELETE" in flat
-    assert tail.index("caught up") < tail.index("Restart the ops wall")
-
-
-def test_help_explains_the_command(capsys):
-    with pytest.raises(SystemExit) as exit_:
-        reset.main(["--help"])
-    assert exit_.value.code == 0
-    out = " ".join(capsys.readouterr().out.split())  # argparse wraps to the terminal's width
-    assert "service_health" in out and "web_gateway_decisions" in out and "payments_decisions" in out
-    assert "checkout_decisions" in out
-    assert "cve_findings" in out and "critical_cves" in out and "code_security_decisions" in out
-    assert "with a tombstone" in out and "empty the other eight topics" in out
-    assert "source topics" in out and "ops-sim" in out
-    assert "Run" in out
-
-
-# --- every lab statement under sql/: the plain reset deletes them all ---------------------------
+# --- every lab statement under sql/: a use-case reset deletes none of them ------------------------
 
 USE_CASES = ("web-gateway", "payments", "checkout", "code-security")
 
@@ -806,48 +369,12 @@ EVERY_STATEMENT = [
     ("unrelated-insert", "INSERT INTO other_table SELECT * FROM service_health"),
     ("decisions-of-no-agent", AGENT),  # an INSERT INTO payments_decisions that names neither agent
 ]
-# The lab statements of each use case, by sql/ file.
-LAB_STATEMENTS = {
-    "web-gateway": {
-        "02_insert_service_error_rate.sql",
-        "04_insert_web_gateway_log_windows.sql",
-        "05_create_agent_release_agent.sql",
-        "07_insert_web_gateway_decisions.sql",
-    },
-    "payments": {
-        "02_insert_service_health.sql",
-        "03_create_agent_health_agent.sql",
-        "05_insert_payments_decisions.sql",
-    },
-    "checkout": {
-        "02_create_agent_p1_ticket_classifier.sql",
-        "03_create_agent_non_p1_ticket_classifier.sql",
-        "04_insert_ticket_verdicts_p1.sql",
-        "05_insert_ticket_verdicts_non_p1.sql",
-        "08_insert_ticket_triage_and_backlog.sql",  # the router: by its INSERTs, since it names no agent (D-089)
-        "09_create_agent_ticket_responder.sql",
-        "11_insert_checkout_decisions.sql",
-    },
-    "code-security": {
-        "02_insert_cve_findings.sql",
-        "04_insert_critical_cves.sql",
-        "05_create_connection_patch_agent_connection.sql",
-        "06_create_tool_patch_agent_tool.sql",
-        "07_create_agent_security_agent.sql",
-        "09_insert_code_security_decisions.sql",
-    },
-}
 
 
 def test_the_statement_list_holds_every_sql_file_once():
     names = [name for name, _ in EVERY_STATEMENT]
     assert len(names) == len(set(names))
     assert set(names) >= {p.name for p in (ROOT / "sql").rglob("*.sql")}
-
-
-def test_the_plain_reset_targets_every_lab_statement_and_one_that_names_no_agent_too():
-    every_use_case = set().union(*LAB_STATEMENTS.values())
-    assert {name for name, sql in EVERY_STATEMENT if is_target(sql)} == every_use_case | {"decisions-of-no-agent"}
 
 
 # --- reset --use-case: that use case's decisions, and nothing else (D-079, D-090) ---------------
@@ -1075,15 +602,8 @@ def test_use_case_and_prefix_together_tombstone_its_decisions_then_empty_its_top
     assert "Deleting checkout's decisions with a tombstone" in flat and "the checkout row's correct" in flat
 
 
-@pytest.mark.parametrize("args", [["--topics", "team-checkout-triage"], ["--prefix", "team-checkout"]])
-def test_topics_and_prefix_go_ahead_on_a_shared_card_without_presenter(run, args):
-    h = scoped(run, *args, shared=True, statements=[statement("health", HEALTH)])
-    assert "team-checkout-triage" in h.admin.emptied
-    assert deleted(h) == set()
-
-
-def test_an_empty_topics_list_is_still_a_scoped_reset_not_the_plain_one(run):
-    # `--topics ""` names nothing: it must never fall through to deleting every lab statement.
+def test_an_empty_topics_list_is_still_a_scoped_reset(run):
+    # `--topics ""` names nothing: it must never fall through to the "pass an option" error.
     h = scoped(run, "--topics", "", statements=[statement("health", HEALTH)])
     assert deleted(h) == set() and h.session.submitted == [] and h.events == []
 
@@ -1104,3 +624,34 @@ def test_an_unknown_use_case_is_rejected_with_the_four_choices(capsys):
     err = capsys.readouterr().err
     assert "--use-case" in err and "invalid choice" in err and "nonsense" in err
     assert all(use_case in err for use_case in USE_CASES)
+
+
+# --- the options: nothing on its own, --all alone (D-127) ---------------------------------------
+
+
+def no_go(install_fakes, capsys, *args: str) -> str:
+    """Run reset with `args`, which argparse must reject before anything connects; return stderr."""
+    h = install_fakes(reset, statements=[statement("health", HEALTH)], topics=(*SOURCE_TOPICS, *OUTPUT_TOPICS))
+    with pytest.raises(SystemExit) as exit_:
+        reset.main(["--creds", h.card, *args])
+    assert exit_.value.code == 2
+    assert h.events == [] and h.session.submitted == [] and set(h.session.statements) == {"health"}
+    return capsys.readouterr().err
+
+
+def test_reset_on_its_own_does_nothing_and_says_what_to_pass(install_fakes, capsys):
+    assert "pass --all, or --use-case, --topics or --prefix" in no_go(install_fakes, capsys)
+
+
+@pytest.mark.parametrize("scoped", [["--use-case", "checkout"], ["--topics", "team-x"], ["--prefix", "team-"]])
+def test_all_goes_alone(install_fakes, capsys, scoped):
+    assert "--all can't be combined" in no_go(install_fakes, capsys, "--all", *scoped)
+
+
+@pytest.mark.parametrize("flag", ["--keep-source", "--force"])
+def test_keep_source_and_force_go_with_all(install_fakes, capsys, flag):
+    assert "go with --all" in no_go(install_fakes, capsys, "--use-case", "checkout", flag)
+
+
+def test_reset_has_no_presenter_flag(install_fakes, capsys):
+    assert "--presenter" in no_go(install_fakes, capsys, "--all", "--presenter")

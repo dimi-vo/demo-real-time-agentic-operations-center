@@ -1,5 +1,5 @@
 // The theme, dark or light (D-101): the one picked with the header's Dark | Light, kept in
-// localStorage so a wall's screen keeps it across reloads, else the system's, followed as it
+// localStorage so a dashboard's screen keeps it across reloads, else the system's, followed as it
 // changes. Loaded in <head>, before the page paints, so a light page never flashes dark. The CSS
 // keys off <html data-theme>; the buttons are any [data-theme-choice] (each page's header).
 (() => {

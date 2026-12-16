@@ -15,7 +15,7 @@ Developer tools only: not part of the workshop, and not run by `uv run pytest`.
 |---|---|
 | `arima.py` | Dependency-free replica of `ML_DETECT_ANOMALIES` for AR(p): one model per series, warm-up, refit interval, symmetric bounds `forecast ± z·sigma`, whole-number rounding for traffic. |
 | `calibrate.py` | Checks the replica against what Confluent actually computed, using a recorded `service_health` dump. |
-| `sweep.py` | Runs the **real generator** (`opsgen.Simulation`) at chosen rates and multipliers, through the replica, scored with `evaluate`'s code. |
+| `sweep.py` | Runs the **real generator** (`datagen.Simulation`) at chosen rates and multipliers, through the replica, scored with `evaluate`'s code. |
 
 ```bash
 uv run python -m scripts.tuning.sweep --seeds 4 --hours 3 [--detectors]
@@ -60,7 +60,7 @@ What it simulates:
 - **Data**: three services (median latency 35/140/220 ms). Each 10-s window comes from
   `sampler.window()`: the SUM of 10 per-second Poisson traffic counts and the plain AVG of 10
   per-second latencies, as Flink aggregates `service_metrics` (D-058). It doesn't run
-  `opsgen.Simulation`, so any mean or spike size can be tried. D-059 checked that it agrees with
+  `datagen.Simulation`, so any mean or spike size can be tried. D-059 checked that it agrees with
   the generator: means within 0.1%, spreads within 3%.
 - **Schedule**: the issue-06 rules (D-060). There is one schedule per service, and incidents
   may overlap across services. A service waits 20 s between its incidents, each type has its
@@ -135,8 +135,8 @@ c99.95 [conf=99.95] steady 59.2/h rests 390/300/300: 60.0 inc/h | mix 45/18/37% 
   mostly the first surge's and the first drop's echoes (D-059).
 - `w1:100.0`: % of incidents first flagged in window 1, 2, ... (`wmiss` = never flagged).
 
-Once a setup is chosen, carry it into the code: means in `opsgen/services.py`, spike sizes,
-`max_duration` and rests in `opsgen/engine.py`, detector settings in
+Once a setup is chosen, carry it into the code: means in `datagen/services.py`, spike sizes,
+`max_duration` and rests in `datagen/engine.py`, detector settings in
 `sql/payments/02_insert_service_health.sql`. Then confirm it on the real
 generator with `scripts.tuning.sweep` and live with `evaluate`. `tune.py`'s service constants
 (`MEDIAN`, `TYPES_OF`, `WEIGHTS`) and `sampler.py` mirror the simulator: D-059/D-060, with

@@ -5,13 +5,13 @@ It reads over Kafka with your credential card (`--creds`, default the active car
 platform's topics: the use case's decisions table (web_gateway_decisions, payments_decisions,
 checkout_decisions or code_security_decisions), answer_key and, for an anomaly with no decision,
 the input topic that carries it (support_tickets for checkout, cve_scans for code-security).
-Never a table a team creates, and no Flink statement. It reads uncommitted records, as the wall
-does (D-063), so it shows a decision as soon as the wall does. The decisions table is an upsert
+Never a table a team creates, and no Flink statement. It reads uncommitted records, as the dashboard
+does (D-063), so it shows a decision as soon as the dashboard does. The decisions table is an upsert
 table, read as Flink reads it: the latest value per key, with the keys `uv run reset` tombstoned
 dropped (D-076).
 
 It matches decisions to anomalies as the progress statement does (sql/insert_progress.sql, the
-score on the wall), on the action alone. The anomalies are the use case's answer_key records
+score on the dashboard), on the action alone. The anomalies are the use case's answer_key records
 without an ended_at.
 - web-gateway and payments: an incident's decision is the row on the earliest window that
   overlaps it, window_end > started_at and window_end - 10 s < deadline. A later row on the same
@@ -59,7 +59,7 @@ from rich.table import Table
 from rich.text import Text
 
 from scripts.common.topic_reader import epoch_seconds, iso, jsonable
-from scripts.opswall.state import METRIC_ACTIONS, RESPONDER_ACTIONS, SECURITY_ACTIONS
+from scripts.dashboard.state import METRIC_ACTIONS, RESPONDER_ACTIONS, SECURITY_ACTIONS
 
 ANSWER_KEY = "answer_key"
 # The window size of labs 2.2 and 2.5, which the progress statement writes into its overlap test by
@@ -558,10 +558,10 @@ def report(console: Console, use_case: str, entries: list[Entry], now: float, mi
 
 def _read(console: Console, card: dict, topic: str, upsert: bool = False) -> list[dict] | None:
     """A topic's records over Kafka, None when it doesn't exist. With `upsert`, a decisions table's
-    rows as Flink reads it (`latest_per_key`). Uncommitted records too, as the wall reads them
-    (D-063): Flink commits about once a minute, and a committed read would lag the wall by that
+    rows as Flink reads it (`latest_per_key`). Uncommitted records too, as the dashboard reads them
+    (D-063): Flink commits about once a minute, and a committed read would lag the dashboard by that
     much. A record from a transaction Flink aborts after a failure is replayed with the same key,
-    and the latest wins; one from a statement deleted before it committed stays, as on the wall,
+    and the latest wins; one from a statement deleted before it committed stays, as on the dashboard,
     though the progress statement, which reads committed records, never counts it."""
     from scripts.common.topic_reader import TopicNotFound, latest_per_key, read_topic
 
@@ -610,7 +610,7 @@ def main(argv: list[str] | None = None) -> None:
     console = make_console()
     _, card = load_card(args.creds)
     decisions = _need(console, uc.table, _read(console, card, uc.table, upsert=True), f"Run the INSERT in {uc.insert}")
-    answer_key = _need(console, ANSWER_KEY, _read(console, card, ANSWER_KEY), "Run ops-sim")
+    answer_key = _need(console, ANSWER_KEY, _read(console, card, ANSWER_KEY), "Run data-gen")
     now = time.time()
     entries = match(args.use_case, decisions, answer_key, now)
     inputs: dict[str, dict] = {}

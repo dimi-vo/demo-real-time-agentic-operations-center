@@ -9,7 +9,7 @@ to the cluster.
 It reads the topic from the beginning to its end, then prints the latest record as one JSON line
 and exits 0. When it can't (no card, keys refused, the topic missing or empty, a status other
 than OK) it prints why on one line and exits 1. It never waits for a record to arrive, never
-touches Flink and never produces. `uv run ops-wall --validate-setup` shows the same record in the
+touches Flink and never produces. `uv run dashboard --validate-setup` shows the same record in the
 browser.
 """
 

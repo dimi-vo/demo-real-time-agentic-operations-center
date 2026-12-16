@@ -1,7 +1,7 @@
 """`uv run evaluate` — developer tool (not part of the walkthrough) that compares the
 pipeline's output against the generator's ground truth, `answer_key`.
 
-The ground truth for both halves is `answer_key` (D-076), which ops-sim writes, read once: its
+The ground truth for both halves is `answer_key` (D-076), which data-gen writes, read once: its
 web-gateway and payments records are the incidents the detection and decision halves score
 against, and its checkout records the truly HIGH tickets the ticket half scores against. It
 replaced `service_incidents` (D-046) and `ticket_answer_key` (D-068). It has findings too, but
@@ -30,7 +30,7 @@ it also reads them, together, and prints:
 - false alarms: acting decisions on windows outside every incident, as `progress` counts them
   (D-102).
 
-Ticket half (D-068, D-089): if `support_tickets` and `answer_key` have rows (ops-sim writes
+Ticket half (D-068, D-089): if `support_tickets` and `answer_key` have rows (data-gen writes
 both), it also reads `ticket_verdicts` (lab 5.1, one classifier per SLA lane),
 `ticket_triage` and `ticket_backlog` (lab 5.2's router) and `checkout_decisions` (lab 5.3), and
 prints a "Tickets" section for the tickets created in the scored range:
@@ -177,7 +177,7 @@ CHECKOUT = "checkout"
 USE_CASES = (*METRIC_USE_CASES, CHECKOUT)
 ANSWER_KEY = "answer_key"  # D-076: the ground truth for both halves
 SUPPORT_TICKETS = "support_tickets"
-OPS_SIM = "Run ops-sim"
+DATA_GEN = "Run data-gen"
 # The lab files that fill the ticket tables (D-089): one classifier INSERT per lane writes
 # ticket_verdicts, and the router's statement set splits it into ticket_triage and ticket_backlog.
 P1_LANE_INSERT = "sql/checkout/04_insert_ticket_verdicts_p1.sql"
@@ -393,7 +393,7 @@ def _load_answer_key(args, root: Path) -> list[dict] | None:
         records = _read_table(args.answer_key_topic, args.creds, root)
         if records is not None and args.dump_answer_key:
             _dump(records, args.dump_answer_key)
-    _has_rows(args.answer_key_topic, records, OPS_SIM)
+    _has_rows(args.answer_key_topic, records, DATA_GEN)
     return records
 
 
@@ -453,7 +453,7 @@ def _has_rows(topic: str, records: list[dict] | None, fill: str) -> bool:
 
 
 def _load_filed_tickets(args, root: Path) -> list[dict] | None:
-    """The `support_tickets` records, what ops-sim filed; None when the ticket half can't run
+    """The `support_tickets` records, what data-gen filed; None when the ticket half can't run
     (warned) or another --use-case is scored."""
     if not _wants(args, CHECKOUT):
         return None
@@ -461,7 +461,7 @@ def _load_filed_tickets(args, root: Path) -> list[dict] | None:
         console.print("[dim]No --ticket-rows dump of support_tickets: the ticket half is skipped.[/dim]")
         return None
     tickets = _load_ticket_table(args, root, args.tickets_topic, args.ticket_rows, args.dump_tickets)
-    return tickets if _has_rows(args.tickets_topic, tickets, OPS_SIM) else None
+    return tickets if _has_rows(args.tickets_topic, tickets, DATA_GEN) else None
 
 
 def _load_tickets(args, root: Path, filed: list[dict] | None, answer_key: list[dict] | None) -> TicketTables | None:
@@ -506,7 +506,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.use_case in METRIC_USE_CASES and args.decisions_topic == list(METRIC_DECISIONS):
         args.decisions_topic = [METRIC_USE_CASES[args.use_case][1]]  # its own decisions table only
     records, error_records = _load_rows(args, root), _load_error_rate_rows(args, root)
-    # The answer key is read after the tickets it judges: ops-sim writes a HIGH ticket's record on
+    # The answer key is read after the tickets it judges: data-gen writes a HIGH ticket's record on
     # the ticket's own tick, so every ticket read already has its record, and a missing one means
     # LOW (D-076).
     filed = _load_filed_tickets(args, root)
@@ -625,7 +625,7 @@ def _render(rep: DetectionReport, source: str, gt_source: str, n_incidents: int,
     console.print(t)
     console.print(
         "[dim]warm-up later = WARMING_UP rows after a service's first 5 minutes (expect 0). "
-        "Gaps are expected only where ops-sim was stopped.[/dim]\n"
+        "Gaps are expected only where data-gen was stopped.[/dim]\n"
     )
 
     t = Table(title="Incidents (detection)", title_justify="left")
@@ -678,8 +678,8 @@ def _render(rep: DetectionReport, source: str, gt_source: str, n_incidents: int,
     console.print(
         f"[dim]echo = within a minute after an incident on that service ended. Fresh start = the first "
         f"{FRESH_START_SECONDS / 60:.0f} minutes after the service's first window in the topic (only "
-        f"meaningful if the topic starts at a fresh `reset` + `ops-sim`). restart = signals next to a gap in "
-        f"the data (ops-sim stopped and restarted); not counted as false positives.[/dim]"
+        f"meaningful if the topic starts at a fresh `reset` + `data-gen`). restart = signals next to a gap in "
+        f"the data (data-gen stopped and restarted); not counted as false positives.[/dim]"
     )
     # For information, outside the targets (D-102): the threshold rightly fired on no incident.
     for s in rep.services.values():

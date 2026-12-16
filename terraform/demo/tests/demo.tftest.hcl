@@ -1,7 +1,7 @@
 # The demo root on its own: one environment, named as given, the presenter bound directly as
 # EnvironmentAdmin, the workshop's cluster and pool in it (tested in
 # ../modules/tests/workshop_stack.tftest.hcl), and patch_agent_url, which no resource uses but
-# `uv run create-statements --labs` reads (D-122), still validated. `terraform test` (Terraform
+# `uv run create-statements --with-solution` reads (D-122), still validated. `terraform test` (Terraform
 # >= 1.7 for mock_provider). The provider is mocked, so nothing here talks to Confluent Cloud.
 
 mock_provider "confluent" {
@@ -69,11 +69,11 @@ run "the_demo_output_gives_the_environment_and_the_presenters_commands" {
         "lkc-demo01",
         "https://patch-agent.example.com",
         "presenter@example.com",
-        "uv run create-statements --tfvars terraform/demo/terraform.tfvars --labs\n",
-        "uv run deploy --environment r-taco-demo --demo\n",
+        "uv run create-statements --tfvars terraform/demo/terraform.tfvars --with-solution\n",
+        "uv run deploy --environment r-taco-demo\n",
       ] : strcontains(output.demo, s)
     ])
-    error_message = "the demo output must give the environment, the cluster, the patch agent's endpoint, the presenter, the statements' command and the presenter's deploy command with --demo"
+    error_message = "the demo output must give the environment, the cluster, the patch agent's endpoint, the presenter, the statements' command and the presenter's deploy command"
   }
 }
 

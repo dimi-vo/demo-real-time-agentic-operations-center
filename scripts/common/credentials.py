@@ -2,14 +2,12 @@
 
 The card is `runs/pre-provisioned/credentials/DEMO.env` (a dotenv file of `AIOPS_*`
 values). `credentials.env` at the repo root holds a single pointer, `AIOPS_CARD`, to
-the active card, so the tools (`ops-sim`, `ops-wall`, `reset`, `setup-rtce`) find it
-without a flag. An explicit `--creds` path always wins. `is_shared_env` says whether a
-loaded card is for a shared environment (D-079).
+the active card, so the tools (`data-gen`, `dashboard`, `reset`, `setup-rtce`) find it
+without a flag. An explicit `--creds` path always wins.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from pathlib import Path
 
 from dotenv import dotenv_values
@@ -18,9 +16,6 @@ from scripts.common.paths import credentials_dir, get_project_root
 
 CREDENTIALS_ENV = "credentials.env"
 CARD_POINTER = "AIOPS_CARD"
-# The deploy writes `AIOPS_SHARED_ENV=1` on every card unless `--demo` is given, and leaves the
-# line out of a demo card (D-079, D-123).
-SHARED_ENV_FIELD = "AIOPS_SHARED_ENV"
 
 
 def credentials_env_path(root: Path | None = None) -> Path:
@@ -84,9 +79,3 @@ def load_card(explicit: str | None = None, root: Path | None = None) -> tuple[Pa
     path = resolve_card(explicit, root)
     card = {k: (v or "") for k, v in dotenv_values(path).items()}
     return path, card
-
-
-def is_shared_env(card: Mapping[str, str | None]) -> bool:
-    """Whether this card (as loaded, a dict of its fields) is for a shared environment, where
-    the commands that touch every team's work are the presenter's alone (D-079)."""
-    return (card.get(SHARED_ENV_FIELD) or "").strip() == "1"

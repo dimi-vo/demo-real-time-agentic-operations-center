@@ -1,6 +1,6 @@
-/* The hackathon team pages (D-098), in the ops wall's design: its palette, Geist fonts, dotted
-   page, hairline panels and "+" corner marks, copied from scripts/opswall/static/opswall.css.
-   Dark or light, as the wall (D-101): theme.js sets <html data-theme> from the header's
+/* The hackathon team pages (D-098), in the dashboard's design: its palette, Geist fonts, dotted
+   page, hairline panels and "+" corner marks, copied from scripts/dashboard/static/dashboard.css.
+   Dark or light, as the dashboard (D-101): theme.js sets <html data-theme> from the header's
    Dark | Light, else the system's; every tint is a color-mix() of a token, so it follows. */
 
 @font-face {
@@ -25,7 +25,7 @@
   --raised: #15181D;      /* a card while hovered */
   --hairline: #1E2228;    /* panel borders, the header rule */
   --line: #2A2F37;
-  --line-strong: #3A404A; /* the rule in the header's lockup, as the wall's */
+  --line-strong: #3A404A; /* the rule in the header's lockup, as the dashboard's */
   --text: #ECEDEE;
   --text-2: #8B919B;      /* labels, the COMMENT strings */
   --text-3: #7A808A;
@@ -34,7 +34,7 @@
   --green: #5AD08A;
   --violet: #C4A1FF;      /* the own-table tip's changelog line */
   --teal: #5CCFD6;        /* ... and its startup-mode line */
-  --crit: #FF6B6B;        /* the "Don't" side of a hint's comparison, as the wall's critical red */
+  --crit: #FF6B6B;        /* the "Don't" side of a hint's comparison, as the dashboard's critical red */
   --corner: #5C626C;      /* the "+" corner marks */
   --dots: #171A1F;        /* the page's dot grid */
   --outage: #E76624;      /* the charts' real outages and breaches */
@@ -51,7 +51,7 @@
   font-family: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   box-sizing: border-box;
 }
-/* The light theme, the wall's light tokens (D-101). The outage orange stays; the calm grey lightens. */
+/* The light theme, the dashboard's light tokens (D-101). The outage orange stays; the calm grey lightens. */
 :root[data-theme="light"] {
   color-scheme: light;
   --bg: #F4F5F7;
@@ -93,7 +93,7 @@ a { color: inherit; }
 
 .page, .stack { display: flex; flex-direction: column; gap: 28px; }
 
-/* The header, as the wall's, pinned to the top as the page scrolls. It runs the full width, out into
+/* The header, as the dashboard's, pinned to the top as the page scrolls. It runs the full width, out into
    the gutters, on the page's colour so nothing shows through, and above the panels' corner marks. The
    other half of the 28px above it is the body's padding, which scrolls away. */
 .top {
@@ -104,7 +104,7 @@ a { color: inherit; }
   background: var(--bg); border-bottom: 1px solid var(--hairline);
 }
 .top .logo { width: 28px; height: 28px; flex: none; }
-/* The heading, the wall's lockup (D-105): the name, REAL-TACO, set big, its hyphen amber; a rule; and
+/* The heading, the dashboard's lockup (D-105): the name, REAL-TACO, set big, its hyphen amber; a rule; and
    what it stands for as a two-line caption in spaced capitals, the initials brighter. */
 .top h1 { margin: 0; }
 .top h1 a { display: flex; align-items: center; gap: 12px; text-decoration: none; }
@@ -136,7 +136,7 @@ a { color: inherit; }
 .top .nav-link:hover { background: color-mix(in srgb, var(--c) 30%, transparent); }
 .top .nav-link:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
 .top .nav-link[aria-current="page"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--c); }
-/* The theme's control, Dark | Light, as the wall's: the theme on show pressed. At the right, after the
+/* The theme's control, Dark | Light, as the dashboard's: the theme on show pressed. At the right, after the
    header's links. */
 .top .theme-choice { margin-left: auto; }
 .top .nav + .theme-choice { margin-left: 6px; }

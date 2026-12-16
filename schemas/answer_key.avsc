@@ -2,7 +2,7 @@
   "type": "record",
   "name": "answer_key_value",
   "namespace": "io.confluent.aiops",
-  "doc": "Value schema for the answer_key topic. Repo copy for --dry-run and the schema-vs-DDL drift test (tests/test_schema_vs_ddl.py); live serialization uses the schema Flink registers from sql/source_answer_key.sql. One record per anomaly (D-076): every injected incident, every truly HIGH ticket and every critical finding; an incident gets a second record when it ends (ended_at set), tied by trace_id. For the progress statement, the wall and evaluate only.",
+  "doc": "Value schema for the answer_key topic. Repo copy for --dry-run and the schema-vs-DDL drift test (tests/test_schema_vs_ddl.py); live serialization uses the schema Flink registers from sql/source_answer_key.sql. One record per anomaly (D-076): every injected incident, every truly HIGH ticket and every critical finding; an incident gets a second record when it ends (ended_at set), tied by trace_id. For the progress statement, the dashboard and evaluate only.",
   "fields": [
     {"name": "event_time", "type": ["null", {"type": "long", "logicalType": "local-timestamp-millis"}], "default": null},
     {"name": "trace_id", "type": ["null", "string"], "default": null},

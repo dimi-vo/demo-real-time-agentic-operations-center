@@ -2,12 +2,12 @@
 --
 -- SINGLE SOURCE OF TRUTH for the progress schema. `uv run create-statements` creates this
 -- table and then starts the INSERT in sql/insert_progress.sql, which keeps it filled from
--- answer_key and the four decision tables. Both run in every environment, without --labs: the
--- score belongs to the platform, like the tables, and no lab writes it. ops-wall reads it for
+-- answer_key and the four decision tables. Both run in every environment, without --with-solution: the
+-- score belongs to the platform, like the tables, and no lab writes it. dashboard reads it for
 -- its score table. (D-076)
 --
 -- One row per service_name of answer_key: web-gateway, payments, checkout and code-security.
--- There is no Total row; the wall adds the four up. Over everything the topics hold, each row
+-- There is no Total row; the dashboard adds the four up. Over everything the topics hold, each row
 -- counts:
 -- - anomalies: the anomalies in answer_key, each counted once, by its first record (ended_at
 --   NULL). It is an exact count, not a judgment, so it includes the few still in flight.
@@ -16,7 +16,7 @@
 --   commit_sha.
 -- - wrong_action: anomalies whose decision has another action. An agent's invalid answer counts
 --   here, a null action (a failed call or an answer that did not parse, D-097) included, and so
---   do OBSERVE on an incident and a PATCH with no commit_sha: the patch failed, and the wall's
+--   do OBSERVE on an incident and a PATCH with no commit_sha: the patch failed, and the dashboard's
 --   Issues panel already counts that as missed.
 -- - false_alarms: decisions that match no anomaly and do something: ROLLBACK,
 --   INVESTIGATE_UPSTREAM, SCALE_OUT or PATCH. OBSERVE and DISMISS are "no action", and OBSERVE
@@ -33,23 +33,22 @@
 -- timestamp already says when the row was last written.
 --
 -- An upsert table, keyed by service_name, so each new count replaces the last one. The INSERT
--- is an aggregation that retracts: when `uv run reset` writes a tombstone for every decision
--- (D-076), Flink reads each one as a DELETE and takes that decision back out of the counts, so
--- each row falls to its anomalies with zeros elsewhere, then climbs again as the replayed
--- decisions come in. 'value.fields-include' = 'all' keeps service_name in the value too, so a
+-- is an aggregation that retracts: when `uv run reset --use-case` writes a tombstone for every
+-- decision of a use case (D-076), Flink reads each one as a DELETE and takes that decision back
+-- out of the counts, so the row falls to its anomalies with zeros elsewhere, then climbs again
+-- as the replayed decisions come in. 'value.fields-include' = 'all' keeps service_name in the value too, so a
 -- reader finds every column there; a tombstone has no value, so only a reader that acts on one
 -- decodes the key. The counts are INT NOT NULL, the type SUM gives over the INSERT's 0s and 1s.
 --
--- The platform owns the INSERT, and `uv run reset` never touches it or this table: reset deletes
--- only the statements that write the eight lab output tables or name a lab agent, tool or
--- connection, and empties or tombstones only those tables. `uv run reset-all` deletes the
--- INSERT with every other running statement and empties this topic too; the next
+-- The platform owns the INSERT, and `uv run reset --use-case` never touches it or this table: it
+-- tombstones only that use case's decision table. `uv run reset --all` deletes the INSERT with
+-- every other running statement and empties this topic too; the next
 -- `uv run create-statements` starts the INSERT again.
 --
 -- Delete cleanup (not compaction) with 24h, as on the decision tables: the upsert comes from the
--- changelog mode and the key, not from compaction, and `uv run reset-all` empties the topic with
+-- changelog mode and the key, not from compaction, and `uv run reset --all` empties the topic with
 -- delete-records, which Kafka rejects on a compact-only topic. A row is rewritten whenever its
--- counts change, and ops-sim adds anomalies all day, so 24 h retention never expires a live row.
+-- counts change, and data-gen adds anomalies all day, so 24 h retention never expires a live row.
 -- Read-uncommitted, like the other tables. One bucket keeps the order. No watermark: nothing
 -- reads this table by event time. Not checked live: whether Confluent Cloud accepts
 -- 'value.fields-include' and the key column first. IF NOT EXISTS never changes an existing

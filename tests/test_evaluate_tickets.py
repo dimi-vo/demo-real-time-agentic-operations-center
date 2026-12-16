@@ -119,10 +119,10 @@ def test_a_ticket_with_no_answer_key_record_is_scored_as_low():
 def test_the_answer_key_for_tickets_is_its_checkout_records():
     """D-076: one topic for every use case. A ServiceNow ticket's id shares the INC prefix with an
     incident's, so the service, not the id, says a record is a ticket's. Records written the way
-    ops-sim writes them."""
-    from opsgen.findings import SERVICE as FINDING_SERVICE
-    from opsgen.groundtruth import answer_key_record
-    from opsgen.tickets import ANOMALY_TYPE, SERVICE, NewTicket
+    data-gen writes them."""
+    from datagen.findings import SERVICE as FINDING_SERVICE
+    from datagen.groundtruth import answer_key_record
+    from datagen.tickets import ANOMALY_TYPE, SERVICE, NewTicket
 
     ms = int(T0 * 1000)
     high = NewTicket({"event_time": ms, "ticket_id": "INC0041872", "source": "SERVICENOW", "service_name": SERVICE,
@@ -249,7 +249,7 @@ def test_were_a_ticket_to_have_two_rows_the_latest_written_would_count():
 def test_from_record_reads_a_checkout_decisions_row_and_its_kafka_timestamp():
     """The table's seven columns (D-073) and the time the record was written, which is when the
     responder answered. The table never holds a null action; one read as null counts as INVALID,
-    as on the ops wall, and so does any other value outside the responder's three (D-093)."""
+    as on the dashboard, and so does any other value outside the responder's three (D-093)."""
     d = TicketDecision.from_record({
         "event_time": "2027-01-15T12:00:03.000Z", "ticket_id": "ZD-48215", "source": "ZENDESK",
         "subject": "Checkout is down", "action": " scale_out ", "reason": "Sale traffic.",
@@ -577,8 +577,8 @@ ASK = "Ask your platform team to run `uv run create-statements`, then"
 @pytest.mark.parametrize(
     ("table", "hint", "scored"),
     [
-        ("support_tickets", f"`support_tickets` doesn't exist yet. {ASK} run ops-sim.", False),
-        ("answer_key", f"`answer_key` doesn't exist yet. {ASK} run ops-sim.", False),
+        ("support_tickets", f"`support_tickets` doesn't exist yet. {ASK} run data-gen.", False),
+        ("answer_key", f"`answer_key` doesn't exist yet. {ASK} run data-gen.", False),
         # An environment built before D-089, which created ticket_verdicts and ticket_backlog.
         ("ticket_verdicts", f"`ticket_verdicts` doesn't exist yet. {ASK} run the "
          "INSERTs in sql/checkout/04_insert_ticket_verdicts_p1.sql (P1 lane) and "
@@ -774,7 +774,7 @@ def test_an_answer_key_with_no_checkout_record_scores_every_ticket_as_low(monkey
 
 def test_an_empty_answer_key_skips_the_ticket_half(monkeypatch, capsys):
     out = _main(monkeypatch, capsys, {**_run_tables(), "answer_key": [], "service_health": _health(100)})
-    assert "`answer_key` has no rows yet. Run ops-sim to fill it." in out
+    assert "`answer_key` has no rows yet. Run data-gen to fill it." in out
     assert "Pipeline checks" in out and "Ground truth: answer_key (0 ended incidents)" in out
     assert "Acceptance (D-068, D-089)" not in out
 

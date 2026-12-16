@@ -1,4 +1,4 @@
-"""Shared test fixtures: a fake Flink session and a fake Kafka for `reset` and `reset-all`.
+"""Shared test fixtures: a fake Flink session and a fake Kafka for `reset`.
 
 The fake session holds statements (name, SQL, phase); deleting one removes it, like
 Confluent Cloud's DELETE. The fake admin records which topics were emptied. The fake consumer
@@ -188,7 +188,7 @@ class Harness(SimpleNamespace):
 
 @pytest.fixture
 def install_fakes(monkeypatch, tmp_path):
-    """Point `module.main` (reset or reset-all) at the fakes: no network, no ops-sim, tmp repo root."""
+    """Point `module.main` (reset) at the fakes: no network, no data-gen, tmp repo root."""
 
     def install(module, *, statements=None, stuck=(), topics=(), records=None) -> Harness:
         """`records` maps a topic to the (key, value) records already in its partition 0."""
@@ -208,7 +208,7 @@ def install_fakes(monkeypatch, tmp_path):
         monkeypatch.setattr(topics_mod, "kafka_admin", lambda _card: admin)
         monkeypatch.setattr(topics_mod, "kafka_consumer", kafka.consumer)
         monkeypatch.setattr(topics_mod, "kafka_producer", kafka.producer)
-        monkeypatch.setattr(module, "_local_ops_sim", lambda: [], raising=False)
+        monkeypatch.setattr(module, "_local_data_gen", lambda: [], raising=False)
         return Harness(events=events, session=session, admin=admin, kafka=kafka, card=str(card))
 
     return install
