@@ -1,6 +1,7 @@
 # Confluent Intelligence: Self-Healing IT
 
-<https://github.com/user-attachments/assets/44a9833c-cb96-472e-8362-e2ebcc6c6296>
+<img width="1428" height="582" alt="image" src="https://github.com/user-attachments/assets/ad1d03b8-dbf9-47a8-99fd-afc1c9beba00" />
+
 
 - [I am taking part in the hackathon](#taking-part-in-the-hackathon)
 - [I am preparing the hackathon environment](#preparing-the-hackathon-environment)
