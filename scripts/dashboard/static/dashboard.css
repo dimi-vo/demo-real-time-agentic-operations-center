@@ -186,7 +186,7 @@ body {
 /* Rows: a 2×2 grid in the snapshot's order (D-081), the two of a grid row as tall as each other.
    A row is its main panel alone. */
 .dashboard { display: flex; flex-direction: column; gap: 16px; }  /* its label over the rows, as the scoreboard's */
-.dashboard { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.dashboard-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
 .svc-row { display: grid; min-width: 0; }
 
 .panel {
@@ -903,7 +903,7 @@ html.diagram-open { overflow: hidden; }
 
 /* Under about 1400 px the grid is one column, in the same order. */
 @media (max-width: 1400px) {
-  .dashboard { grid-template-columns: minmax(0, 1fr); }
+  .dashboard-rows { grid-template-columns: minmax(0, 1fr); }
 }
 /* On a narrower screen the Total goes over the leaderboard, as wide as it */
 @media (max-width: 1100px) {
