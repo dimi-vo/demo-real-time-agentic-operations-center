@@ -7440,3 +7440,27 @@ diagram's own presentation view (D-116, D-117) is unchanged.
 **Impact.** `scripts/opswall/{app,server,state}.py`, `static/opswall.js`, `static/index.html`,
 `tests/test_opswall_{server,state}.py`, `terraform/demo/README.md`. `ops-sim --presenter` and
 `reset-all --presenter` are separate flags and stay.
+
+### D-126 · DECISION · `create-statements` rebuilds a changed lab agent, tool or connection
+**What.** Run before the patch-agent tunnel was up, `create-statements --labs` created lab 6.2's
+connection with a stale `patch_agent_url` (a CREATE CONNECTION doesn't contact its endpoint), and
+the tool failed. With the URL fixed in tfvars, the next run stopped at the connection ("its SQL
+changed … run `uv run reset`"), as D-121 decided. Plain `reset` deletes every lab INSERT, drops all
+six agents, tombstones the four decision tables and empties the intermediate topics: the whole demo
+over, for one URL. The user asked on 2026-12-15 to delete what failed and deploy it again instead.
+**Choice.** A lab CREATE AGENT, TOOL or CONNECTION found FAILED, STOPPED or with changed SQL is
+rebuilt by the command: the later statements in the run that use its object, directly or through
+another lab object (`users`, matched with `reset.uses_lab_object`), are deleted, the last first;
+then each object is dropped with `DROP <kind> IF EXISTS` as a `platform-drop-…` statement deleted
+once done, the users' first; then its own statement is recreated, and the run creates the users'
+when it reaches them. For the connection that is the tool, `security_agent` and the code-security
+INSERT; for an agent, its INSERT. A failed DROP stops the run with Flink's reason. `--dry-run` prints
+`rebuild` and `create again (after the rebuild of …)`. `uv run reset` is no longer the next step of
+any create-statements failure.
+**Consequences.** The rebuilt INSERT replays from the earliest offset (D-071), so the agent runs, and
+the security agent calls the patch agent, for every retained row again; its upsert decision table is
+overwritten. Only the run's own `platform-…` statements are deleted: a hand-run statement that uses
+the object isn't, and its DROP may fail.
+**Impact.** `scripts/create_statements.py` (`lab_object`, `users`, `_drop`, `_clear_for_rebuild`,
+`decide`'s `rebuild`, `RESET_STEP` gone), `tests/test_create_statements.py`, `terraform/demo/README.md`,
+`.scratch/statements-rest-api/spec.md` (decision 11).

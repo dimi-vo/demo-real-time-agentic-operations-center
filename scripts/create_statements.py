@@ -20,9 +20,14 @@ role bindings are Terraform's.
 - Each statement has a fixed name, `platform-` and its path under sql/ (sql/source_answer_key.sql
   is platform-source-answer-key), and every run finds it by that name: the live statements are the
   only state. One already RUNNING or COMPLETED with the same SQL is skipped; a FAILED or STOPPED
-  one, or one whose SQL changed, is deleted and created again. A lab CREATE AGENT, TOOL or
-  CONNECTION whose SQL changed stops the run instead: its object exists, so `uv run reset` has to
-  drop it first.
+  one, or one whose SQL changed, is deleted and created again. An INSERT created again replays from
+  the earliest offset (D-071).
+- A lab CREATE AGENT, TOOL or CONNECTION is rebuilt instead (D-126): it has no IF NOT EXISTS, and
+  what uses its object was built on the old one. First the later statements that use the object go,
+  directly or through another lab object (lab 6.2's connection takes the tool, security_agent and
+  the code-security INSERT with it); then the objects are dropped, the users' first; then it is
+  created again, and the run creates the users again when it reaches them. Nothing else is touched,
+  so a wrong patch_agent_url needs no `uv run reset`: fix the tfvars file and run again.
 - Comments are removed before sending; `/*+ ... */` hints and everything quoted stay.
 - First a `SHOW TABLES` must complete (the cluster is ready for Flink). Then one statement at a
   time, in order, each waited on until it is RUNNING or COMPLETED: the order is what keeps every
@@ -38,6 +43,7 @@ import os
 import re
 import sys
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -46,6 +52,7 @@ import requests
 from scripts.common.flink import RUNNING, FlinkAPIError, FlinkSession, send
 from scripts.common.paths import get_project_root
 from scripts.preprovisioned import lookup
+from scripts.reset import uses_lab_object
 
 KEY_VAR, SECRET_VAR = "CONFLUENT_CLOUD_API_KEY", "CONFLUENT_CLOUD_API_SECRET"
 TFVARS_KEY, TFVARS_SECRET = "confluent_cloud_api_key", "confluent_cloud_api_secret"
@@ -129,10 +136,10 @@ DONE_PHASES = {RUNNING, COMPLETED}
 SETTLING_PHASES = {"PENDING", "FAILING", "DELETING"}
 RECREATE_PHASES = {"FAILED", "STOPPED"}
 
-_LAB_OBJECT = re.compile(r"CREATE\s+(AGENT|TOOL|CONNECTION)\b", re.IGNORECASE)
+_LAB_OBJECT = re.compile(r"CREATE\s+(AGENT|TOOL|CONNECTION)\s+`?(\w+)`?", re.IGNORECASE)
 
 FIX_STEP = "Fix it and run the same command again; the FAILED statement is deleted first."
-RESET_STEP = "Run `uv run reset` (no options), then the same command again."
+DROP_STEP = "Fix it and run the same command again."
 AGAIN_STEP = "Run the same command again."
 
 
@@ -314,9 +321,29 @@ def same_sql(a: str, b: str) -> bool:
     return " ".join(a.split()) == " ".join(b.split())
 
 
-def is_lab_object(sql: str) -> bool:
-    """A CREATE AGENT, TOOL or CONNECTION: no IF NOT EXISTS, so it fails while its object exists."""
-    return bool(_LAB_OBJECT.match(sql))
+def lab_object(sql: str) -> tuple[str, str] | None:
+    """(kind, name) of what a CREATE AGENT, TOOL or CONNECTION makes; None for any other statement.
+    They have no IF NOT EXISTS, so each fails while its object exists."""
+    m = _LAB_OBJECT.match(sql)
+    return (m.group(1).upper(), m.group(2)) if m else None
+
+
+def users(entries: list[Entry], sqls: dict[str, str], index: int) -> list[Entry]:
+    """The statements after entries[index] that use the lab object it creates, directly or through
+    another lab object one of them creates; [] when it creates none. They go with it when it is
+    rebuilt. Only later ones can: the order keeps every CREATE before what uses its object."""
+    made = lab_object(sqls[entries[index].path])
+    if made is None:
+        return []
+    objects, found = {made[1]}, []
+    for later in entries[index + 1 :]:
+        sql = sqls[later.path]
+        if uses_lab_object(sql, objects):
+            found.append(later)
+            also = lab_object(sql)
+            if also is not None:
+                objects.add(also[1])
+    return found
 
 
 def _phase(live: dict | None) -> str:
@@ -329,8 +356,8 @@ def _detail(live: dict | None) -> str:
 
 def decide(live: dict | None, sql: str) -> tuple[str, str]:
     """(action, reason) for a statement found as `live` (None: absent). The action is create,
-    skip, recreate, wait (a phase it leaves by itself), reset (a lab object whose SQL changed) or
-    stop (a phase this doesn't know)."""
+    skip, recreate (FAILED, STOPPED or SQL changed), rebuild (the same, for a lab object), wait (a
+    phase it leaves by itself) or stop (a phase this doesn't know)."""
     if live is None:
         return "create", ""
     phase = _phase(live)
@@ -339,32 +366,34 @@ def decide(live: dict | None, sql: str) -> tuple[str, str]:
     if phase in DONE_PHASES:
         if same_sql(str((live.get("spec") or {}).get("statement") or ""), sql):
             return "skip", phase
-        return ("reset" if is_lab_object(sql) else "recreate"), "SQL changed"
-    if phase in RECREATE_PHASES:
-        return "recreate", phase
-    return "stop", phase or "no phase"
+        reason = "SQL changed"
+    elif phase in RECREATE_PHASES:
+        reason = phase
+    else:
+        return "stop", phase or "no phase"
+    return ("rebuild" if lab_object(sql) else "recreate"), reason
 
 
 def _where(entry: Entry) -> str:
     return f"{entry.name}   (sql/{entry.path})"
 
 
-def _failure(session: FlinkSession, entry: Entry, live: dict | None, sql: str) -> Stop:
+def _failure(session: FlinkSession, name: str, where: str, live: dict | None, next_step: str) -> Stop:
     phase = _phase(live) or "gone"
     details = [f"phase: {phase}", f"detail: {_detail(live) or '(none given)'}"]
-    found = session.exceptions(entry.name)[:5]
+    found = session.exceptions(name)[:5]
     if found:
         details.append("exceptions:")
         for item in found:
             when = item.get("timestamp") or item.get("created_at") or ""
             message = str(item.get("message") or item.get("name") or item)[:400]
             details.append(f"  {when}  {message}".rstrip() if when else f"  {message}")
-    return Stop(f"FAILED  {_where(entry)}", details, RESET_STEP if is_lab_object(sql) else FIX_STEP)
+    return Stop(f"FAILED  {where}", details, next_step)
 
 
-def _timed_out(entry: Entry, live: dict | None, what: str) -> Stop:
+def _timed_out(where: str, live: dict | None, what: str) -> Stop:
     return Stop(
-        f"TIMED OUT  {_where(entry)}",
+        f"TIMED OUT  {where}",
         [f"{what} after {WAIT_SECONDS} s (phase {_phase(live) or 'gone'}); the statement is left as it is."],
     )
 
@@ -374,7 +403,7 @@ def _settle(session: FlinkSession, entry: Entry, deadline: float) -> dict | None
     live = session.get(entry.name)
     while _phase(live) in SETTLING_PHASES:
         if time.monotonic() >= deadline:
-            raise _timed_out(entry, live, "Still settling")
+            raise _timed_out(_where(entry), live, "Still settling")
         time.sleep(POLL_SECONDS)
         live = session.get(entry.name)
     return live
@@ -384,45 +413,74 @@ def _wait_gone(session: FlinkSession, entry: Entry, deadline: float) -> None:
     live = session.get(entry.name)
     while live is not None:
         if time.monotonic() >= deadline:
-            raise _timed_out(entry, live, "Still not deleted")
+            raise _timed_out(_where(entry), live, "Still not deleted")
         time.sleep(POLL_SECONDS)
         live = session.get(entry.name)
 
 
-def _await_result(session: FlinkSession, entry: Entry, sql: str, deadline: float) -> str:
+def _await_result(session: FlinkSession, name: str, where: str, next_step: str, deadline: float) -> str:
     """Wait for a statement just created to be RUNNING or COMPLETED, and return that phase."""
     while True:
-        live = session.get(entry.name)
+        live = session.get(name)
         phase = _phase(live)
         if phase in DONE_PHASES:
             return phase
         if live is not None and phase not in {"PENDING", "FAILING"}:
-            raise _failure(session, entry, live, sql)
+            raise _failure(session, name, where, live, next_step)
         if time.monotonic() >= deadline:
-            raise _timed_out(entry, live, "Not RUNNING or COMPLETED")
+            raise _timed_out(where, live, "Not RUNNING or COMPLETED")
         time.sleep(POLL_SECONDS)
 
 
-def apply_one(session: FlinkSession, entry: Entry, sql: str) -> tuple[str, str]:
-    """Bring one statement in line with its SQL: (skipped|created|recreated, the line to print)."""
+def _drop(session: FlinkSession, kind: str, obj: str) -> None:
+    """`DROP <kind> IF EXISTS` the object, as a statement deleted once it completes; a failed one
+    stays for the Console and stops the run."""
+    name = f"platform-drop-{obj.replace('_', '-')}-{int(time.time() * 1000) % 10**9}"
+    sql = f"DROP {kind} IF EXISTS `{obj}`;"
+    session.create(name, sql)
+    _await_result(session, name, f"{sql}   (statement {name})", DROP_STEP, time.monotonic() + WAIT_SECONDS)
+    session.delete(name)
+
+
+def _clear_for_rebuild(session: FlinkSession, sql: str, using_it: Sequence[tuple[Entry, str]]) -> None:
+    """Make way for a lab object created again: delete the statements that use it, the last
+    first, then drop its object and theirs, the last first, since each uses the ones before it.
+    Its own statement is deleted after, as for any recreate."""
+    deadline = time.monotonic() + WAIT_SECONDS
+    for user, _ in reversed(using_it):
+        if session.get(user.name) is not None:
+            session.delete(user.name)
+            print(f"  delete  {user.name}")
+    for user, _ in using_it:
+        _wait_gone(session, user, deadline)
+    objects = [made for made in map(lab_object, [sql, *(user_sql for _, user_sql in using_it)]) if made]
+    for kind, obj in reversed(objects):
+        _drop(session, kind, obj)
+        print(f"  drop    {kind} {obj}")
+
+
+def apply_one(
+    session: FlinkSession, entry: Entry, sql: str, using_it: Sequence[tuple[Entry, str]] = (), width: int = 0
+) -> tuple[str, str]:
+    """Bring one statement in line with its SQL: (skipped|created|recreated, the line to print).
+    `using_it` are the later statements that use its lab object, with their SQL (`users`)."""
     deadline = time.monotonic() + WAIT_SECONDS
     live = _settle(session, entry, deadline)
     action, reason = decide(live, sql)
     if action == "skip":
         return "skipped", f"skip ({reason})"
-    if action == "reset":
-        raise Stop(
-            f"STOPPED BEFORE  {_where(entry)}",
-            ["Its SQL changed, and the object it creates still exists with the old definition."],
-            RESET_STEP,
-        )
     if action == "stop":
         raise Stop(f"UNKNOWN PHASE  {_where(entry)}", [f"phase: {reason}"])
     outcome, label = "created", "create"
-    if action == "recreate":
+    if action == "rebuild":
+        first = f"delete the {len(using_it)} statements that use it, " if using_it else ""
+        print(f"{entry.name:<{width}}  rebuild ({reason}): {first}drop the objects, create again")
+        _clear_for_rebuild(session, sql, using_it)
+        deadline = time.monotonic() + WAIT_SECONDS
+    if action in ("recreate", "rebuild"):
         session.delete(entry.name)
         _wait_gone(session, entry, deadline)
-        outcome, label = "recreated", f"recreate ({reason})"
+        outcome, label = "recreated", f"{action} ({reason})"
     if not session.create(entry.name, sql):
         # 409: an earlier attempt went through unseen. Ours if it holds this SQL: wait on it.
         live = session.get(entry.name)
@@ -431,7 +489,7 @@ def apply_one(session: FlinkSession, entry: Entry, sql: str) -> tuple[str, str]:
                 f"NAME TAKEN  {_where(entry)}",
                 ["The create was refused (409), and the statement by that name holds other SQL."],
             )
-    phase = _await_result(session, entry, sql, deadline)
+    phase = _await_result(session, entry.name, _where(entry), FIX_STEP, deadline)
     return outcome, f"{label} → {phase}"
 
 
@@ -522,8 +580,9 @@ def run(
     try:
         wait_until_ready(session)
         print("ready: cluster, pool and Schema Registry found, SHOW TABLES completed")
-        for entry in entries:
-            outcome, line = apply_one(session, entry, sqls[entry.path])
+        for i, entry in enumerate(entries):
+            using_it = [(user, sqls[user.path]) for user in users(entries, sqls, i)]
+            outcome, line = apply_one(session, entry, sqls[entry.path], using_it, width)
             counts[outcome] += 1
             done += 1
             print(f"{entry.name:<{width}}  {line}")
@@ -553,14 +612,21 @@ def dry_run(
 ) -> None:
     """Print what each statement would get; change nothing."""
     width = max(len(e.name) for e in entries)
-    for entry in entries:
+    rebuilt: dict[str, str] = {}  # a user's name: the lab object rebuilt before it
+    for i, entry in enumerate(entries):
         action, reason = decide(session.get(entry.name), sqls[entry.path])
+        if entry.name in rebuilt:
+            action, reason = "again", rebuilt[entry.name]
+        if action == "rebuild":
+            for user in users(entries, sqls, i):
+                rebuilt.setdefault(user.name, lab_object(sqls[entry.path])[1])
         line = {
             "create": "create",
             "skip": f"skip ({reason})",
             "recreate": f"recreate ({reason})",
+            "rebuild": f"rebuild ({reason}): drop it and what uses it, create it again",
+            "again": f"create again (after the rebuild of {reason})",
             "wait": f"wait ({reason}), then decide",
-            "reset": "stop: needs uv run reset (SQL changed)",
             "stop": f"stop: unknown phase {reason}",
         }[action]
         print(f"{entry.name:<{width}}  {line}")
@@ -577,8 +643,8 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
             "code_security_decisions. Uses the Global key in --tfvars, else in CONFLUENT_CLOUD_API_KEY and "
             "CONFLUENT_CLOUD_API_SECRET; --tfvars also gives the environment unless it is passed, and with "
             "--labs lab 6.2's endpoint, which only Terraform can give. Safe to run again: unchanged "
-            "statements are skipped, failed or "
-            "changed ones recreated."
+            "statements are skipped, failed or changed ones recreated, and a failed or changed agent, tool "
+            "or connection rebuilt with what uses it."
         )
     )
     parser.add_argument(

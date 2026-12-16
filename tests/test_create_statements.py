@@ -98,7 +98,11 @@ class FakeFlink:
         return self.exc.get(name, [])
 
     def ops(self, op):
-        return [n for o, n in self.calls if o == op and not n.startswith("platform-ready-")]
+        return [n for o, n in self.calls if o == op and not n.startswith(("platform-ready-", "platform-drop-"))]
+
+    def drops(self):
+        """The SQL of every DROP sent, in order."""
+        return [self.sent[n] for o, n in self.calls if o == "create" and n.startswith("platform-drop-")]
 
     def probes(self):
         return [n for o, n in self.calls if o == "create" and n.startswith("platform-ready-")]
@@ -301,12 +305,32 @@ AGENT_SQL = SQLS["web-gateway/05_create_agent_release_agent.sql"]
         (_live(INSERT_SQL, "PENDING"), INSERT_SQL, ("wait", "PENDING")),
         (_live(INSERT_SQL, "DELETING"), INSERT_SQL, ("wait", "DELETING")),
         (_live(INSERT_SQL, "DEGRADED"), INSERT_SQL, ("stop", "DEGRADED")),
-        (_live("CREATE AGENT `release_agent` old", "COMPLETED"), AGENT_SQL, ("reset", "SQL changed")),
-        (_live(AGENT_SQL, "FAILED"), AGENT_SQL, ("recreate", "FAILED")),
+        (_live("CREATE AGENT `release_agent` old", "COMPLETED"), AGENT_SQL, ("rebuild", "SQL changed")),
+        (_live(AGENT_SQL, "FAILED"), AGENT_SQL, ("rebuild", "FAILED")),
     ],
 )
 def test_decide(live, sql, expected):
     assert cs.decide(live, sql) == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        (
+            cs.CONNECTION_FILE,
+            [
+                "code-security/06_create_tool_patch_agent_tool.sql",
+                "code-security/07_create_agent_security_agent.sql",
+                "code-security/09_insert_code_security_decisions.sql",
+            ],
+        ),
+        ("web-gateway/05_create_agent_release_agent.sql", ["web-gateway/07_insert_web_gateway_decisions.sql"]),
+        ("checkout/02_create_agent_p1_ticket_classifier.sql", ["checkout/04_insert_ticket_verdicts_p1.sql"]),
+        ("insert_progress.sql", []),
+    ],
+)
+def test_users_are_the_later_statements_using_the_object_directly_or_through_another(path, expected):
+    assert [e.path for e in cs.users(ALL, SQLS, ALL.index(BY_PATH[path]))] == expected
 
 
 # --- whole runs -----------------------------------------------------------------------------
@@ -410,30 +434,92 @@ def test_a_failure_stops_the_run_and_says_why(rtce, capsys):
     assert cs.FIX_STEP in out
 
 
-def test_a_failed_lab_object_says_reset(rtce, capsys):
-    agent = BY_PATH["web-gateway/05_create_agent_release_agent.sql"]
-    fake = FakeFlink(outcomes={agent.name: ["FAILED"]}, details={agent.name: "Agent already exists"})
-    assert run(fake, rtce, labs=True) == 1
-    assert cs.RESET_STEP in capsys.readouterr().out
+# --- lab objects: rebuilt with what uses them (D-126) --------------------------------------
+
+CONNECTION = BY_PATH[cs.CONNECTION_FILE]
+TOOL, SECURITY_AGENT, SECURITY_INSERT = (
+    BY_PATH["code-security/06_create_tool_patch_agent_tool.sql"],
+    BY_PATH["code-security/07_create_agent_security_agent.sql"],
+    BY_PATH["code-security/09_insert_code_security_decisions.sql"],
+)
+DROPS_FOR_THE_CONNECTION = [
+    "DROP AGENT IF EXISTS `security_agent`;",
+    "DROP TOOL IF EXISTS `patch_agent_tool`;",
+    "DROP CONNECTION IF EXISTS `patch_agent_connection`;",
+]
+OLD_URL = "https://old-tunnel.example"
 
 
-def test_a_changed_lab_object_stops_before_touching_it(rtce, capsys):
-    agent = BY_PATH["web-gateway/05_create_agent_release_agent.sql"]
+def test_a_changed_connection_is_rebuilt_with_what_uses_it(rtce, capsys):
     existing = existing_all(ALL, lambda e: "RUNNING" if is_insert(e) else "COMPLETED")
-    existing[agent.name] = (
-        "CREATE AGENT `release_agent` USING MODEL `llm_textgen_model` USING PROMPT 'old'",
-        "COMPLETED",
-    )
+    existing[CONNECTION.name] = (SQLS[CONNECTION.path].replace(URL, OLD_URL), "COMPLETED")
     fake = FakeFlink(existing=existing)
     rtce["exists"] = True
-    assert run(fake, rtce, labs=True) == 1
-    assert fake.ops("delete") == []
-    assert fake.ops("create") == []
-    later = ALL[ALL.index(agent) + 1].name
-    assert ("get", later) not in fake.calls
+    assert run(fake, rtce, labs=True) == 0
+    assert fake.ops("delete") == [SECURITY_INSERT.name, SECURITY_AGENT.name, TOOL.name, CONNECTION.name]
+    assert fake.drops() == DROPS_FOR_THE_CONNECTION
+    first_drop = next(i for i, (o, n) in enumerate(fake.calls) if o == "create" and n.startswith("platform-drop-"))
+    assert fake.calls.index(("delete", TOOL.name)) < first_drop < fake.calls.index(("create", CONNECTION.name))
+    assert not [n for n in fake.statements if n.startswith("platform-drop-")], "each DROP is deleted once done"
+    assert fake.ops("create") == [CONNECTION.name, TOOL.name, SECURITY_AGENT.name, SECURITY_INSERT.name]
+    assert URL in fake.statements[CONNECTION.name]["sql"]
     out = capsys.readouterr().out
-    assert f"STOPPED BEFORE  {agent.name}" in out
-    assert cs.RESET_STEP in out
+    assert "rebuild (SQL changed): delete the 3 statements that use it, drop the objects, create again" in out
+    assert f"  delete  {SECURITY_INSERT.name}" in out
+    assert "  drop    CONNECTION patch_agent_connection" in out
+    assert re.search(rf"{CONNECTION.name}\s+rebuild \(SQL changed\) → COMPLETED", out)
+    assert "Done: 3 created, 1 recreated, 39 skipped." in out
+
+
+def test_a_wrong_patch_agent_url_is_fixed_by_running_again_with_the_right_one(rtce, capsys):
+    # First run before the tunnel is up: the connection takes any URL, the tool can't read the card.
+    fake = FakeFlink(outcomes={TOOL.name: ["FAILED"]}, details={TOOL.name: "agent card unreachable"})
+    rtce["fake"] = fake
+    old = {**SQLS, CONNECTION.path: SQLS[CONNECTION.path].replace(URL, OLD_URL)}
+    assert cs.run(fake, ALL, old, ("key", "secret"), "env-1", RESOURCES) == 1
+    assert cs.FIX_STEP in capsys.readouterr().out
+    # The tunnel is up and the tfvars file holds its URL: the same command again.
+    fake.outcomes.clear()
+    fake.calls.clear()
+    assert run(fake, rtce, labs=True) == 0
+    assert fake.ops("delete") == [TOOL.name, CONNECTION.name]
+    assert fake.drops() == DROPS_FOR_THE_CONNECTION
+    assert fake.ops("create") == [CONNECTION.name, TOOL.name, SECURITY_AGENT.name, SECURITY_INSERT.name]
+    assert "Done: 3 created, 1 recreated, 39 skipped." in capsys.readouterr().out
+
+
+def test_a_failed_lab_object_is_rebuilt_alone_when_nothing_uses_it_yet(rtce):
+    agent = BY_PATH["web-gateway/05_create_agent_release_agent.sql"]
+    existing = existing_all(ALL[: ALL.index(agent)], lambda e: "RUNNING" if is_insert(e) else "COMPLETED")
+    existing[agent.name] = (SQLS[agent.path], "FAILED")
+    fake = FakeFlink(existing=existing)
+    assert run(fake, rtce, labs=True) == 0
+    assert fake.ops("delete") == [agent.name]
+    assert fake.drops() == ["DROP AGENT IF EXISTS `release_agent`;"]
+    assert fake.calls.index(("delete", agent.name)) < fake.calls.index(("create", agent.name))
+
+
+def test_a_failed_drop_stops_the_run_and_stays_for_the_console(rtce, capsys):
+    existing = existing_all(ALL, lambda e: "RUNNING" if is_insert(e) else "COMPLETED")
+    existing[CONNECTION.name] = (SQLS[CONNECTION.path].replace(URL, OLD_URL), "COMPLETED")
+    fake = FakeFlink(existing=existing)
+    create = fake.create
+
+    def refuse_the_tool_drop(name, sql):
+        if sql.startswith("DROP TOOL"):
+            fake.outcomes[name] = ["FAILED"]
+            fake.details[name] = "Tool is in use"
+        return create(name, sql)
+
+    fake.create = refuse_the_tool_drop
+    assert run(fake, rtce, labs=True) == 1
+    assert fake.drops() == DROPS_FOR_THE_CONNECTION[:2]
+    assert CONNECTION.name in fake.statements, "the old connection statement stays until its object is dropped"
+    assert [n for n in fake.statements if n.startswith("platform-drop-patch-agent-tool-")]
+    out = capsys.readouterr().out
+    assert "FAILED  DROP TOOL IF EXISTS `patch_agent_tool`;" in out
+    assert "detail: Tool is in use" in out
+    assert cs.DROP_STEP in out
 
 
 def test_a_statement_that_never_settles_times_out_and_is_left_as_it_is(rtce, monkeypatch, capsys):
@@ -514,6 +600,19 @@ def test_a_dry_run_changes_nothing_and_says_what_each_would_get(rtce, capsys):
     assert re.search(r"platform-sink-progress\s+skip \(COMPLETED\)", out)
     assert re.search(r"rtce code_security_decisions\s+create", out)
     assert "nothing was changed" in out
+
+
+def test_a_dry_run_says_a_changed_connection_is_rebuilt_with_what_uses_it(rtce, capsys):
+    existing = existing_all(ALL, lambda e: "RUNNING" if is_insert(e) else "COMPLETED")
+    existing[CONNECTION.name] = (SQLS[CONNECTION.path].replace(URL, OLD_URL), "COMPLETED")
+    fake = FakeFlink(existing=existing)
+    cs.dry_run(fake, ALL, SQLS, ("k", "s"), "env-1", RESOURCES)
+    assert {o for o, _ in fake.calls} == {"get"}
+    out = capsys.readouterr().out
+    assert re.search(rf"{CONNECTION.name}\s+rebuild \(SQL changed\): drop it and what uses it, create it again", out)
+    for user in (TOOL, SECURITY_AGENT, SECURITY_INSERT):
+        assert re.search(rf"{user.name}\s+create again \(after the rebuild of patch_agent_connection\)", out)
+    assert re.search(r"platform-web-gateway-07-insert-web-gateway-decisions\s+skip \(RUNNING\)", out)
 
 
 # --- arguments and main ---------------------------------------------------------------------

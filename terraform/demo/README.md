@@ -119,12 +119,16 @@ and 3, then start `ops-sim` again. `reset-all` stops every running statement, th
 completed `CREATE`s included, and drops the agents, the tool and the connection (D-124).
 `create-statements` starts the progress `INSERT` again.
 
-The same steps bring in a lab's changed SQL, or a new tunnel URL. On its own, `create-statements`
-deletes and recreates a changed `INSERT`, which writes its output topic's rows a second time (a
-decision table's are overwritten, but the agent is called again for every one). It stops at a
-changed `CREATE AGENT`, `CREATE TOOL` or `CREATE CONNECTION`, whose object still exists, and asks
-for `uv run reset`. A new `patch_agent_url` changes the connection's statement, and `ALTER
-CONNECTION` can't change an endpoint.
+A lab's changed SQL, or a new tunnel URL, needs no reset: change the file, or `patch_agent_url`
+in `terraform.tfvars`, and run the same `create-statements` command again. It deletes and
+recreates a changed `INSERT`, which writes its output topic's rows a second time (a decision
+table's are overwritten, but the agent is called again for every one). A changed or failed
+`CREATE AGENT`, `CREATE TOOL` or `CREATE CONNECTION` is rebuilt (D-126), since its object still
+exists and `ALTER CONNECTION` can't change an endpoint: the statements after it that use the
+object go first (for the connection: the tool, the security agent and the code-security
+`INSERT`), then the objects are dropped, then the run creates them all again. Nothing else is
+touched. So if you ran `create-statements` before the tunnel was up, start the tunnel, put its
+URL in `terraform.tfvars` and run the command again.
 
 ## Tearing it down
 
