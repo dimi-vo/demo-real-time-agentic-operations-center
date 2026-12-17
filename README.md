@@ -1,4 +1,22 @@
-# Confluent Intelligence: Self-Healing IT
+# Streamhouse x Autonomous IT
+
+**A Streamhouse implementation in the context of Autonomous IT.**
+
+Service metrics are produced to Confluent Cloud. You do anomaly detection and remediation in **real-time**.
+
+_**What** does this repo do? (high level)_
+- Stream data to Confluent Cloud, Flink performs anomaly detection, Agents take action to correct those anomalies.
+- One of the Streaming Agents acts as the orchestrator and communicates with agents deployed in LangGraph to patch code when CVEs are detected.
+- Multiple Streaming Agents cooperate to handle incidents reported in Zendesk and ServiceNow.
+- Monitor agents with LangFuse. Deploy an HTTP Connector to ingest system metrics to a locally running LangFuse deployment.
+
+_**How** to use this?_
+- Run it as a demo.
+- Run it as a hackathon.
+  - The format has been adjusted to accommodate 3-4 teams working on a use case independently.
+  - Real-Time Monitoring of each team is done with Flink.
+  - tools are provided to participants to reset their progress and debug their architecture.
+  - See the exercises [here](https://dimi-vo.github.io/demo-real-time-agentic-operations-center/site/)
 
 <img width="1428" height="582" alt="image" src="https://github.com/user-attachments/assets/ad1d03b8-dbf9-47a8-99fd-afc1c9beba00" />
 <img width="1403" height="640" alt="image" src="https://github.com/user-attachments/assets/0dd5c3a5-e455-4ff6-951d-4886ebace910" />
