@@ -139,12 +139,19 @@ def test_the_four_decision_tables_are_checked_too():
     )  # fmt: skip
 
 
-def test_the_progress_table_is_checked_too():
+def test_the_progress_and_agent_logs_tables_are_checked_too():
     # D-076: create-statements creates progress, the running score, with the other tables and
-    # starts the INSERT that fills it, so a missing one means it never finished.
+    # starts the INSERT that fills it, so a missing one means it never finished. D-130: and
+    # agent_logs, which every AI_RUN_AGENT call names.
     assert provision.PROGRESS_TABLE == "progress"
-    assert provision.PLATFORM_TABLES == (*provision.SOURCE_TABLES, *provision.DECISION_TABLES, "progress")
-    assert len(provision.PLATFORM_TABLES) == 11
+    assert provision.AGENT_LOGS_TABLE == "agent_logs"
+    assert provision.PLATFORM_TABLES == (
+        *provision.SOURCE_TABLES,
+        *provision.DECISION_TABLES,
+        "progress",
+        "agent_logs",
+    )
+    assert len(provision.PLATFORM_TABLES) == 12
 
 
 def test_the_intermediate_topics_are_the_eight_output_topics_that_are_not_decisions():

@@ -7533,3 +7533,30 @@ files' comments changed (`hackathon_ready.sql`, `sink_progress.sql`), so the nex
 `scripts/reset.py` and `tests/test_reset_all.py`; `terraform/demo/` (`outputs.tf`, `main.tf`,
 `variables.tf`, `terraform.tfvars.example`, its test), `terraform/modules/workshop_stack/main.tf`;
 the three READMEs.
+
+### D-130 · DECISION · Every agent logs into one `agent_logs` table
+**What.** On 2026-12-17 the user asked for Confluent's streaming-agent system log table
+(docs: Monitor Streaming Agents) as part one of an agent-monitoring exercise: one table for all
+agents, always created, and every `AI_RUN_AGENT` call writing to it.
+**Choice.** `sql/agent_logs.sql` is the docs' DDL as written, plus `IF NOT EXISTS`: the eight
+required columns (`agent_name`, `job_id`, `request_id`, `statement_name`, `iteration`, `type`,
+`data`, `metrics`), `'value.format' = 'avro-registry'`, no comments and no other options. The
+schema is fixed (no custom columns), and its `agent_name` column tells the six agents and the three
+teams apart, so one table serves the whole environment. It is a platform statement, sent by
+every `create-statements` run, right after the four decision tables. `AI_RUN_AGENT`'s arguments
+are positional (`agent_name, prompt [, request_id] [, system_table]`), so each solution INSERT now
+passes a `request_id` before `'agent_logs'`: the id of the row its agent decides on, so a decision
+joins to its log rows. That is `ticket_id` for the two classifiers and the responder,
+`finding_id` for the security agent and `CAST(window_end AS STRING)`, the decision tables' key,
+for the release and health agents.
+**Consequences.** It is a platform table like `progress`: `uv run deploy` checks that it exists
+(twelve tables), `reset --all` empties it, and `--topics` and `--prefix` refuse it, since the teams
+share it. `reset --use-case` leaves it alone, because an append-only log can't be cleared one use
+case at a time. The six solution INSERTs changed, so the next `create-statements --with-solution` recreates
+them, replaying from the earliest offset. `all-sql-statements.txt` is regenerated from `sql/`
+with every comment stripped. The participant material (hints, site pages, data-flow diagrams)
+still shows the two-argument call; that is part two.
+**Impact.** `sql/agent_logs.sql` (new), the six agent INSERTs; `scripts/create_statements.py`,
+`scripts/common/topics.py`, `scripts/reset.py`, `scripts/preprovisioned/provision.py`; their
+tests and `tests/test_agent_sql.py`; `all-sql-statements.txt`; the count in
+`terraform/demo/main.tf`'s comment and `terraform/shared-env/README.md`.

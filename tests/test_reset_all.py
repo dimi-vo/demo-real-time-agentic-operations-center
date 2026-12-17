@@ -14,9 +14,9 @@ import pytest
 from datagen.state import state_path
 from scripts import reset
 from scripts.common.lab_objects import LAB_AGENTS
-from scripts.reset import OUTPUT_TOPICS, PROGRESS_TOPIC, SOURCE_TOPICS
+from scripts.reset import AGENT_LOGS_TOPIC, OUTPUT_TOPICS, PROGRESS_TOPIC, SOURCE_TOPICS
 
-ALL_TOPICS = (*SOURCE_TOPICS, *OUTPUT_TOPICS, PROGRESS_TOPIC)
+ALL_TOPICS = (*SOURCE_TOPICS, *OUTPUT_TOPICS, PROGRESS_TOPIC, AGENT_LOGS_TOPIC)
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -82,7 +82,7 @@ def run_reset(install_fakes):
 
 def test_empties_all_nineteen_topics(run_reset):
     # The six source topics, the twelve output topics and progress, the running score (D-076).
-    assert len(ALL_TOPICS) == 19
+    assert len(ALL_TOPICS) == 20
     h = run_reset()
     assert sorted(h.admin.emptied) == sorted(ALL_TOPICS)
     # The decision topics too, with delete-records: they keep delete cleanup, and reset --all deletes
@@ -92,7 +92,7 @@ def test_empties_all_nineteen_topics(run_reset):
 
 def test_keep_source_empties_only_the_output_topics_and_the_score(run_reset):
     h = run_reset("--keep-source")
-    assert sorted(h.admin.emptied) == sorted((*OUTPUT_TOPICS, PROGRESS_TOPIC))
+    assert sorted(h.admin.emptied) == sorted((*OUTPUT_TOPICS, PROGRESS_TOPIC, AGENT_LOGS_TOPIC))
 
 
 def test_stops_the_progress_insert_and_says_to_run_create_statements_again(run_reset, capsys):
@@ -266,4 +266,4 @@ def test_keep_source_goes_ahead_while_a_local_data_gen_runs(install_fakes, monke
     h = install_fakes(reset, topics=ALL_TOPICS)
     monkeypatch.setattr(reset, "_local_data_gen", lambda: pytest.fail("--keep-source looks for no data-gen"))
     reset.main(["--creds", h.card, "--all", "--keep-source"])
-    assert sorted(h.admin.emptied) == sorted((*OUTPUT_TOPICS, PROGRESS_TOPIC))
+    assert sorted(h.admin.emptied) == sorted((*OUTPUT_TOPICS, PROGRESS_TOPIC, AGENT_LOGS_TOPIC))

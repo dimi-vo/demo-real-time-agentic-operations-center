@@ -34,6 +34,8 @@ FROM (
   ) f,
   LATERAL TABLE(AI_RUN_AGENT(
     'security_agent',
-    f.`agent_input`
+    f.`agent_input`,
+    f.`finding_id`,
+    'agent_logs'
   )) AS a(`agent_status`, `agent_response`)
 ) r;

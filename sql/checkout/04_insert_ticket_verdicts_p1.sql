@@ -22,6 +22,8 @@ FROM (
       KEY 'priority' VALUE t.`priority`,
       KEY 'subject' VALUE t.`subject`,
       KEY 'description' VALUE t.`description`
-    )
+    ),
+    t.`ticket_id`,
+    'agent_logs'
   )) AS a(`agent_status`, `agent_response`)
 ) r;

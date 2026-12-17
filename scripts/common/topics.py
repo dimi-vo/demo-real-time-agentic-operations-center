@@ -30,8 +30,8 @@ from scripts.common.tls import tls_conf
 # lanes, and the two queues lab 5.2's router fills from them, D-089, and lab 5.3's ticket
 # decisions, D-073; lab 6.1's findings, each kept once, D-088, and its critical findings, and
 # lab 6.4's patch decisions, D-070). The platform team's `uv run create-statements` creates the
-# sources, the decision topics and PROGRESS_TOPIC below in every environment (D-050, D-122), and
-# the intermediate topics only in the demo environment (D-090).
+# sources, the decision topics, PROGRESS_TOPIC and AGENT_LOGS_TOPIC below in every environment
+# (D-050, D-122, D-130), and the intermediate topics only in the demo environment (D-090).
 SOURCE_TOPICS = (
     "service_metrics",
     "service_deployments",
@@ -79,6 +79,12 @@ INTERMEDIATE_TOPICS = (
 # back out by itself. `reset --all` deletes the INSERT with every running statement and empties
 # this topic too, and the readiness check expects the table.
 PROGRESS_TOPIC = "progress"
+# The agents' system log (D-130): every AI_RUN_AGENT call names it, so each agent's chat messages,
+# model responses, tool calls and errors land here, one table for all agents and teams. Flink
+# writes it, append-only. `reset --all` empties it with the output topics; `--topics` and
+# `--prefix` refuse it, since the teams share it; `reset --use-case` can't split it by use case,
+# so it leaves it alone. The readiness check expects the table.
+AGENT_LOGS_TOPIC = "agent_logs"
 # The setup check: one record the platform team's create-statements writes once
 # (sql/insert_hackathon_ready.sql), which `uv run validate-setup` and `uv run dashboard
 # --validate-setup` read back. It is in none of the lists above on purpose: no reset empties it,

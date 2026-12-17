@@ -32,6 +32,8 @@ FROM (
   ) h,
   LATERAL TABLE(AI_RUN_AGENT(
     'release_agent',
-    h.`agent_input`
+    h.`agent_input`,
+    CAST(h.`window_end` AS STRING),
+    'agent_logs'
   )) AS a(`agent_status`, `agent_response`)
 ) r;

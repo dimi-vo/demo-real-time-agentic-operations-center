@@ -165,9 +165,9 @@ def test_each_name_is_platform_and_the_path_under_sql():
         assert re.fullmatch(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?", name), name
 
 
-def test_the_default_run_sends_the_15_platform_statements_and_with_solution_all_43():
-    assert len(PLATFORM) == 15
-    assert len(ALL) == 43
+def test_the_default_run_sends_the_16_platform_statements_and_with_solution_all_44():
+    assert len(PLATFORM) == 16
+    assert len(ALL) == 44
     assert [e.set for e in ALL].count(cs.INTERMEDIATE) == 8
     assert [e.set for e in ALL].count(cs.SOLUTION) == 20
     assert PLATFORM == [e for e in ALL if e.set == cs.PLATFORM]
@@ -346,7 +346,7 @@ def test_a_fresh_environment_gets_every_statement_in_order_and_rtce_after_its_ta
     assert order[after + 1] == cs.RTCE_TOPIC
     out = capsys.readouterr().out
     assert "ready: " in out
-    assert "Done: 43 created, 0 recreated, 0 skipped." in out
+    assert "Done: 44 created, 0 recreated, 0 skipped." in out
     assert re.search(r"platform-insert-progress\s+create → RUNNING", out)
     assert re.search(r"platform-source-service-metrics\s+create → COMPLETED", out)
 
@@ -380,7 +380,7 @@ def test_a_second_run_skips_everything(rtce, capsys):
     assert fake.ops("create") == []
     assert fake.ops("delete") == []
     out = capsys.readouterr().out
-    assert "Done: 0 created, 0 recreated, 43 skipped." in out
+    assert "Done: 0 created, 0 recreated, 44 skipped." in out
     assert re.search(r"rtce code_security_decisions\s+skip \(exists\)", out)
 
 
@@ -430,7 +430,7 @@ def test_a_failure_stops_the_run_and_says_why(rtce, capsys):
     assert f"FAILED  {failing.name}   (sql/{failing.path})" in out
     assert "detail: Table 'ticket_verdicts' not found" in out
     assert "2026-12-10T10:14:03Z  ValidationException: boom" in out
-    assert f"Stopped: {ALL.index(failing)} of 43 done; nothing after this statement was sent." in out
+    assert f"Stopped: {ALL.index(failing)} of 44 done; nothing after this statement was sent." in out
     assert cs.FIX_STEP in out
 
 
@@ -468,7 +468,7 @@ def test_a_changed_connection_is_rebuilt_with_what_uses_it(rtce, capsys):
     assert f"  delete  {SECURITY_INSERT.name}" in out
     assert "  drop    CONNECTION patch_agent_connection" in out
     assert re.search(rf"{CONNECTION.name}\s+rebuild \(SQL changed\) → COMPLETED", out)
-    assert "Done: 3 created, 1 recreated, 39 skipped." in out
+    assert "Done: 3 created, 1 recreated, 40 skipped." in out
 
 
 def test_a_wrong_patch_agent_url_is_fixed_by_running_again_with_the_right_one(rtce, capsys):
@@ -485,7 +485,7 @@ def test_a_wrong_patch_agent_url_is_fixed_by_running_again_with_the_right_one(rt
     assert fake.ops("delete") == [TOOL.name, CONNECTION.name]
     assert fake.drops() == DROPS_FOR_THE_CONNECTION
     assert fake.ops("create") == [CONNECTION.name, TOOL.name, SECURITY_AGENT.name, SECURITY_INSERT.name]
-    assert "Done: 3 created, 1 recreated, 39 skipped." in capsys.readouterr().out
+    assert "Done: 3 created, 1 recreated, 40 skipped." in capsys.readouterr().out
 
 
 def test_a_failed_lab_object_is_rebuilt_alone_when_nothing_uses_it_yet(rtce):
@@ -654,7 +654,7 @@ def test_main_finds_the_environment_and_its_resources_and_runs(monkeypatch, rtce
         "secret": "secret",
     }
     assert fake.ops("create") == [e.name for e in PLATFORM]
-    assert "workshop_env (env-1): 15 statements" in capsys.readouterr().out
+    assert "workshop_env (env-1): 16 statements" in capsys.readouterr().out
 
 
 # --- HTTP -----------------------------------------------------------------------------------
@@ -917,4 +917,4 @@ def test_main_takes_everything_from_the_tfvars_file_and_says_so(monkeypatch, rtc
     out = capsys.readouterr().out
     assert re.search(rf"{connection.name}\s+skip \(COMPLETED\)", out), "the tfvars endpoint is in the SQL"
     assert f"From {path}: the key, environment_name, patch_agent_url." in out
-    assert "R-TACO-DEMO-env (env-1): 43 statements" in out
+    assert "R-TACO-DEMO-env (env-1): 44 statements" in out

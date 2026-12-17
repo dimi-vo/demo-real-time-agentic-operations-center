@@ -12,8 +12,8 @@ or one or more of `--use-case`, `--topics` and `--prefix`.
    whose SQL it already finds, so the objects would never come back (D-124);
 3. drops the six agents, then lab 6.2's `patch_agent_tool`, then `patch_agent_connection`, since
    each uses the next (D-070). `CREATE AGENT`, `TOOL` and `CONNECTION` have no `IF NOT EXISTS`;
-4. empties the six source topics, the twelve lab output topics and `progress`, all with
-   delete-records. The tables are the platform team's (D-050), so they stay. Only demo/ creates
+4. empties the six source topics, the twelve lab output topics, `progress` and `agent_logs`, all
+   with delete-records. The tables are the platform team's (D-050), so they stay. Only demo/ creates
    the intermediate ones (D-090), so one that is missing is skipped without a word;
 5. deletes the generator's persisted state: the ground truth lives in `answer_key` (D-076).
 
@@ -37,7 +37,7 @@ emptied topic again, or a decision again after its tombstone.
   with `<p>` (a plain prefix, no glob), with delete-records. The cluster's topics are listed
   first, then the chosen ones emptied. The whole command refuses, exiting nonzero with nothing
   emptied or tombstoned, if any named or matched topic is one of the source topics,
-  `progress` or `hackathon_ready`, an internal topic (a name starting with `_`), or a decision
+  `progress`, `agent_logs` or `hackathon_ready`, an internal topic (a name starting with `_`), or a decision
   table, whose message points to `--use-case`. A named topic that doesn't exist, or a prefix that
   matches nothing, is reported the same way: exit nonzero, nothing done.
 """
@@ -61,6 +61,7 @@ from scripts.common.flink import TERMINAL_PHASES, FlinkSession, wait_until_gone
 from scripts.common.lab_objects import LAB_OBJECT_NAMES, drop_lab_objects
 from scripts.common.paths import get_project_root
 from scripts.common.topics import (
+    AGENT_LOGS_TOPIC,
     DECISION_TOPICS,
     HACKATHON_READY_TOPIC,
     INTERMEDIATE_TOPICS,
@@ -86,9 +87,9 @@ USE_CASES = {
 }
 
 # The topics `--topics` and `--prefix` refuse to empty besides the decision tables and the
-# internal ones (D-090): data-gen's inputs, the running score and the setup check. Nothing would
-# write the last one again.
-PROTECTED_TOPICS = (*SOURCE_TOPICS, PROGRESS_TOPIC, HACKATHON_READY_TOPIC)
+# internal ones (D-090): data-gen's inputs, the running score, the agents' shared log (D-130) and
+# the setup check. Nothing would write the last one again.
+PROTECTED_TOPICS = (*SOURCE_TOPICS, PROGRESS_TOPIC, AGENT_LOGS_TOPIC, HACKATHON_READY_TOPIC)
 
 # The header of every reset with --use-case, --topics or --prefix: it leaves the statements alone.
 SCOPED_WARNING = (
@@ -161,7 +162,9 @@ def _refusal(topics: Collection[str]) -> str | None:
         return None
     lines = ["Error: reset won't empty these topics, so it emptied and tombstoned nothing:"]
     if protected:
-        lines.append(f"  {', '.join(protected)}: the platform's (data-gen's inputs, progress and hackathon_ready).")
+        lines.append(
+            f"  {', '.join(protected)}: the platform's (data-gen's inputs, progress, agent_logs and hackathon_ready)."
+        )
     if internal:
         lines.append(f"  {', '.join(internal)}: internal (the name starts with _).")
     if decisions:
@@ -267,8 +270,8 @@ def _reset_all(card: dict, root: Path, keep_source: bool) -> None:
         problems += empty_topics(card, SOURCE_TOPICS, "Emptying the source topics...")
     problems += empty_topics(
         card,
-        (*OUTPUT_TOPICS, PROGRESS_TOPIC),
-        "Emptying the output topics and the score (the tables stay)...",
+        (*OUTPUT_TOPICS, PROGRESS_TOPIC, AGENT_LOGS_TOPIC),
+        "Emptying the output topics, the score and the agent logs (the tables stay)...",
         skip_missing=INTERMEDIATE_TOPICS,
     )
     # The generator's counters number past what the source topics hold, so the state goes with them.
@@ -295,8 +298,8 @@ def main(argv: list[str] | None = None) -> None:
         description=(
             "Start work over. On its own it does nothing: pass --all, or --use-case, --topics or --prefix. "
             "--all stops every statement and drops the lab agents, the tool and the connection, then empties the "
-            "source, output and progress topics. --use-case, --topics and --prefix start one team's work over: no "
-            "statement is deleted and no agent dropped, so stop your statements first."
+            "source, output, progress and agent_logs topics. --use-case, --topics and --prefix start one team's "
+            "work over: no statement is deleted and no agent dropped, so stop your statements first."
         ),
         epilog="Your SQL stays in your workspace: click Run to start a statement again.",
     )
@@ -306,7 +309,7 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help=(
             "Stop every running statement, the progress INSERT included, drop the lab agents, the tool and the "
-            "connection, empty the source, output and progress topics and delete the generator's state."
+            "connection, empty the source, output, progress and agent_logs topics and delete the generator's state."
         ),
     )
     parser.add_argument(
@@ -332,8 +335,8 @@ def main(argv: list[str] | None = None) -> None:
         type=_topic_list,
         metavar="A,B,C",
         help=(
-            "Empty these topics, records only. Refuses the input topics, progress, hackathon_ready, internal topics "
-            "and the decision tables (use --use-case for those)."
+            "Empty these topics, records only. Refuses the input topics, progress, agent_logs, hackathon_ready, "
+            "internal topics and the decision tables (use --use-case for those)."
         ),
     )
     parser.add_argument(

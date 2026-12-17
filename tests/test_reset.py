@@ -15,6 +15,7 @@ import pytest
 from scripts import reset
 from scripts.common import topics
 from scripts.common.topics import (
+    AGENT_LOGS_TOPIC,
     DECISION_TOPICS,
     HACKATHON_READY_TOPIC,
     INTERMEDIATE_TOPICS,
@@ -472,6 +473,7 @@ HACKATHON_TOPICS = (
     *SOURCE_TOPICS,
     *DECISION_TOPICS,
     PROGRESS_TOPIC,
+    AGENT_LOGS_TOPIC,
     HACKATHON_READY_TOPIC,
     *TEAM_TOPICS,
     "_confluent-command",
@@ -536,7 +538,9 @@ def test_a_scoped_reset_warns_first_then_lists_the_topics_then_empties_them(run,
     assert positions == sorted(positions)
 
 
-@pytest.mark.parametrize("topic", [*SOURCE_TOPICS, PROGRESS_TOPIC, HACKATHON_READY_TOPIC, "_confluent-command"])
+@pytest.mark.parametrize(
+    "topic", [*SOURCE_TOPICS, PROGRESS_TOPIC, AGENT_LOGS_TOPIC, HACKATHON_READY_TOPIC, "_confluent-command"]
+)
 def test_topics_refuses_the_platforms_topics_and_internal_ones_and_does_nothing(run, topic):
     message = refused(run, "--topics", f"team-checkout-triage,{topic}", use_case="checkout")
     assert message.startswith("Error: reset won't empty these topics, so it emptied and tombstoned nothing:")
@@ -556,6 +560,7 @@ def test_topics_refuses_a_decision_table_and_points_to_use_case(run, topic):
         ("service_", ["service_metrics", "service_deployments"]),  # two input topics
         ("pro", ["progress"]),
         ("hack", ["hackathon_ready"]),
+        ("agent_", ["agent_logs"]),
         ("_", ["_confluent-command"]),
         ("checkout_", ["checkout_decisions"]),  # a decision table
         ("", ["service_metrics", "progress", "_confluent-command", "code_security_decisions"]),  # every topic

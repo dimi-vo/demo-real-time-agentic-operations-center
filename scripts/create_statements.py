@@ -1,10 +1,10 @@
 """`uv run create-statements` — create the platform's Flink statements over the REST API (D-121).
 
 It sends the workshop's statements, read straight from sql/, to one environment the platform team
-built: by default the 15 every environment gets (the six source tables, the four decision tables,
-progress, the model, the progress INSERT and the setup check's two), and with `--with-solution` the
-demo stack's 43: also the solution, the eight intermediate tables and the labs' twenty statements,
-lab 6.2's connection pointed at the demo root's patch_agent_url (D-129). It also turns the
+built: by default the 16 every environment gets (the six source tables, the four decision tables,
+agent_logs, progress, the model, the progress INSERT and the setup check's two), and with
+`--with-solution` the demo stack's 44: also the solution, the eight intermediate tables and the
+labs' twenty statements, lab 6.2's connection pointed at the demo root's patch_agent_url (D-129). It also turns the
 Real-Time Context Engine on for code_security_decisions, right after that table. The environment,
 the cluster, the pools and the role bindings are Terraform's.
 
@@ -64,9 +64,9 @@ DEFAULT_MODEL = "anthropic.claude-haiku-4-5"
 PLATFORM, INTERMEDIATE, SOLUTION = "platform", "intermediate", "solution"
 
 # Every statement, in the order they are sent. The source tables, the output tables in the order
-# the labs fill them, progress, the model, the progress INSERT, the setup check's table and
-# INSERT, then the labs' statements in lab order. "platform" is always sent; "intermediate" and
-# "solution", the solution, only with --with-solution.
+# the labs fill them, agent_logs (every AI_RUN_AGENT call logs into it, D-130), progress, the model,
+# the progress INSERT, the setup check's table and INSERT, then the labs' statements in lab order.
+# "platform" is always sent; "intermediate" and "solution", the solution, only with --with-solution.
 STATEMENTS: tuple[tuple[str, str], ...] = (
     ("source_service_metrics.sql", PLATFORM),
     ("source_service_deployments.sql", PLATFORM),
@@ -86,6 +86,7 @@ STATEMENTS: tuple[tuple[str, str], ...] = (
     ("code-security/01_create_table_cve_findings.sql", INTERMEDIATE),
     ("code-security/03_create_table_critical_cves.sql", INTERMEDIATE),
     ("code-security/08_create_table_code_security_decisions.sql", PLATFORM),
+    ("agent_logs.sql", PLATFORM),
     ("sink_progress.sql", PLATFORM),
     ("create_model_llm_textgen.sql", PLATFORM),
     ("insert_progress.sql", PLATFORM),

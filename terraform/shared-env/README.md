@@ -168,7 +168,7 @@ uv run create-statements --tfvars terraform/shared-env/terraform.tfvars
 ```
 
 It reads the Global key and `environment_name` from the file, waits until the cluster is ready
-for Flink, then creates the platform's fifteen statements one at a time, in order, and turns the
+for Flink, then creates the platform's sixteen statements one at a time, in order, and turns the
 Real-Time Context Engine on for `code_security_decisions`. If a statement fails, it stops and
 prints Flink's reason; fix that and run the same command again. It skips what already runs.
 
