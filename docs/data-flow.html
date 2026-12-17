@@ -53,6 +53,10 @@ svg:not([data-pm]) .pm-on, svg[data-pm] .pm-off { display: none; }
 .t-boxsub { font-size: 15px; fill: var(--text-2); }
 /* The LangGraph view (D-114): its drawing, or the plain patch agent's. */
 svg:not([data-lg]) .lg-on, svg[data-lg] .lg-off { display: none; }
+/* The Langfuse view (D-132): the agents' logs, through the connector, to Langfuse. */
+svg:not([data-lf]) .lf-on, svg[data-lf] .lf-off { display: none; }
+.connector { fill: color-mix(in srgb, var(--blue) 8%, transparent); stroke: var(--blue); stroke-width: 1.25; }
+.edge.log { stroke-dasharray: 3 3; }
 text { font-family: var(--sans); }
 .t-name { font-family: var(--mono); font-size: 13px; font-weight: 500; fill: var(--text); }
 .t-act { font-family: var(--mono); font-size: 10px; fill: var(--text-2); }
@@ -325,6 +329,36 @@ text { font-family: var(--sans); }
 <g data-uc="sec">
 <path class="edge" d="M1570,877L1652,877" marker-end="url(#arrow)"/>
 </g>
+</g>
+<g class="lf-on">
+<g class="pm-off">
+<g data-uc="wg">
+<path class="edge log" d="M1370,313L1370,321.5Q1370,330 1378.5,330L1616,330Q1626,330 1626,340L1626,710Q1626,720 1636,720L1966,720" marker-end="url(#arrow)"/>
+</g>
+<g data-uc="pay">
+<path class="edge log" d="M1370,547L1370,556.5Q1370,566 1379.5,566L1616,566Q1626,566 1626,576L1626,710Q1626,720 1636,720L1966,720" marker-end="url(#arrow)"/>
+</g>
+<g data-uc="chk">
+<path class="edge log" d="M730,643L730,621Q730,611 740,611L1616,611Q1626,611 1626,621L1626,710Q1626,720 1636,720L1966,720" marker-end="url(#arrow)"/>
+</g>
+<g data-uc="chk">
+<path class="edge log" d="M730,781L730,798Q730,808 740,808L1616,808Q1626,808 1626,798L1626,730Q1626,720 1636,720L1966,720" marker-end="url(#arrow)"/>
+</g>
+<g data-uc="chk">
+<path class="edge log" d="M1580,697L1580,710Q1580,720 1590,720L1966,720" marker-end="url(#arrow)"/>
+</g>
+<g data-uc="sec">
+<path class="edge log" d="M1100,850L1100,818Q1100,808 1110,808L1616,808Q1626,808 1626,798L1626,730Q1626,720 1636,720L1966,720" marker-end="url(#arrow)"/>
+</g>
+</g>
+<g class="pm-on">
+<path class="edge log" d="M1570,720L1966,720" marker-end="url(#arrow)"/>
+</g>
+<path class="edge" d="M2010,740L2010,782" marker-end="url(#arrow)"/>
+<path class="edge" d="M2010,818L2010,860" marker-end="url(#arrow)"/>
+<path class="edge" d="M2010,900L2010,945" marker-end="url(#arrow)"/>
+<path class="edge a2a" d="M2064.0,991L2064.0,1073" marker-end="url(#arrow-ext)"/>
+<text class="t-cap" x="2074.0" y="1020">OTLP · tunnel</text>
 </g>
 <g data-uc="wg">
 <path class="edge" d="M1840,286L1870,286Q1880,286 1880,296L1880,588Q1880,598 1890,598L1907,598" marker-end="url(#arrow)"/>
@@ -685,6 +719,35 @@ text { font-family: var(--sans); }
 <text class="t-name" x="2123.0" y="602.5" text-anchor="middle">progress</text>
 <rect x="2068" y="571.0" width="37.0" height="14" rx="7" style="fill:var(--surface);stroke:var(--hover)" stroke-width="1"/><text class="t-tag" x="2073" y="581.0">topic</text>
 </g>
+<g class="lf-on">
+<g><title>agent_logs: Kafka topic. The agents&#x27; system log (D-130): every AI_RUN_AGENT call writes its chat messages, model responses, tool calls and errors here, one table for every agent and team.</title>
+<rect class="topic" x="1966" y="700.0" width="196" height="40" rx="10"/>
+<text class="t-name" x="2064.0" y="724.5" text-anchor="middle">agent_logs</text>
+<rect x="1976" y="693.0" width="37.0" height="14" rx="7" style="fill:var(--surface);stroke:var(--hover)" stroke-width="1"/><text class="t-tag" x="1981" y="703.0">topic</text>
+</g>
+<g><title>Flink, to JSON: the Langfuse INSERT (uv run langfuse, D-132). Each agent_logs row becomes one OTLP/JSON request body; the trace's root span is sent once per agent and request id (ROW_NUMBER, rn = 1).</title>
+<circle class="op" cx="2010" cy="800" r="18"/><g class="glyph" transform="translate(2010,800) scale(1)"><path d="M-3,-7Q-6,-7 -6,-4V-2Q-6,0 -8.5,0Q-6,0 -6,2V4Q-6,7 -3,7M3,-7Q6,-7 6,-4V-2Q6,0 8.5,0Q6,0 6,2V4Q6,7 3,7"/></g>
+<text class="t-cap" x="2036" y="797">one OTLP body</text>
+<text class="t-cap" x="2036" y="811">per row</text>
+</g>
+<g><title>agent_logs_otlp: Kafka topic. Each agent_logs row as one OTLP/JSON request body (raw format), for the connector (D-132).</title>
+<rect class="topic" x="1966" y="860.0" width="196" height="40" rx="10"/>
+<text class="t-name" x="2064.0" y="884.5" text-anchor="middle">agent_logs_otlp</text>
+<rect x="1976" y="853.0" width="37.0" height="14" rx="7" style="fill:var(--surface);stroke:var(--hover)" stroke-width="1"/><text class="t-tag" x="1981" y="863.0">topic</text>
+</g>
+<g><title>langfuse-sink: Confluent&#x27;s managed HTTP Sink V2 connector (D-132). POSTs each agent_logs_otlp record to Langfuse&#x27;s OTLP endpoint, through the presenter&#x27;s tunnel.</title>
+<rect class="connector" x="1966" y="945.0" width="196" height="46" rx="10"/>
+<text class="t-name" x="2064.0" y="967" text-anchor="middle">langfuse-sink</text>
+<text class="t-act" x="2064.0" y="982" text-anchor="middle">HTTP Sink V2</text>
+<rect x="1976" y="938.0" width="58.6" height="14" rx="7" style="fill:var(--surface);stroke:var(--blue)" stroke-width="1"/><text class="t-tag" x="1981" y="948.0">connector</text>
+</g>
+<g><title>Langfuse: LLM observability, on the presenter&#x27;s laptop (Docker), outside Confluent Cloud: a trace per agent and request id, an observation per agent_logs row.</title>
+<rect class="external" x="1966" y="1073.0" width="196" height="54" rx="10"/>
+<text class="t-name" x="2064.0" y="1099" text-anchor="middle">Langfuse</text>
+<text class="t-act" x="2064.0" y="1115" text-anchor="middle">one trace per agent call</text>
+<rect x="1976" y="1066.0" width="74.8" height="14" rx="7" style="fill:var(--surface);stroke:var(--external)" stroke-width="1"/><text class="t-tag" x="1981" y="1076.0">external app</text>
+</g>
+</g>
 <g data-uc="sec">
 <g class="lg-off">
 <g><title>patch agent: External agent (uv run patch-agent), outside Confluent Cloud, called by the security agent over A2A.</title>
@@ -738,7 +801,7 @@ text { font-family: var(--sans); }
 </g>
 <text class="t-h1" x="24" y="46">Real-Taco · data flow</text>
 <text class="t-sub" x="24" y="70">From data-gen's streams through Flink and the agents, and back.</text>
-<foreignObject x="24" y="86" width="1100" height="30"><div xmlns="http://www.w3.org/1999/xhtml" class="focus"><span class="focus-label" id="focus-label">Focus</span><span class="focus-choice" role="group" aria-labelledby="focus-label"><button type="button" data-focus-choice="all" aria-pressed="true">All</button><button type="button" data-focus-choice="wg" aria-pressed="false"><span class="sw" style="background:var(--uc-wg)"></span>web-gateway</button><button type="button" data-focus-choice="pay" aria-pressed="false"><span class="sw" style="background:var(--uc-pay)"></span>payments</button><button type="button" data-focus-choice="chk" aria-pressed="false"><span class="sw" style="background:var(--uc-chk)"></span>checkout</button><button type="button" data-focus-choice="sec" aria-pressed="false"><span class="sw" style="background:var(--uc-sec)"></span>Code security incidents</button></span><span class="focus-label focus-gap" id="lg-label">Patch agent</span><span class="focus-choice" role="group" aria-labelledby="lg-label"><button type="button" data-lg-toggle aria-pressed="false"><span class="sw" style="background:var(--external)"></span>LangGraph</button></span><span class="focus-label focus-gap" id="pm-label">View</span><span class="focus-choice" role="group" aria-labelledby="pm-label"><button type="button" data-pm-toggle aria-pressed="true" title="Presentation (P)" aria-keyshortcuts="p">Presentation</button></span></div></foreignObject>
+<foreignObject x="24" y="86" width="1400" height="30"><div xmlns="http://www.w3.org/1999/xhtml" class="focus"><span class="focus-label" id="focus-label">Focus</span><span class="focus-choice" role="group" aria-labelledby="focus-label"><button type="button" data-focus-choice="all" aria-pressed="true">All</button><button type="button" data-focus-choice="wg" aria-pressed="false"><span class="sw" style="background:var(--uc-wg)"></span>web-gateway</button><button type="button" data-focus-choice="pay" aria-pressed="false"><span class="sw" style="background:var(--uc-pay)"></span>payments</button><button type="button" data-focus-choice="chk" aria-pressed="false"><span class="sw" style="background:var(--uc-chk)"></span>checkout</button><button type="button" data-focus-choice="sec" aria-pressed="false"><span class="sw" style="background:var(--uc-sec)"></span>Code security incidents</button></span><span class="focus-label focus-gap" id="lg-label">Patch agent</span><span class="focus-choice" role="group" aria-labelledby="lg-label"><button type="button" data-lg-toggle aria-pressed="false"><span class="sw" style="background:var(--external)"></span>LangGraph</button></span><span class="focus-label focus-gap" id="lf-label">Monitor with</span><span class="focus-choice" role="group" aria-labelledby="lf-label"><button type="button" data-lf-toggle aria-pressed="false"><span class="sw" style="background:var(--external)"></span>LangFuse</button></span><span class="focus-label focus-gap" id="pm-label">View</span><span class="focus-choice" role="group" aria-labelledby="pm-label"><button type="button" data-pm-toggle aria-pressed="true" title="Presentation (P)" aria-keyshortcuts="p">Presentation</button></span></div></foreignObject>
 <g class="pm-off">
 <g transform="translate(760,38)"><rect x="0" y="-10" width="32" height="20" rx="6" class="topic"/></g>
 <text class="t-legend" x="800" y="42.5">topic</text>
@@ -752,6 +815,10 @@ text { font-family: var(--sans); }
 <text class="t-legend" x="1236.8" y="42.5">use case</text>
 <g transform="translate(1314.0,38)"><path d="M0,0H30" class="edge loop" marker-end="url(#arrow-amber)"/></g>
 <text class="t-legend" x="1354.0" y="42.5">decision loop</text>
+<g class="lf-on">
+<g transform="translate(1463.2,38)"><rect x="0" y="-10" width="32" height="20" rx="6" class="connector"/></g>
+<text class="t-legend" x="1503.2" y="42.5">connector</text>
+</g>
 <g transform="translate(760,68)"><circle class="op" cx="16" cy="0" r="11.16"/><g class="glyph" transform="translate(16,0) scale(0.62)"><path d="M-9,-4L3,4V-4L-9,4Z"/><circle cx="5" cy="5" r="4.2" class="g-fill"/><path d="M5,2.6V5H6.8"/></g></g>
 <text class="t-legend" x="800" y="72.5">temporal join</text>
 <g transform="translate(909.2,68)"><circle class="op" cx="16" cy="0" r="11.16"/><g class="glyph" transform="translate(16,0) scale(0.62)"><path d="M-7,-5L7,5V-5L-7,5Z"/></g></g>
@@ -768,6 +835,10 @@ text { font-family: var(--sans); }
 <text class="t-legend" x="1477.6000000000001" y="72.5">deduplicate</text>
 <g transform="translate(1574.0000000000002,68)"><path class="op" d="M16,-13.64L25.3,0L16,13.64L6.699999999999999,0Z"/><g class="glyph" transform="translate(16,0) scale(0.62)"><path d="M-6,0H-1M-1,0L5,-5M-1,0L5,5"/></g></g>
 <text class="t-legend" x="1614.0000000000002" y="72.5">route</text>
+<g class="lf-on">
+<g transform="translate(1672.0000000000002,68)"><circle class="op" cx="16" cy="0" r="11.16"/><g class="glyph" transform="translate(16,0) scale(0.62)"><path d="M-3,-7Q-6,-7 -6,-4V-2Q-6,0 -8.5,0Q-6,0 -6,2V4Q-6,7 -3,7M3,-7Q6,-7 6,-4V-2Q6,0 8.5,0Q6,0 6,2V4Q6,7 3,7"/></g></g>
+<text class="t-legend" x="1712.0000000000002" y="72.5">to JSON</text>
+</g>
 </g>
 <g class="pm-on">
 <g transform="translate(760,38)"><rect x="0" y="-10" width="32" height="20" rx="6" class="topic"/></g>
@@ -782,10 +853,18 @@ text { font-family: var(--sans); }
 <text class="t-legend" x="1288.0000000000002" y="42.5">use case</text>
 <g transform="translate(1365.2000000000003,38)"><path d="M0,0H30" class="edge loop" marker-end="url(#arrow-amber)"/></g>
 <text class="t-legend" x="1405.2000000000003" y="42.5">decision loop</text>
+<g class="lf-on">
+<g transform="translate(1514.4000000000003,38)"><rect x="0" y="-10" width="32" height="20" rx="6" class="connector"/></g>
+<text class="t-legend" x="1554.4000000000003" y="42.5">connector</text>
+</g>
 <g transform="translate(760,68)"><circle class="op" cx="16" cy="0" r="11.16"/><g class="glyph" transform="translate(16,0) scale(0.62)"><path d="M-7,-5L7,5V-5L-7,5Z"/></g></g>
 <text class="t-legend" x="800" y="72.5">join</text>
 <g transform="translate(851.6,68)"><circle class="op" cx="16" cy="0" r="11.16"/><g class="glyph" transform="translate(16,0) scale(0.62)"><path d="M5,-6H-5L1,0L-5,6H5"/></g></g>
 <text class="t-legend" x="891.6" y="72.5">aggregate</text>
+<g class="lf-on">
+<g transform="translate(975.2,68)"><circle class="op" cx="16" cy="0" r="11.16"/><g class="glyph" transform="translate(16,0) scale(0.62)"><path d="M-3,-7Q-6,-7 -6,-4V-2Q-6,0 -8.5,0Q-6,0 -6,2V4Q-6,7 -3,7M3,-7Q6,-7 6,-4V-2Q6,0 8.5,0Q6,0 6,2V4Q6,7 3,7"/></g></g>
+<text class="t-legend" x="1015.2" y="72.5">to JSON</text>
+</g>
 </g>
 </svg>
 <script>(() => {
@@ -818,6 +897,15 @@ text { font-family: var(--sans); }
   button.addEventListener("click", () => {
     const on = button.getAttribute("aria-pressed") !== "true";
     if (on) svg.dataset.lg = ""; else delete svg.dataset.lg;
+    button.setAttribute("aria-pressed", String(on));
+  });
+})();</script>
+<script>(() => {
+  const svg = document.querySelector("svg");
+  const button = document.querySelector("[data-lf-toggle]");
+  button.addEventListener("click", () => {
+    const on = button.getAttribute("aria-pressed") !== "true";
+    if (on) svg.dataset.lf = ""; else delete svg.dataset.lf;
     button.setAttribute("aria-pressed", String(on));
   });
 })();</script>

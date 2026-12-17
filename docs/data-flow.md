@@ -14,7 +14,11 @@ the source of truth for `docs/data-flow.html`, the drawing, which
 | Purple dashed container, `LangGraph` tab, solid purple boxes inside | With **LangGraph** pressed: the patch agent's LangGraph deployment, a graph of agents (D-114) |
 | Purple dashed edge | The Real-Time Context Engine: the LangGraph deployment reads a topic over MCP |
 | Grey outlined box, `app` tag | A process outside Confluent Cloud: data-gen, the dashboard, `evaluate` |
+| Blue rounded box, `connector` tag | With **LangFuse** pressed: a Confluent-managed connector, `langfuse-sink` (HTTP Sink V2, D-132) |
+| Purple dashed box, `external app` tag | With **LangFuse** pressed: Langfuse, on the presenter's laptop (D-132) |
+| Dotted grey edge | With **LangFuse** pressed: an agent's log lines into `agent_logs` (D-130) |
 | ○ outline circle with a glyph | One operation of a Flink statement that computes (D-118): ⋈ with a clock a temporal join, ⋈ a join, three boxes a tumbling window, Σ an aggregation, a spike a detection (a threshold or ARIMA); its caption gives the specifics |
+| ○ outline circle with { } | With **LangFuse** pressed: the Langfuse INSERT, each `agent_logs` row written out as one OTLP/JSON body (D-132) |
 | ◇ outline diamond, maybe with a glyph | One operation that keeps some rows: plain a filter, 1 a dedup (the first of each key), a fork a route (one topic into two by a column, out of its top and bottom corners, with what goes each way captioned on its right) |
 | Coloured dashed outline | A use case; it wraps everything that belongs to it, and two outlines overlap where a topic belongs to both |
 | Faint solid outline, label on its edge | A group that is not a use case: the ground truth, and the score |
@@ -32,6 +36,15 @@ A2A, handing off to a dependency agent, a test agent and a review agent, and a p
 **Real-Time Context Engine · MCP**, from the deployment to `web_gateway_logs`. It shows only when both
 its ends do: under **All**, or with web-gateway and Code security incidents both picked. A second click closes it. The page keeps the 117 units the
 deployment needs under the frame even with it closed, so the button never resizes the drawing.
+
+A button after it, **Monitor with: LangFuse**, shows where the agents' logs go (D-132): a dotted line
+out of each of the six agents into `agent_logs`, each tagged with its use case like the agent, then a
+column under the score group, `agent_logs`, the Langfuse INSERT (○ with { }, "one OTLP body per
+row"), `agent_logs_otlp` and the `langfuse-sink` connector, and a purple edge, "OTLP · tunnel", out
+of the frame to Langfuse on the presenter's laptop. In the presentation view the six lines give way
+to one out of the box's right side; the column stays, being the presenter's (`uv run langfuse`), not
+a lab's. A second click closes it. It fits in the canvas as it is, so the button never resizes the
+drawing, and the legend gains "connector" and "to JSON" while it is pressed.
 
 The last button, **View: Presentation**, pressed when the page opens, hides the solution (D-116,
 D-117): every Flink statement, every
@@ -65,6 +78,8 @@ full diagram.
   resolves its incident. That loop is the self-healing.
 - **patch agent** (`uv run patch-agent`, on the participant's laptop) patches a CVE when the
   security agent asks, and replies with the commit.
+- **Langfuse** (with **LangFuse** pressed; the presenter's, in Docker, D-132) gets every agent's
+  log from the `langfuse-sink` connector through a tunnel: a trace per agent and request id.
 - **dashboard · evaluate** read `answer_key`. The dashboard reads every other topic too but
   `web_gateway_logs`, `web_gateway_log_windows`, `cve_findings`, `ticket_triage` and
   `ticket_backlog` (its ticket verdicts come from `ticket_verdicts`), and `progress` fills its
@@ -238,6 +253,13 @@ data-gen ─┤ │ service_deployments ┄┄ (band shared by web-gateway and p
   deployment's left side, runs under the dashboard (captioned there), up between the data-gen bus and
   the frame, and into `web_gateway_logs` from below.
   `answer_key`'s bus runs 117 units lower, under the deployment.
+- With **LangFuse** pressed, the agents' dotted lines gather on a bus left of the decision column:
+  the release and health agents' from under their right ends, the responder's straight down, the
+  P1 classifier's along the band between payments and checkout, the non-P1 classifier's and the
+  security agent's along the band between checkout and code security. They reach `agent_logs`
+  along one line under `checkout_decisions`, crossing `answer_key`'s way up. The column hangs
+  under the score group, right of that way up: `agent_logs`, the INSERT (captioned on its right),
+  `agent_logs_otlp`, `langfuse-sink`; Langfuse sits below the frame under it.
 - dashboard · evaluate sits below the frame, under the ground-truth strip.
 - The score group sits bottom right, under `checkout_decisions`: the progress statement, then
   `progress` in the decision tables' column. `code_security_decisions` comes into the statement

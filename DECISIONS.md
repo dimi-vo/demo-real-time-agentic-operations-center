@@ -7623,6 +7623,13 @@ credential card, and the key pair from the dotenv file (`LANGFUSE_PUBLIC_KEY`,
   `x-langfuse-ingestion-version: 4` so traces show at once. Running the command again sends the
   config again, which covers a new tunnel URL; it then waits up to five minutes for `RUNNING`.
 - `--off` deletes the connector and the INSERT. The table stays, and Langfuse keeps what it got.
+- The data-flow diagram has a **Monitor with: LangFuse** button, after **Patch agent: LangGraph**,
+  off by default, not stored, no key. Pressed, it draws a dotted line from each agent into
+  `agent_logs`, each tagged with its use case, then a column under the score group (`agent_logs`,
+  the INSERT as a new "to JSON" operation, `agent_logs_otlp`, the `langfuse-sink` connector as a
+  new blue shape) and Langfuse below the frame in the external purple. The presentation view draws
+  one line from the box instead of the six; the column stays in both views, as the presenter's.
+  The generator's stale "R-Taco" title became "Real-Taco" before the rebuild.
 **Consequences.** `reset --all` empties `agent_logs_otlp` when it exists and skips it otherwise;
 `--topics` and `--prefix` refuse it; `--use-case` leaves it alone. `reset --all` also deletes the
 INSERT, as it deletes every running statement, so the command runs again after it. A recreated
@@ -7633,4 +7640,5 @@ the connector config are checked offline only.
 **Impact.** `sql/langfuse/`, `scripts/langfuse_export.py`, `pyproject.toml` (the `langfuse`
 command), `scripts/common/topics.py`, `scripts/reset.py`, `tests/test_langfuse_export.py`,
 `tests/test_create_statements.py`, `tests/test_reset.py`, `tests/test_reset_all.py`,
-`all-sql-statements.txt`, `README.md`, `terraform/demo/README.md`, `terraform/shared-env/README.md`.
+`all-sql-statements.txt`, `README.md`, `terraform/demo/README.md`, `terraform/shared-env/README.md`,
+`docs/data-flow.md`, `docs/data-flow.html` (from the gitignored `.scratch/data-flow/build.py`).
