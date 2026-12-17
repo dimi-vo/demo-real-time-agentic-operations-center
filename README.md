@@ -11,12 +11,12 @@
 ## Architecture
 <details>
 <summary>Simplified</summary>
-<img width="1450" height="892" alt="image" src="https://github.com/user-attachments/assets/105f1649-9dda-4098-a30e-2882e5eceaea" />
+<img alt="Simplified data flow" src="docs/png/data-flow-simple-light.png" />
 </details>
 
 <details>
 <summary>Detailed</summary>
-<img width="1515" height="834" alt="image" src="https://github.com/user-attachments/assets/ee24dfaf-ae36-4d30-aaf4-33e9aa7f2200" />
+<img alt="Detailed data flow" src="docs/png/data-flow-light.png" />
 </details>
 
 ## Taking part in the hackathon
