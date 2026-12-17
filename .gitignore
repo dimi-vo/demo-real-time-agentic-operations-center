@@ -200,6 +200,9 @@ api-key-*.txt
 # Local-markdown issue tracker (docs/agents/issue-tracker.md)
 .scratch/
 
+# Langfuse's compose stack and key pair, downloaded and written by the README's steps (D-132)
+/langfuse/
+
 # Local agent-skill scaffolding (kept out of the workshop repo, as in the reference)
 .agents/
 .bob/

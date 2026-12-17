@@ -66,14 +66,22 @@ the [user](../README.md#3-check-that-everyone-is-a-user-in-your-organization),
 
     It reads the Global key, `environment_name` and `patch_agent_url` from the file, and
     creates the statements one at a time, in order. If one fails, it stops and prints Flink's
-    reason; fix that and run the same command again.
+    reason; fix that and run the same command again. When the cause was passing (lab 6.2's A2A
+    endpoint not answering yet, say), add `--retry` to tick which FAILED statements to create
+    again: arrows move, space ticks, enter retries.
 5. **The presenter** runs `uv run deploy --environment <environment_name>` (the line
    `terraform output -raw demo` prints), then `uv run data-gen --presenter` and
    `uv run dashboard --demo`, as in the walkthrough. `--environment` skips the "Which
    environment?" prompt: an OrganizationAdmin sees every environment.
+6. **Optional, Langfuse.** With a tunnel in front of the presenter's local Langfuse
+   (`cloudflared tunnel --url http://localhost:3000 --protocol http2`) and a key pair from its
+   project in `langfuse/keys.env` (the README's "Running Langfuse locally"), `uv run langfuse --url
+   <tunnel URL> --env-file langfuse/keys.env` creates `agent_logs_otlp`, the INSERT that fills it from `agent_logs`, and the `langfuse-sink`
+   connector (D-132): one more statement `RUNNING`. `uv run langfuse --off` deletes the connector
+   and the INSERT.
 
-`confluent flink statement list` then shows twelve statements `RUNNING`, the labs' eleven (5.2's
-router among them) and the progress `INSERT`, and the other 28 statements `COMPLETED`.
+`confluent flink statement list` then shows the labs' `INSERT`s (5.2's router among them) and the
+progress `INSERT` `RUNNING`, and every other statement `COMPLETED`.
 
 **Only on empty output topics.** Run `create-statements --with-solution` only on a new environment, or
 right after `uv run reset --all`. Over output topics that
@@ -96,8 +104,8 @@ it patches, before they reach the live data and the dashboard catches up.
 1. Run `uv run reset --all --keep-source` (D-127). It stops every running statement, the
    progress `INSERT` among them, deletes every statement that names a lab agent, tool or
    connection, the completed `CREATE`s included, drops the six agents, then lab 6.2's tool and
-   connection, and empties the twelve output topics and `progress`. It keeps the sources and the
-   generator's state, so `data-gen` can keep running.
+   connection, and empties the output topics, `progress`, `agent_logs` and `agent_logs_otlp` if it
+   exists. It keeps the sources and the generator's state, so `data-gen` can keep running.
 2. Check that the patch agent and its tunnel are still running. If the tunnel's URL has
    changed, put the new one in `terraform.tfvars` as `patch_agent_url`.
 3. Run the same command as in [Building it](#building-it):
@@ -143,9 +151,8 @@ security agent the patch agent, while `data-gen` runs.
 ### Cost
 
 A Standard Kafka cluster and Flink compute (CFUs on demand, up to `flink_max_cfu`), from the
-apply to the destroy, with twelve statements running all the time, the labs' eleven and the
-progress `INSERT`. The agents' model calls follow
-`data-gen`, at the rates in [Cost](../README.md#cost).
+apply to the destroy, with the labs' `INSERT`s and the progress `INSERT` running all the time.
+The agents' model calls follow `data-gen`, at the rates in [Cost](../README.md#cost).
 
 ### Terraform state
 

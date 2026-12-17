@@ -2,11 +2,11 @@
 and check the environment is ready.
 
 the platform team already built the environment (cluster, Flink pool) and ran `uv run
-create-statements` in it (the six source tables, the four decision tables, `progress` and the
-INSERT that keeps the running score in it, the model). This deploy runs neither Terraform nor
+create-statements` in it (the source tables, the decision tables, `progress` and the
+INSERT that keeps the running score in it, `agent_logs`, the model). This deploy runs neither Terraform nor
 create-statements: it mints a Global key with the Confluent CLI (as the logged-in developer),
 uses it to mint a Kafka and a Schema Registry key over REST, writes the credential card, and
-verifies that those eleven tables and `llm_textgen_model` exist. It doesn't look for the eight
+verifies that those tables and `llm_textgen_model` exist. It doesn't look for the
 intermediate tables: only the demo environment has them (D-090). Key IDs are recorded in
 deployment.env the moment each exists; a run that stops before the card is written deletes the
 keys it minted, so a premature run never burns a Global-key slot.
@@ -29,7 +29,7 @@ from scripts.common import deployment_meta as meta
 from scripts.common.credentials import set_active_card
 from scripts.common.flink import FlinkSession, list_tables, model_exists
 from scripts.common.login_checks import confluent_logged_in
-from scripts.common.topics import DECISION_TOPICS, PROGRESS_TOPIC, SOURCE_TOPICS
+from scripts.common.topics import AGENT_LOGS_TOPIC, DECISION_TOPICS, PROGRESS_TOPIC, SOURCE_TOPICS
 from scripts.preprovisioned import keys, lookup
 
 PREFIX = "DEMO"
@@ -37,15 +37,17 @@ KEY_LOCATION = "Console → API keys → My account"
 MODEL_NAME = "llm_textgen_model"
 # Each table is its topic's: the generator writes the sources, every team's architecture ends
 # in a decision table, and the platform's own INSERT keeps the running score in progress
-# (D-076); the platform team's `uv run create-statements` creates these eleven in every environment
-# (D-050, D-068, D-070, D-073, D-076, D-091, D-102, D-122). The eight intermediate tables
+# (D-076), and every agent logs into agent_logs (D-130); the platform team's `uv run
+# create-statements` creates these in every environment (D-050, D-068, D-070, D-073, D-076,
+# D-091, D-102, D-122, D-130). The intermediate tables
 # (INTERMEDIATE_TOPICS) are not checked: create-statements creates them only in the demo
 # environment, and a hackathon team designs its own (D-090). The lists are `reset`'s
 # (scripts/common/topics.py).
 SOURCE_TABLES = SOURCE_TOPICS
 DECISION_TABLES = DECISION_TOPICS
 PROGRESS_TABLE = PROGRESS_TOPIC
-PLATFORM_TABLES = (*SOURCE_TABLES, *DECISION_TABLES, PROGRESS_TABLE)
+AGENT_LOGS_TABLE = AGENT_LOGS_TOPIC
+PLATFORM_TABLES = (*SOURCE_TABLES, *DECISION_TABLES, PROGRESS_TABLE, AGENT_LOGS_TABLE)
 
 CARD_FIELDS = {
     meta.KEY_GLOBAL_KEY_ID: ("AIOPS_FLINK_API_KEY", "AIOPS_FLINK_API_SECRET"),

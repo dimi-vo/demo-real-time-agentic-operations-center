@@ -7533,3 +7533,130 @@ files' comments changed (`hackathon_ready.sql`, `sink_progress.sql`), so the nex
 `scripts/reset.py` and `tests/test_reset_all.py`; `terraform/demo/` (`outputs.tf`, `main.tf`,
 `variables.tf`, `terraform.tfvars.example`, its test), `terraform/modules/workshop_stack/main.tf`;
 the three READMEs.
+
+### D-130 · DECISION · Every agent logs into one `agent_logs` table
+**What.** On 2026-12-17 the user asked for Confluent's streaming-agent system log table
+(docs: Monitor Streaming Agents) as part one of an agent-monitoring exercise: one table for all
+agents, always created, and every `AI_RUN_AGENT` call writing to it.
+**Choice.** `sql/agent_logs.sql` is the docs' DDL as written, plus `IF NOT EXISTS`: the eight
+required columns (`agent_name`, `job_id`, `request_id`, `statement_name`, `iteration`, `type`,
+`data`, `metrics`), `'value.format' = 'avro-registry'`, no comments and no other options. The
+schema is fixed (no custom columns), and its `agent_name` column tells the six agents and the three
+teams apart, so one table serves the whole environment. It is a platform statement, sent by
+every `create-statements` run, right after the four decision tables. `AI_RUN_AGENT`'s arguments
+are positional (`agent_name, prompt [, request_id] [, system_table]`), so each solution INSERT now
+passes a `request_id` before `'agent_logs'`: the id of the row its agent decides on, so a decision
+joins to its log rows. That is `ticket_id` for the two classifiers and the responder,
+`finding_id` for the security agent and `CAST(window_end AS STRING)`, the decision tables' key,
+for the release and health agents.
+**Consequences.** It is a platform table like `progress`: `uv run deploy` checks that it exists,
+`reset --all` empties it, and `--topics` and `--prefix` refuse it, since the teams
+share it. `reset --use-case` leaves it alone, because an append-only log can't be cleared one use
+case at a time. The six solution INSERTs changed, so the next `create-statements --with-solution` recreates
+them, replaying from the earliest offset. `all-sql-statements.txt` is regenerated from `sql/`
+with every comment stripped. The participant material (hints, site pages, data-flow diagrams)
+still shows the two-argument call; that is part two.
+**Impact.** `sql/agent_logs.sql` (new), the six agent INSERTs; `scripts/create_statements.py`,
+`scripts/common/topics.py`, `scripts/reset.py`, `scripts/preprovisioned/provision.py`; their
+tests and `tests/test_agent_sql.py`; `all-sql-statements.txt`; `terraform/demo/main.tf`'s comment,
+both Terraform READMEs and `provision.py`'s docstring. These no longer count statements or
+tables: one table more changed counts in seven places, three of which went stale anyway. Only
+`test_the_default_run_sends_the_16_platform_statements_and_with_solution_all_44` pins the counts;
+the other tests use `len(ALL)` and `len(PLATFORM)`.
+
+### D-131 · DECISION · `create-statements --retry` ticks which FAILED statements to create again
+**What.** On 2026-12-17 the user asked for a retry flag. A run sometimes fails for a passing
+reason, most often in code-security: lab 6.2's A2A endpoint doesn't answer the first time, so the
+tool can't read the agent card. They want to pick which FAILED statements to retry from a menu,
+retried in creation order.
+**Choice.** `--retry` reads every statement the run would send, lists the FAILED ones in creation
+order in a `questionary` checkbox menu with nothing ticked (arrows move, space ticks, enter
+retries), and hands the ticked ones to the normal run, in creation order whatever order they were
+ticked in. Each is deleted and created again as a normal run would. A ticked agent, tool or
+connection is rebuilt (D-126), so the later statements that use it are created again with it and
+named before the run. That matters most for the first-run case: the run stopped at the tool, so
+the security agent and its INSERT were never sent. `questionary` is a new dependency; the menu
+needs a terminal. Without `--with-solution` the solution's statements aren't candidates, and a
+FAILED one there is named with that hint. `--retry` and `--dry-run` exclude each other.
+**Consequences.** Nothing changes without `--retry`: a plain run still recreates every FAILED
+statement it reaches. After a retry, the statements the stopped run never reached and that weren't
+taken along are counted, with the plain command as the next step.
+**Impact.** `scripts/create_statements.py` (`with_their_users`, `pick`, `retry`, `--retry`),
+`tests/test_create_statements.py`, `pyproject.toml` (questionary);
+`terraform/demo/README.md`, `terraform/shared-env/README.md`.
+
+### D-132 · DECISION · `uv run langfuse` sends `agent_logs` to the presenter's local Langfuse
+**What.** On 2026-12-17 the user asked whether a connector, perhaps the HTTP Sink, could send
+`agent_logs` (D-130) into the Langfuse running in Docker on their laptop, as part of the agent
+monitoring PR. It can, with Flink shaping the rows first.
+**Choice.** The user chose the managed HTTP Sink V2 over a local Python consumer or a
+self-managed Connect worker. It is opt-in and the presenter's, for either stack:
+`uv run langfuse --url <tunnel URL> --env-file <path>` runs after `deploy` and reads the
+credential card, and the key pair from the dotenv file (`LANGFUSE_PUBLIC_KEY`,
+`LANGFUSE_SECRET_KEY`): the user didn't want to export the keys.
+- Langfuse itself runs from upstream's Docker Compose file, pinned to v4.99.0, the version tested.
+  Langfuse 3 and 4 have no single image: they need Postgres, ClickHouse, Redis and MinIO beside
+  the web app and the worker. That one file stands alone (named volumes only), so the README's
+  "Running Langfuse locally" downloads it into `langfuse/` instead of cloning the repository, and
+  writes its `.env` with random secrets (`LANGFUSE_IMAGE_TAG=4.99.0` among them). The `.env` also
+  sets `COMPOSE_PROJECT_NAME=r-taco-langfuse`. Compose otherwise names the project after its
+  directory, so any other checkout in a directory named `langfuse` shares its volumes. On
+  2026-12-17 a Langfuse source clone did exactly that: Postgres kept that stack's password, and
+  langfuse-web looped on P1000. The key pair goes in `langfuse/keys.env`. `.gitignore` holds `/langfuse/`, anchored so `sql/langfuse/` stays.
+- A cloudflared tunnel in front of `localhost:3000` makes Langfuse reachable, as the patch agent
+  is. The command first checks that Langfuse answers through it and takes the keys.
+- It creates `sql/langfuse/01_create_table_agent_logs_otlp.sql`, a `raw` table with one `val`
+  column, and `02_insert_agent_logs_otlp.sql`, reusing create-statements' `apply_one`. A changed,
+  FAILED or STOPPED statement is deleted and created again. create-statements never sends them.
+- The INSERT writes each row as one complete OTLP/JSON request body. Langfuse 4 takes data only
+  through its OTLP endpoint (`/api/public/otel/v1/traces`); the old ingestion API is deprecated.
+  The connector can't build that body itself: the ids are hex, the times nanoseconds, and `data`
+  needs escaping. Ids are MD5 hashes, and times come from `$rowtime`, since agent_logs has no time
+  column. The INSERT reads from the earliest offset, so earlier calls are sent too.
+- One trace per agent and request id, named after the agent, in a session named after the request
+  id, so a ticket's classifier and responder share one. The ticket stream and the 10-second windows
+  are shared too, so a ticket's session also holds every team's agents on that ticket, and a
+  window's session the health and the release agent's calls on it: a session is everything the
+  agents decided about one request or window. Each row is one observation, a span with no parent:
+  - `CHAT_MESSAGES` and `MODEL_RESPONSE` become `generation`s
+  - `TOOL_CALL_REQUEST` and `TOOL_RESPONSE` become `tool`s
+  - `ERROR` becomes an `event` at level ERROR
+  - `data` is one attribute, the input of a `CHAT_MESSAGES` or `TOOL_CALL_REQUEST` row and the
+    output of any other, so no row sends a null input or output
+  - `metrics`, `iteration`, `job_id` and `statement_name` go into metadata; a NULL `metrics` is
+    sent as `{"stringValue":null}`, which Langfuse 4.99 stores as `metrics: null` (its source,
+    `OtelIngestionProcessor.convertValueToPlainJavascript`)
+  Pairing a request with its response waits until real rows show what `data` holds.
+- No root `agent` span. A spike against Langfuse 4.99 showed a span sent twice is kept twice, so
+  a root would need a keep-first dedup on agent and request id. On Confluent Cloud that dedup is
+  append-only because it emits a key's first row only once the watermark passes it, and
+  agent_logs has the default watermark, 180 ms behind each partition's latest `$rowtime`. A root
+  would wait for a later row in its partition or for the partition's idle timeout (10 seconds,
+  growing to 5 minutes with the statement's age), and a row more than 180 ms late would be
+  dropped. A span without a parent is a root to Langfuse, and every row carries
+  `langfuse.trace.name` and `langfuse.session.id`, so a trace is named and in its session from
+  its first row, and gets a root span's input and output.
+- The `langfuse-sink` connector (HTTP Sink V2) reads `agent_logs_otlp` with the card's Kafka key
+  and POSTs each record as it is, Basic auth with the key pair, with
+  `x-langfuse-ingestion-version: 4` so traces show at once. Running the command again sends the
+  config again, which covers a new tunnel URL; it then waits up to five minutes for `RUNNING`.
+- `--off` deletes the connector and the INSERT. The table stays, and Langfuse keeps what it got.
+- The data-flow diagram has a **Monitor with: LangFuse** button, after **Patch agent: LangGraph**,
+  off by default, not stored, no key. Pressed, it draws a dotted line from each agent into
+  `agent_logs`, each tagged with its use case, then a column under the score group (`agent_logs`,
+  the INSERT as a new "to JSON" operation, `agent_logs_otlp`, the `langfuse-sink` connector as a
+  new blue shape) and Langfuse below the frame in the external purple. The presentation view draws
+  one line from the box instead of the six; the column stays in both views, as the presenter's.
+  The generator's stale "R-Taco" title became "Real-Taco" before the rebuild.
+**Consequences.** `reset --all` empties `agent_logs_otlp` when it exists and skips it otherwise;
+`--topics` and `--prefix` refuse it; `--use-case` leaves it alone. `reset --all` also deletes the
+INSERT, as it deletes every running statement, so the command runs again after it. A recreated
+INSERT replays agent_logs, and Langfuse then holds those observations twice. `uv run destroy`
+deletes the Kafka key the connector reads with, so `--off` comes first. Not yet run against
+Confluent Cloud: the SQL's time arithmetic (`TIMESTAMPDIFF` and `DATE_FORMAT` on `$rowtime`) and
+the connector config are checked offline only.
+**Impact.** `sql/langfuse/`, `scripts/langfuse_export.py`, `pyproject.toml` (the `langfuse`
+command), `scripts/common/topics.py`, `scripts/reset.py`, `tests/test_langfuse_export.py`,
+`tests/test_create_statements.py`, `tests/test_reset.py`, `tests/test_reset_all.py`,
+`all-sql-statements.txt`, `README.md`, `terraform/demo/README.md`, `terraform/shared-env/README.md`,
+`docs/data-flow.md`, `docs/data-flow.html` (from the gitignored `.scratch/data-flow/build.py`).

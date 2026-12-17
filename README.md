@@ -3,6 +3,12 @@
 <img width="1428" height="582" alt="image" src="https://github.com/user-attachments/assets/ad1d03b8-dbf9-47a8-99fd-afc1c9beba00" />
 <img width="1403" height="640" alt="image" src="https://github.com/user-attachments/assets/0dd5c3a5-e455-4ff6-951d-4886ebace910" />
 <img width="1400" height="524" alt="image" src="https://github.com/user-attachments/assets/5fb3c48a-228c-4717-888b-230a92b36185" />
+<img width="1847" height="955" alt="image" src="https://github.com/user-attachments/assets/b03fa50e-d761-43f5-a0a1-509934c094e6" />
+<img width="1848" height="958" alt="image" src="https://github.com/user-attachments/assets/9f70ba17-0c33-4fb5-a64d-3bb12a3ee12c" />
+<img width="1849" height="967" alt="image" src="https://github.com/user-attachments/assets/b2294c76-de71-4a17-87b9-cddbaa566131" />
+
+
+
 
 - [I am taking part in the hackathon](#taking-part-in-the-hackathon)
 - [I am preparing the hackathon environment](#preparing-the-hackathon-environment)
@@ -89,9 +95,18 @@ Needs uv, the Confluent CLI, Terraform ≥ 1.3, and a tunnel tool.
     uv run patch-agent --public-url <tunnel URL>
     ```
 
+7. Optional: send the agents' logs to Langfuse. With [Langfuse running locally](#running-langfuse-locally),
+   start the tunnel and keep it running:
+
+    ```bash
+    cloudflared tunnel --url http://localhost:3000 --protocol http2
+    uv run langfuse --url <tunnel URL> --env-file langfuse/keys.env
+    ```
+
 ### Cleaning up
 
-`terraform destroy` in `terraform/shared-env`.
+`uv run langfuse --off` if Langfuse is on, then `terraform destroy` in `terraform/shared-env`. `docker compose down` in
+`langfuse/` stops Langfuse.
 
 ## Running the demo
 
@@ -140,6 +155,14 @@ uv run data-gen --presenter # leave this running
 uv run dashboard            # leave this running
 ```
 
+7. Optional: send the agents' logs to Langfuse. With [Langfuse running locally](#running-langfuse-locally),
+   start the tunnel and keep it running:
+
+    ```bash
+    cloudflared tunnel --url http://localhost:3000 --protocol http2
+    uv run langfuse --url <tunnel URL> --env-file langfuse/keys.env
+    ```
+
 ### Start over
 
 ```bash
@@ -147,13 +170,63 @@ uv run reset --all --keep-source
 uv run create-statements --tfvars terraform/demo/terraform.tfvars --with-solution
 ```
 
-New tunnel URL? Update `patch_agent_url` first.
+New tunnel URL? Update `patch_agent_url` first. Langfuse on? Run `uv run langfuse --url <tunnel URL> --env-file
+langfuse/keys.env` again: the reset deleted its INSERT.
 
 ### Tear down
 
-1. Stop `data-gen`, the patch agent and the tunnel.
-2. `uv run destroy`.
-3. `terraform destroy` in `terraform/demo`.
+1. Stop `data-gen`, the patch agent and the tunnels.
+2. `uv run langfuse --off` if Langfuse is on: `uv run destroy` deletes the Kafka key its connector reads with.
+3. `uv run destroy`.
+4. `terraform destroy` in `terraform/demo`.
+5. `docker compose down` in `langfuse/`, if Langfuse ran.
+
+## Running Langfuse locally
+
+For `uv run langfuse` (D-132): Langfuse's own Docker Compose stack, version 4.99.0, in `langfuse/` (gitignored). Needs
+Docker and openssl. From the repository root:
+
+1. Download the compose file and write its secrets:
+
+    ```bash
+    mkdir -p langfuse && cd langfuse
+    curl -fsSLO https://raw.githubusercontent.com/langfuse/langfuse/v4.99.0/docker-compose.yml
+    sh -c 'PG=$(openssl rand -hex 16); MINIO=$(openssl rand -hex 16); cat > .env <<EOF
+    COMPOSE_PROJECT_NAME=r-taco-langfuse
+    LANGFUSE_IMAGE_TAG=4.99.0
+    DATABASE_URL=postgresql://postgres:$PG@postgres:5432/postgres
+    POSTGRES_PASSWORD=$PG
+    SALT=$(openssl rand -hex 16)
+    ENCRYPTION_KEY=$(openssl rand -hex 32)
+    NEXTAUTH_SECRET=$(openssl rand -hex 32)
+    CLICKHOUSE_PASSWORD=$(openssl rand -hex 16)
+    REDIS_AUTH=$(openssl rand -hex 16)
+    MINIO_ROOT_PASSWORD=$MINIO
+    LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY=$MINIO
+    LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY=$MINIO
+    LANGFUSE_S3_BATCH_EXPORT_SECRET_ACCESS_KEY=$MINIO
+    EOF'
+    ```
+
+2. Start it, and wait until it answers (2 to 3 minutes the first time):
+
+    ```bash
+    docker compose up -d
+    sh -c 'until curl -sf http://localhost:3000/api/public/health; do sleep 5; done'
+    ```
+
+3. Open http://localhost:3000 and sign up: there is no default login. Create an organization and a project, then a key
+   pair under the project's Settings → API Keys, and save it as `langfuse/keys.env`:
+
+    ```bash
+    LANGFUSE_PUBLIC_KEY=pk-lf-...
+    LANGFUSE_SECRET_KEY=sk-lf-...
+    ```
+
+4. Back in the repository root, start the tunnel and `uv run langfuse` (step 7 of either setup). New tunnel URL, after
+   the laptop slept say? Run `uv run langfuse --url <new URL> --env-file langfuse/keys.env` again.
+
+`docker compose down` in `langfuse/` stops it and keeps the traces; `docker compose down -v` deletes them too.
 
 ## Checks
 

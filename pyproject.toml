@@ -29,6 +29,8 @@ dependencies = [
     # patch-agent: the external agent of section 6, a LangGraph graph served over A2A (D-070)
     "a2a-sdk[http-server]>=1.3.1",
     "langgraph>=1.2.24",
+    # create-statements --retry: the menu that ticks which FAILED statements to retry
+    "questionary>=2.1.1",
 ]
 
 [project.scripts]
@@ -43,6 +45,7 @@ validate-setup = "scripts.validate_setup:main"
 data-gen = "datagen.cli:main"
 dashboard = "scripts.dashboard.app:main"
 patch-agent = "scripts.patchagent.app:main"
+langfuse = "scripts.langfuse_export:main"
 
 [project.urls]
 Repository = "https://github.com/confluentinc/demo-confluent-intelligence-aiops"

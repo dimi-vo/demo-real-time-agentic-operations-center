@@ -212,10 +212,23 @@ def _select_items(sql: str) -> list[str]:
     return [*items, item.strip()]
 
 
+def _call_arguments(sql: str) -> list[str]:
+    """The arguments an INSERT hands AI_RUN_AGENT, as written, split at the call's top-level commas."""
+    call = sql[sql.index("AI_RUN_AGENT(") + len("AI_RUN_AGENT(") : sql.index(")) AS a(")]
+    items, depth, item = [], 0, ""
+    for ch in call:
+        depth += (ch == "(") - (ch == ")")
+        if ch == "," and depth == 0:
+            items.append(item)
+            item = ""
+        else:
+            item += ch
+    return [*items, item]
+
+
 def _call_argument(sql: str) -> str:
-    """The expression an INSERT hands AI_RUN_AGENT after the agent's name, as written."""
-    call = sql[sql.index("AI_RUN_AGENT(") : sql.index(")) AS a(")]
-    return call[call.index("',") + 2 :]
+    """The prompt an INSERT hands AI_RUN_AGENT, the argument after the agent's name, as written."""
+    return _call_arguments(sql)[1]
 
 
 def _agent_input(sql: str) -> str:
@@ -223,7 +236,7 @@ def _agent_input(sql: str) -> str:
     hands it its derived table's agent_input column (D-093), so for those this is the JSON_OBJECT
     that column is built from."""
     argument = _call_argument(sql)
-    if not re.fullmatch(r"\s+\w+\.`agent_input`\s+", argument):
+    if not re.fullmatch(r"\s+\w+\.`agent_input`\s*", argument):
         return argument
     [built] = re.findall(r"\n(\s+JSON_OBJECT\(\n.*?\n\s+\)) AS `agent_input`\n", sql, re.DOTALL)
     return built
@@ -433,7 +446,7 @@ def test_a_decisions_insert_gives_the_agent_and_its_table_the_same_agent_input(n
     alias = AGENT_INPUT_INSERTS[name]
     sql = read(name)
     body = sql[sql.index("INSERT INTO") :]
-    assert _call_argument(sql) == f"\n    {alias}.`agent_input`\n  "
+    assert _call_argument(sql) == f"\n    {alias}.`agent_input`"
     derived = body[body.index("  FROM (\n    SELECT") : body.index(f"\n  ) {alias},\n  LATERAL TABLE(")]
     assert derived.count("\n      JSON_OBJECT(\n") == 1 and derived.count("\n      ) AS `agent_input`\n") == 1
     assert f", {alias}.`agent_input`,\n    a.`agent_response` AS `raw_response`,\n" in _call_level(sql)
@@ -1349,6 +1362,47 @@ def test_insert_calls_its_own_agent_by_name_as_a_string(name):
     sql = read(name)
     assert re.search(rf"\n  LATERAL TABLE\(AI_RUN_AGENT\(\n {{4}}'{agent}',", sql)
     assert sql.count(f"'{agent}'") == 1, "once, as the call: no table names its agent (D-094)"
+
+
+# D-130: each call's request_id, the id of the row its agent decides on, so a decision row joins
+# to its agent_logs rows: the ticket, the finding, or the window the decision table is keyed by.
+REQUEST_IDS = {
+    RELEASE_INSERT: "CAST(h.`window_end` AS STRING)",
+    HEALTH_INSERT: "CAST(h.`window_end` AS STRING)",
+    P1_INSERT: "t.`ticket_id`",
+    NON_P1_INSERT: "t.`ticket_id`",
+    RESPONDER_INSERT: "tr.`ticket_id`",
+    SECURITY_INSERT: "f.`finding_id`",
+}
+# The system log table's schema, exactly as Confluent's docs require it: no custom columns.
+AGENT_LOGS_COLUMNS = [
+    ("agent_name", "STRING NOT NULL"),
+    ("job_id", "STRING NOT NULL"),
+    ("request_id", "STRING NOT NULL"),
+    ("statement_name", "STRING NOT NULL"),
+    ("iteration", "INT NOT NULL"),
+    ("type", "STRING NOT NULL"),
+    ("data", "STRING NOT NULL"),
+    ("metrics", "STRING"),
+]
+
+
+@pytest.mark.parametrize("name", INSERTS)
+def test_insert_logs_its_agent_into_agent_logs_under_its_rows_id(name):
+    """D-130: every call names the shared system log table, after a request_id: the arguments are
+    positional, so the table needs the id before it."""
+    arguments = [a.strip() for a in _call_arguments(read(name))]
+    assert len(arguments) == 4, arguments
+    assert arguments[2:] == [REQUEST_IDS[name], "'agent_logs'"]
+
+
+def test_agent_logs_has_the_documented_schema_and_nothing_else():
+    """D-130: the docs' DDL, IF NOT EXISTS added, no comments and no options but the format."""
+    sql = read("agent_logs.sql")
+    assert sql.startswith("CREATE TABLE IF NOT EXISTS `agent_logs` (\n")
+    assert re.findall(r"^  `(\w+)` (.+?),?$", sql, re.MULTILINE) == AGENT_LOGS_COLUMNS
+    assert sql.rstrip().endswith(")\nWITH (\n  'value.format' = 'avro-registry'\n);")
+    assert "--" not in sql and "COMMENT" not in sql
 
 
 @pytest.mark.parametrize("name", FILTERED_INSERTS)

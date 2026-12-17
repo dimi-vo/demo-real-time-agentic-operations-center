@@ -32,6 +32,8 @@ FROM (
   ) tr,
   LATERAL TABLE(AI_RUN_AGENT(
     'ticket_responder',
-    tr.`agent_input`
+    tr.`agent_input`,
+    tr.`ticket_id`,
+    'agent_logs'
   )) AS a(`agent_status`, `agent_response`)
 ) r;

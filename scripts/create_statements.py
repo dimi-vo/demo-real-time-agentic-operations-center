@@ -1,10 +1,10 @@
 """`uv run create-statements` — create the platform's Flink statements over the REST API (D-121).
 
 It sends the workshop's statements, read straight from sql/, to one environment the platform team
-built: by default the 15 every environment gets (the six source tables, the four decision tables,
-progress, the model, the progress INSERT and the setup check's two), and with `--with-solution` the
-demo stack's 43: also the solution, the eight intermediate tables and the labs' twenty statements,
-lab 6.2's connection pointed at the demo root's patch_agent_url (D-129). It also turns the
+built: by default the ones every environment gets (the source tables, the decision tables,
+agent_logs, progress, the model, the progress INSERT and the setup check's), and with
+`--with-solution` the demo stack's: also the solution, the intermediate tables and the labs'
+statements, lab 6.2's connection pointed at the demo root's patch_agent_url (D-129). It also turns the
 Real-Time Context Engine on for code_security_decisions, right after that table. The environment,
 the cluster, the pools and the role bindings are Terraform's.
 
@@ -34,6 +34,12 @@ the cluster, the pools and the role bindings are Terraform's.
   CREATE before the statements that use its object. The first failure stops the run with Flink's
   reason; run the same command again once it is fixed.
 - `--dry-run` prints what each statement would get and changes nothing.
+- `--retry` lists the run's FAILED statements, in creation order, and asks which to retry: arrows
+  move, space ticks, enter retries the ticked ones, still in creation order. Each is deleted and
+  created again as above; a ticked agent, tool or connection is rebuilt, so the statements that
+  use it are created again with it. It is for the first run that fails while lab 6.2's A2A
+  endpoint isn't reachable yet. It needs a terminal, and `--with-solution` for the solution's
+  statements.
 """
 
 from __future__ import annotations
@@ -64,9 +70,9 @@ DEFAULT_MODEL = "anthropic.claude-haiku-4-5"
 PLATFORM, INTERMEDIATE, SOLUTION = "platform", "intermediate", "solution"
 
 # Every statement, in the order they are sent. The source tables, the output tables in the order
-# the labs fill them, progress, the model, the progress INSERT, the setup check's table and
-# INSERT, then the labs' statements in lab order. "platform" is always sent; "intermediate" and
-# "solution", the solution, only with --with-solution.
+# the labs fill them, agent_logs (every AI_RUN_AGENT call logs into it, D-130), progress, the model,
+# the progress INSERT, the setup check's table and INSERT, then the labs' statements in lab order.
+# "platform" is always sent; "intermediate" and "solution", the solution, only with --with-solution.
 STATEMENTS: tuple[tuple[str, str], ...] = (
     ("source_service_metrics.sql", PLATFORM),
     ("source_service_deployments.sql", PLATFORM),
@@ -86,6 +92,7 @@ STATEMENTS: tuple[tuple[str, str], ...] = (
     ("code-security/01_create_table_cve_findings.sql", INTERMEDIATE),
     ("code-security/03_create_table_critical_cves.sql", INTERMEDIATE),
     ("code-security/08_create_table_code_security_decisions.sql", PLATFORM),
+    ("agent_logs.sql", PLATFORM),
     ("sink_progress.sql", PLATFORM),
     ("create_model_llm_textgen.sql", PLATFORM),
     ("insert_progress.sql", PLATFORM),
@@ -131,10 +138,11 @@ READY_SECONDS = 300
 READY_POLL_SECONDS = 5
 
 COMPLETED = "COMPLETED"
+FAILED = "FAILED"
 DONE_PHASES = {RUNNING, COMPLETED}
 # Phases a statement leaves by itself: wait them out.
 SETTLING_PHASES = {"PENDING", "FAILING", "DELETING"}
-RECREATE_PHASES = {"FAILED", "STOPPED"}
+RECREATE_PHASES = {FAILED, "STOPPED"}
 
 _LAB_OBJECT = re.compile(r"CREATE\s+(AGENT|TOOL|CONNECTION)\s+`?(\w+)`?", re.IGNORECASE)
 
@@ -528,9 +536,20 @@ def wait_until_ready(session: FlinkSession) -> None:
         time.sleep(READY_POLL_SECONDS)
 
 
-def rtce_topic_exists(auth: tuple[str, str], env_id: str, cluster_id: str) -> bool:
+@dataclass(frozen=True)
+class Rtce:
+    """What turning the Real-Time Context Engine on for code_security_decisions takes: the Global
+    key pair, the environment and the cluster's resources."""
+
+    auth: tuple[str, str]
+    env_id: str
+    resources: lookup.Resources
+
+
+def rtce_topic_exists(rtce: Rtce) -> bool:
     url = f"{RTCE_API}/{RTCE_TOPIC}"
-    resp = send("GET", url, auth, params={"environment": env_id, "spec.kafka_cluster": cluster_id})
+    params = {"environment": rtce.env_id, "spec.kafka_cluster": rtce.resources.cluster_id}
+    resp = send("GET", url, rtce.auth, params=params)
     if resp.status_code == 404:
         return False
     if resp.status_code >= 400:
@@ -538,23 +557,23 @@ def rtce_topic_exists(auth: tuple[str, str], env_id: str, cluster_id: str) -> bo
     return True
 
 
-def create_rtce_topic(auth: tuple[str, str], env_id: str, resources: lookup.Resources) -> None:
+def create_rtce_topic(rtce: Rtce) -> None:
     body = {
         "spec": {
-            "cloud": resources.cloud,
-            "region": resources.region,
+            "cloud": rtce.resources.cloud,
+            "region": rtce.resources.region,
             "topic_name": RTCE_TOPIC,
             "description": RTCE_DESCRIPTION,
-            "environment": {"id": env_id},
-            "kafka_cluster": {"id": resources.cluster_id},
+            "environment": {"id": rtce.env_id},
+            "kafka_cluster": {"id": rtce.resources.cluster_id},
         }
     }
-    resp = send("POST", RTCE_API, auth, json=body)
+    resp = send("POST", RTCE_API, rtce.auth, json=body)
     if resp.status_code >= 400:
         raise FlinkAPIError("POST", RTCE_API, resp.status_code, resp.text)
 
 
-def _print_stop(stop: Stop, done: int, total: int) -> None:
+def print_stop(stop: Stop, done: int, total: int) -> None:
     print(f"\n{stop.headline}")
     for line in stop.details:
         print(f"  {line}")
@@ -569,9 +588,7 @@ def run(
     session: FlinkSession,
     entries: list[Entry],
     sqls: dict[str, str],
-    auth: tuple[str, str],
-    env_id: str,
-    resources: lookup.Resources,
+    rtce: Rtce,
 ) -> int:
     """Send every statement in order; 0 when all are in place, 1 at the first failure."""
     width = max(len(e.name) for e in entries)
@@ -587,28 +604,92 @@ def run(
             done += 1
             print(f"{entry.name:<{width}}  {line}")
             if entry.path == RTCE_AFTER:
-                if rtce_topic_exists(auth, env_id, resources.cluster_id):
+                if rtce_topic_exists(rtce):
                     print(f"{'rtce ' + RTCE_TOPIC:<{width}}  skip (exists)")
                 else:
-                    create_rtce_topic(auth, env_id, resources)
+                    create_rtce_topic(rtce)
                     print(f"{'rtce ' + RTCE_TOPIC:<{width}}  create")
     except Stop as stop:
-        _print_stop(stop, done, len(entries))
+        print_stop(stop, done, len(entries))
         return 1
     except (FlinkAPIError, requests.RequestException) as e:
-        _print_stop(Stop("HTTP ERROR", [str(e)], "Run the same command again once it is fixed."), done, len(entries))
+        print_stop(Stop("HTTP ERROR", [str(e)], "Run the same command again once it is fixed."), done, len(entries))
         return 1
     print(f"\nDone: {counts['created']} created, {counts['recreated']} recreated, {counts['skipped']} skipped.")
     return 0
+
+
+def with_their_users(entries: list[Entry], sqls: dict[str, str], chosen: Sequence[Entry]) -> list[Entry]:
+    """The chosen statements and the later ones that use a lab object one of them creates, in
+    creation order: a lab object retried is rebuilt, and what uses it goes and comes back with it."""
+    keep = {e.name for e in chosen}
+    for i, entry in enumerate(entries):
+        if entry.name in keep:
+            keep.update(user.name for user in users(entries, sqls, i))
+    return [e for e in entries if e.name in keep]
+
+
+def pick(failed: list[Entry], details: dict[str, str]) -> list[Entry] | None:
+    """Ask which FAILED statements to retry: a menu in creation order, nothing ticked. The ticked
+    ones, or None when the menu was cancelled."""
+    if not sys.stdin.isatty():
+        raise SystemExit("--retry asks which FAILED statements to retry: run it in a terminal.")
+    import questionary
+
+    width = max(len(e.name) for e in failed)
+    choices = [
+        questionary.Choice(f"{e.name:<{width}}  {details.get(e.name, '')[:80]}".rstrip(), value=e) for e in failed
+    ]
+    return questionary.checkbox(
+        "Which FAILED statements should be retried?",
+        choices=choices,
+        instruction="(↑/↓ move, space ticks, enter retries the ticked ones)",
+    ).ask()
+
+
+def retry(
+    session: FlinkSession,
+    entries: list[Entry],
+    sqls: dict[str, str],
+    rtce: Rtce,
+    unselected: Sequence[Entry] = (),
+) -> int:
+    """`--retry`: find the FAILED statements among `entries`, ask which to retry, and send those,
+    with what a rebuilt lab object takes with it, in creation order (`run`). `unselected` are the
+    statements this run leaves out (the solution's, without --with-solution): a FAILED one there
+    is only named."""
+    lives = {e.name: session.get(e.name) for e in entries}
+    failed = [e for e in entries if _phase(lives[e.name]) == FAILED]
+    left_out = [e.name for e in unselected if _phase(session.get(e.name)) == FAILED]
+    if left_out:
+        print(f"FAILED in the solution, which this run leaves out: {', '.join(left_out)}.")
+        print("Add --with-solution to retry them.\n")
+    if not failed:
+        print("No FAILED statements: nothing to retry.")
+        return 0
+    chosen = pick(failed, {e.name: _detail(lives[e.name]) for e in failed})
+    if not chosen:
+        print("Nothing ticked: nothing retried.")
+        return 0
+    again = with_their_users(entries, sqls, chosen)
+    ticked = {e.name for e in chosen}
+    along = [e.name for e in again if e.name not in ticked]
+    print(f"\nRetrying {len(chosen)} in creation order.")
+    if along:
+        print(f"With them, since a rebuilt object takes what uses it along: {', '.join(along)}.")
+    print()
+    code = run(session, again, sqls, rtce)
+    never = [e for e in entries if lives[e.name] is None and e not in again]
+    if code == 0 and never:
+        print(f"{len(never)} statements were never created: run the same command without --retry to create them.")
+    return code
 
 
 def dry_run(
     session: FlinkSession,
     entries: list[Entry],
     sqls: dict[str, str],
-    auth: tuple[str, str],
-    env_id: str,
-    resources: lookup.Resources,
+    rtce: Rtce,
 ) -> None:
     """Print what each statement would get; change nothing."""
     width = max(len(e.name) for e in entries)
@@ -631,7 +712,7 @@ def dry_run(
         }[action]
         print(f"{entry.name:<{width}}  {line}")
         if entry.path == RTCE_AFTER:
-            exists = rtce_topic_exists(auth, env_id, resources.cluster_id)
+            exists = rtce_topic_exists(rtce)
             print(f"{'rtce ' + RTCE_TOPIC:<{width}}  {'skip (exists)' if exists else 'create'}")
     print("\nDry run: nothing was changed.")
 
@@ -671,7 +752,15 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
         "confluent_cloud_api_key and _secret, environment_name unless --environment is given, and with "
         "--with-solution patch_agent_url. Without it, CONFLUENT_CLOUD_API_KEY and CONFLUENT_CLOUD_API_SECRET.",
     )
-    parser.add_argument("--dry-run", action="store_true", help="Print what each statement would get; change nothing.")
+    once = parser.add_mutually_exclusive_group()
+    once.add_argument("--dry-run", action="store_true", help="Print what each statement would get; change nothing.")
+    once.add_argument(
+        "--retry",
+        action="store_true",
+        help="List the FAILED statements, tick the ones to retry (arrows move, space ticks, enter retries) and "
+        "create them again in creation order, with what a rebuilt agent, tool or connection takes along. "
+        "Add --with-solution for the solution's statements.",
+    )
     return parser.parse_args(argv)
 
 
@@ -699,13 +788,17 @@ def main(argv: list[str] | None = None) -> None:
     )
     what = "with the solution" if args.with_solution else "the platform's"
     print(f"{env.name} ({env.id}): {len(entries)} statements, {what}, on pool {resources.compute_pool_id}\n")
-    if args.dry_run:
-        try:
-            dry_run(session, entries, sqls, (key, secret), env.id, resources)
-        except (FlinkAPIError, requests.RequestException) as e:
-            sys.exit(f"\nHTTP ERROR  {e}")
-        return
-    sys.exit(run(session, entries, sqls, (key, secret), env.id, resources))
+    rtce = Rtce((key, secret), env.id, resources)
+    try:
+        if args.dry_run:
+            dry_run(session, entries, sqls, rtce)
+            return
+        if args.retry:
+            unselected = [e for e in selected(True) if e not in entries]
+            sys.exit(retry(session, entries, sqls, rtce, unselected))
+    except (FlinkAPIError, requests.RequestException) as e:
+        sys.exit(f"\nHTTP ERROR  {e}")
+    sys.exit(run(session, entries, sqls, rtce))
 
 
 if __name__ == "__main__":
