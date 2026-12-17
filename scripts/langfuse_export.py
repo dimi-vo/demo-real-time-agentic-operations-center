@@ -2,7 +2,8 @@
 
 `--url <tunnel URL>` points it at the tunnel in front of the local Langfuse (`cloudflared tunnel
 --url http://localhost:3000`), and `--env-file <path>` at a dotenv file holding LANGFUSE_PUBLIC_KEY
-and LANGFUSE_SECRET_KEY (a key pair from the Langfuse project's settings; `*.env` is gitignored).
+and LANGFUSE_SECRET_KEY (a key pair from the Langfuse project's settings; the README keeps it in
+the gitignored `langfuse/keys.env`).
 It reads the credential card, checks that Langfuse takes the keys through the tunnel, then:
 
 1. creates `agent_logs_otlp` and the INSERT that writes each agent_logs row into it as one
@@ -205,7 +206,7 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
         "--env-file",
         type=Path,
         metavar="PATH",
-        help=f"With --url: a dotenv file holding {PUBLIC_KEY_VAR} and {SECRET_KEY_VAR}, e.g. langfuse.env.",
+        help=f"With --url: a dotenv file holding {PUBLIC_KEY_VAR} and {SECRET_KEY_VAR}, e.g. langfuse/keys.env.",
     )
     args = parser.parse_args(argv)
     if args.url and args.env_file is None:

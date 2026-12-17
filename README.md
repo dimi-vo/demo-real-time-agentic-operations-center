@@ -89,24 +89,18 @@ Needs uv, the Confluent CLI, Terraform ≥ 1.3, and a tunnel tool.
     uv run patch-agent --public-url <tunnel URL>
     ```
 
-7. Optional: send the agents' logs to your local Langfuse. Create a key pair under the Langfuse
-   project's Settings → API Keys and put it in `langfuse.env` (gitignored):
-
-    ```bash
-    LANGFUSE_PUBLIC_KEY=pk-lf-...
-    LANGFUSE_SECRET_KEY=sk-lf-...
-    ```
-
-   Then keep the tunnel running:
+7. Optional: send the agents' logs to Langfuse. With [Langfuse running locally](#running-langfuse-locally),
+   start the tunnel and keep it running:
 
     ```bash
     cloudflared tunnel --url http://localhost:3000 --protocol http2
-    uv run langfuse --url <tunnel URL> --env-file langfuse.env
+    uv run langfuse --url <tunnel URL> --env-file langfuse/keys.env
     ```
 
 ### Cleaning up
 
-`uv run langfuse --off` if Langfuse is on, then `terraform destroy` in `terraform/shared-env`.
+`uv run langfuse --off` if Langfuse is on, then `terraform destroy` in `terraform/shared-env`. `docker compose down` in
+`langfuse/` stops Langfuse.
 
 ## Running the demo
 
@@ -155,19 +149,12 @@ uv run data-gen --presenter # leave this running
 uv run dashboard            # leave this running
 ```
 
-7. Optional: send the agents' logs to your local Langfuse. Create a key pair under the Langfuse
-   project's Settings → API Keys and put it in `langfuse.env` (gitignored):
-
-    ```bash
-    LANGFUSE_PUBLIC_KEY=pk-lf-...
-    LANGFUSE_SECRET_KEY=sk-lf-...
-    ```
-
-   Then keep the tunnel running:
+7. Optional: send the agents' logs to Langfuse. With [Langfuse running locally](#running-langfuse-locally),
+   start the tunnel and keep it running:
 
     ```bash
     cloudflared tunnel --url http://localhost:3000 --protocol http2
-    uv run langfuse --url <tunnel URL> --env-file langfuse.env
+    uv run langfuse --url <tunnel URL> --env-file langfuse/keys.env
     ```
 
 ### Start over
@@ -178,7 +165,7 @@ uv run create-statements --tfvars terraform/demo/terraform.tfvars --with-solutio
 ```
 
 New tunnel URL? Update `patch_agent_url` first. Langfuse on? Run `uv run langfuse --url <tunnel URL> --env-file
-langfuse.env` again: the reset deleted its INSERT.
+langfuse/keys.env` again: the reset deleted its INSERT.
 
 ### Tear down
 
@@ -186,6 +173,53 @@ langfuse.env` again: the reset deleted its INSERT.
 2. `uv run langfuse --off` if Langfuse is on: `uv run destroy` deletes the Kafka key its connector reads with.
 3. `uv run destroy`.
 4. `terraform destroy` in `terraform/demo`.
+5. `docker compose down` in `langfuse/`, if Langfuse ran.
+
+## Running Langfuse locally
+
+For `uv run langfuse` (D-132): Langfuse's own Docker Compose stack, version 4.99.0, in `langfuse/` (gitignored). Needs
+Docker and openssl. From the repository root:
+
+1. Download the compose file and write its secrets:
+
+    ```bash
+    mkdir -p langfuse && cd langfuse
+    curl -fsSLO https://raw.githubusercontent.com/langfuse/langfuse/v4.99.0/docker-compose.yml
+    sh -c 'PG=$(openssl rand -hex 16); MINIO=$(openssl rand -hex 16); cat > .env <<EOF
+    LANGFUSE_IMAGE_TAG=4.99.0
+    DATABASE_URL=postgresql://postgres:$PG@postgres:5432/postgres
+    POSTGRES_PASSWORD=$PG
+    SALT=$(openssl rand -hex 16)
+    ENCRYPTION_KEY=$(openssl rand -hex 32)
+    NEXTAUTH_SECRET=$(openssl rand -hex 32)
+    CLICKHOUSE_PASSWORD=$(openssl rand -hex 16)
+    REDIS_AUTH=$(openssl rand -hex 16)
+    MINIO_ROOT_PASSWORD=$MINIO
+    LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY=$MINIO
+    LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY=$MINIO
+    LANGFUSE_S3_BATCH_EXPORT_SECRET_ACCESS_KEY=$MINIO
+    EOF'
+    ```
+
+2. Start it, and wait until it answers (2 to 3 minutes the first time):
+
+    ```bash
+    docker compose up -d
+    sh -c 'until curl -sf http://localhost:3000/api/public/health; do sleep 5; done'
+    ```
+
+3. Open http://localhost:3000 and sign up: there is no default login. Create an organization and a project, then a key
+   pair under the project's Settings → API Keys, and save it as `langfuse/keys.env`:
+
+    ```bash
+    LANGFUSE_PUBLIC_KEY=pk-lf-...
+    LANGFUSE_SECRET_KEY=sk-lf-...
+    ```
+
+4. Back in the repository root, start the tunnel and `uv run langfuse` (step 7 of either setup). New tunnel URL, after
+   the laptop slept say? Run `uv run langfuse --url <new URL> --env-file langfuse/keys.env` again.
+
+`docker compose down` in `langfuse/` stops it and keeps the traces; `docker compose down -v` deletes them too.
 
 ## Checks
 

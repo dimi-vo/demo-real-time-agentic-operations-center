@@ -7590,8 +7590,13 @@ monitoring PR. It can, with Flink shaping the rows first.
 self-managed Connect worker. It is opt-in and the presenter's, for either stack:
 `uv run langfuse --url <tunnel URL> --env-file <path>` runs after `deploy` and reads the
 credential card, and the key pair from the dotenv file (`LANGFUSE_PUBLIC_KEY`,
-`LANGFUSE_SECRET_KEY`): the user didn't want to export the keys. `*.env` is gitignored, so a
-`langfuse.env` in the repository can't be committed by accident.
+`LANGFUSE_SECRET_KEY`): the user didn't want to export the keys.
+- Langfuse itself runs from upstream's Docker Compose file, pinned to v4.99.0, the version tested.
+  Langfuse 3 and 4 have no single image: they need Postgres, ClickHouse, Redis and MinIO beside
+  the web app and the worker. That one file stands alone (named volumes only), so the README's
+  "Running Langfuse locally" downloads it into `langfuse/` instead of cloning the repository, and
+  writes its `.env` with random secrets (`LANGFUSE_IMAGE_TAG=4.99.0` among them). The key pair goes
+  in `langfuse/keys.env`. `.gitignore` holds `/langfuse/`, anchored so `sql/langfuse/` stays.
 - A cloudflared tunnel in front of `localhost:3000` makes Langfuse reachable, as the patch agent
   is. The command first checks that Langfuse answers through it and takes the keys.
 - It creates `sql/langfuse/01_create_table_agent_logs_otlp.sql`, a `raw` table with one `val`
