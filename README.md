@@ -3,6 +3,12 @@
 <img width="1428" height="582" alt="image" src="https://github.com/user-attachments/assets/ad1d03b8-dbf9-47a8-99fd-afc1c9beba00" />
 <img width="1403" height="640" alt="image" src="https://github.com/user-attachments/assets/0dd5c3a5-e455-4ff6-951d-4886ebace910" />
 <img width="1400" height="524" alt="image" src="https://github.com/user-attachments/assets/5fb3c48a-228c-4717-888b-230a92b36185" />
+<img width="1847" height="955" alt="image" src="https://github.com/user-attachments/assets/b03fa50e-d761-43f5-a0a1-509934c094e6" />
+<img width="1848" height="958" alt="image" src="https://github.com/user-attachments/assets/9f70ba17-0c33-4fb5-a64d-3bb12a3ee12c" />
+<img width="1849" height="967" alt="image" src="https://github.com/user-attachments/assets/b2294c76-de71-4a17-87b9-cddbaa566131" />
+
+
+
 
 - [I am taking part in the hackathon](#taking-part-in-the-hackathon)
 - [I am preparing the hackathon environment](#preparing-the-hackathon-environment)
