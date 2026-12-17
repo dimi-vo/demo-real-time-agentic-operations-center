@@ -90,12 +90,18 @@ Needs uv, the Confluent CLI, Terraform ≥ 1.3, and a tunnel tool.
     ```
 
 7. Optional: send the agents' logs to your local Langfuse. Create a key pair under the Langfuse
-   project's Settings → API Keys, then keep the tunnel running:
+   project's Settings → API Keys and put it in `langfuse.env` (gitignored):
+
+    ```bash
+    LANGFUSE_PUBLIC_KEY=pk-lf-...
+    LANGFUSE_SECRET_KEY=sk-lf-...
+    ```
+
+   Then keep the tunnel running:
 
     ```bash
     cloudflared tunnel --url http://localhost:3000 --protocol http2
-    export LANGFUSE_PUBLIC_KEY=pk-lf-... LANGFUSE_SECRET_KEY=sk-lf-...
-    uv run langfuse --url <tunnel URL>
+    uv run langfuse --url <tunnel URL> --env-file langfuse.env
     ```
 
 ### Cleaning up
@@ -150,12 +156,18 @@ uv run dashboard            # leave this running
 ```
 
 7. Optional: send the agents' logs to your local Langfuse. Create a key pair under the Langfuse
-   project's Settings → API Keys, then keep the tunnel running:
+   project's Settings → API Keys and put it in `langfuse.env` (gitignored):
+
+    ```bash
+    LANGFUSE_PUBLIC_KEY=pk-lf-...
+    LANGFUSE_SECRET_KEY=sk-lf-...
+    ```
+
+   Then keep the tunnel running:
 
     ```bash
     cloudflared tunnel --url http://localhost:3000 --protocol http2
-    export LANGFUSE_PUBLIC_KEY=pk-lf-... LANGFUSE_SECRET_KEY=sk-lf-...
-    uv run langfuse --url <tunnel URL>
+    uv run langfuse --url <tunnel URL> --env-file langfuse.env
     ```
 
 ### Start over
@@ -165,8 +177,8 @@ uv run reset --all --keep-source
 uv run create-statements --tfvars terraform/demo/terraform.tfvars --with-solution
 ```
 
-New tunnel URL? Update `patch_agent_url` first. Langfuse on? Run `uv run langfuse --url <tunnel URL>` again:
-the reset deleted its INSERT.
+New tunnel URL? Update `patch_agent_url` first. Langfuse on? Run `uv run langfuse --url <tunnel URL> --env-file
+langfuse.env` again: the reset deleted its INSERT.
 
 ### Tear down
 

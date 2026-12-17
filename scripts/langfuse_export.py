@@ -1,9 +1,9 @@
 """`uv run langfuse` — send every agent's log to the presenter's Langfuse (D-132).
 
 `--url <tunnel URL>` points it at the tunnel in front of the local Langfuse (`cloudflared tunnel
---url http://localhost:3000`). It reads the credential card, and LANGFUSE_PUBLIC_KEY and
-LANGFUSE_SECRET_KEY from the environment (a key pair from the Langfuse project's settings). It
-checks that Langfuse takes the keys through the tunnel, then:
+--url http://localhost:3000`), and `--env-file <path>` at a dotenv file holding LANGFUSE_PUBLIC_KEY
+and LANGFUSE_SECRET_KEY (a key pair from the Langfuse project's settings; `*.env` is gitignored).
+It reads the credential card, checks that Langfuse takes the keys through the tunnel, then:
 
 1. creates `agent_logs_otlp` and the INSERT that writes each agent_logs row into it as one
    OTLP/JSON request body (sql/langfuse/), as create-statements does: a statement whose SQL
@@ -24,11 +24,12 @@ Langfuse keeps what it got. `reset --all` deletes the INSERT too, so run `--url`
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 import time
+from pathlib import Path
 
 import requests
+from dotenv import dotenv_values
 
 from scripts.common.credentials import load_card
 from scripts.common.flink import FlinkAPIError, FlinkSession, send
@@ -78,11 +79,16 @@ def connector_config(url: str, kafka_key: tuple[str, str], langfuse_keys: tuple[
     }
 
 
-def langfuse_keys(environ: dict[str, str]) -> tuple[str, str]:
-    public, secret = environ.get(PUBLIC_KEY_VAR, ""), environ.get(SECRET_KEY_VAR, "")
+def langfuse_keys(path: Path) -> tuple[str, str]:
+    """The key pair from the dotenv file at `path`."""
+    if not path.is_file():
+        raise SystemExit(f"No file at {path}.")
+    values = dotenv_values(path)
+    public, secret = values.get(PUBLIC_KEY_VAR) or "", values.get(SECRET_KEY_VAR) or ""
     if not (public and secret):
         raise SystemExit(
-            f"Set {PUBLIC_KEY_VAR} and {SECRET_KEY_VAR}: a key pair from your Langfuse project's Settings → API Keys."
+            f"{path} needs {PUBLIC_KEY_VAR}=... and {SECRET_KEY_VAR}=... lines: "
+            "a key pair from your Langfuse project's Settings → API Keys."
         )
     return public, secret
 
@@ -187,7 +193,6 @@ def turn_off(card: dict[str, str]) -> int:
 def _parse(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Send every agent's log, agent_logs, to the presenter's Langfuse through a tunnel (D-132).",
-        epilog=f"--url reads {PUBLIC_KEY_VAR} and {SECRET_KEY_VAR} from the environment.",
     )
     parser.add_argument("--creds", help="Path to the credential card (default: resolved from credentials.env)")
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -196,7 +201,16 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
         help="The tunnel in front of Langfuse, e.g. from `cloudflared tunnel --url http://localhost:3000`.",
     )
     mode.add_argument("--off", action="store_true", help="Delete the connector and the INSERT; the table stays.")
-    return parser.parse_args(argv)
+    parser.add_argument(
+        "--env-file",
+        type=Path,
+        metavar="PATH",
+        help=f"With --url: a dotenv file holding {PUBLIC_KEY_VAR} and {SECRET_KEY_VAR}, e.g. langfuse.env.",
+    )
+    args = parser.parse_args(argv)
+    if args.url and args.env_file is None:
+        parser.error("--url needs --env-file, the file holding the Langfuse key pair")
+    return args
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -206,7 +220,7 @@ def main(argv: list[str] | None = None) -> None:
         if args.off:
             code = turn_off(card)
         else:
-            code = turn_on(card, args.url.rstrip("/"), langfuse_keys(dict(os.environ)))
+            code = turn_on(card, args.url.rstrip("/"), langfuse_keys(args.env_file))
     except (FlinkAPIError, requests.RequestException) as e:
         sys.exit(f"HTTP ERROR  {e}")
     sys.exit(code)

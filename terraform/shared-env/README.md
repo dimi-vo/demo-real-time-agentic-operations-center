@@ -174,7 +174,8 @@ prints Flink's reason; fix that and run the same command again. It skips what al
 With `--retry` it lists the FAILED statements and creates again only the ones you tick (arrows
 move, space ticks, enter retries), in creation order.
 
-Once `uv run deploy` has made the credential card, `uv run langfuse --url <tunnel URL>` sends every
+Once `uv run deploy` has made the credential card, `uv run langfuse --url <tunnel URL> --env-file
+langfuse.env` sends every
 agent's log to the presenter's local Langfuse, all three teams' agents in one project (D-132, see
 the README).
 

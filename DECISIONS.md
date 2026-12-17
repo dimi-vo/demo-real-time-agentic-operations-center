@@ -7588,8 +7588,10 @@ taken along are counted, with the plain command as the next step.
 monitoring PR. It can, with Flink shaping the rows first.
 **Choice.** The user chose the managed HTTP Sink V2 over a local Python consumer or a
 self-managed Connect worker. It is opt-in and the presenter's, for either stack:
-`uv run langfuse --url <tunnel URL>` runs after `deploy` and reads the credential card, plus
-`LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` from the environment.
+`uv run langfuse --url <tunnel URL> --env-file <path>` runs after `deploy` and reads the
+credential card, and the key pair from the dotenv file (`LANGFUSE_PUBLIC_KEY`,
+`LANGFUSE_SECRET_KEY`): the user didn't want to export the keys. `*.env` is gitignored, so a
+`langfuse.env` in the repository can't be committed by accident.
 - A cloudflared tunnel in front of `localhost:3000` makes Langfuse reachable, as the patch agent
   is. The command first checks that Langfuse answers through it and takes the keys.
 - It creates `sql/langfuse/01_create_table_agent_logs_otlp.sql`, a `raw` table with one `val`

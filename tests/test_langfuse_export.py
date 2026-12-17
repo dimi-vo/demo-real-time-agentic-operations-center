@@ -292,11 +292,27 @@ def test_langfuse_is_checked_through_the_tunnel_before_anything_is_sent(fakes, l
     assert state["flink"].calls == [] and state["connect"].calls == []
 
 
-@pytest.mark.parametrize("environ", [{}, {"LANGFUSE_PUBLIC_KEY": "pk"}, {"LANGFUSE_SECRET_KEY": "sk"}])
-def test_both_keys_are_needed(environ):
+def test_the_keys_come_from_the_env_file(tmp_path):
+    keys = tmp_path / "langfuse.env"
+    keys.write_text(
+        '# from Settings → API Keys\nLANGFUSE_PUBLIC_KEY=pk-lf-public\nLANGFUSE_SECRET_KEY="sk-lf-secret"\n'
+    )
+    assert lf.langfuse_keys(keys) == KEYS
+
+
+@pytest.mark.parametrize("text", ["", "LANGFUSE_PUBLIC_KEY=pk\n", "LANGFUSE_SECRET_KEY=sk\n", "LANGFUSE_PUBLIC_KEY=\n"])
+def test_both_keys_are_needed(tmp_path, text):
+    keys = tmp_path / "langfuse.env"
+    keys.write_text(text)
     with pytest.raises(SystemExit) as exit_:
-        lf.langfuse_keys(environ)
-    assert "Set LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY" in str(exit_.value.code)
+        lf.langfuse_keys(keys)
+    assert f"{keys} needs LANGFUSE_PUBLIC_KEY=... and LANGFUSE_SECRET_KEY=... lines" in str(exit_.value.code)
+
+
+def test_a_missing_env_file_is_named(tmp_path):
+    with pytest.raises(SystemExit) as exit_:
+        lf.langfuse_keys(tmp_path / "nope.env")
+    assert str(exit_.value.code) == f"No file at {tmp_path / 'nope.env'}."
 
 
 def test_off_deletes_the_connector_then_the_insert_and_keeps_the_table(fakes, capsys):
@@ -315,20 +331,24 @@ def test_off_twice_is_fine(fakes, capsys):
     assert "langfuse-sink  gone already" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("argv", [[], ["--url", TUNNEL, "--off"]])
-def test_url_or_off_one_of_them(argv):
+@pytest.mark.parametrize("argv", [[], ["--url", TUNNEL, "--off"], ["--url", TUNNEL]])
+def test_url_or_off_one_of_them_and_url_needs_the_env_file(argv):
     with pytest.raises(SystemExit) as exit_:
         lf.main(argv)
     assert exit_.value.code == 2
 
 
-def test_main_reads_the_card_and_the_keys_and_trims_the_url(fakes, monkeypatch, tmp_path):
+def test_main_reads_the_card_and_the_env_file_and_trims_the_url(fakes, monkeypatch, tmp_path):
     card = tmp_path / "DEMO.env"
     card.write_text("".join(f"{k}={v}\n" for k, v in CARD.items()))
-    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", KEYS[0])
-    monkeypatch.setenv("LANGFUSE_SECRET_KEY", KEYS[1])
+    keys = tmp_path / "langfuse.env"
+    keys.write_text(f"LANGFUSE_PUBLIC_KEY={KEYS[0]}\nLANGFUSE_SECRET_KEY={KEYS[1]}\n")
+    monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
+    monkeypatch.delenv("LANGFUSE_SECRET_KEY", raising=False)
     state = fakes()
     with pytest.raises(SystemExit) as exit_:
-        lf.main(["--creds", str(card), "--url", TUNNEL + "/"])
+        lf.main(["--creds", str(card), "--url", TUNNEL + "/", "--env-file", str(keys)])
     assert exit_.value.code == 0
-    assert state["connect"].configs[lf.CONNECTOR]["http.api.base.url"] == f"{TUNNEL}/api/public/otel"
+    config = state["connect"].configs[lf.CONNECTOR]
+    assert config["http.api.base.url"] == f"{TUNNEL}/api/public/otel"
+    assert (config["connection.user"], config["connection.password"]) == KEYS
