@@ -2,11 +2,11 @@
 and check the environment is ready.
 
 the platform team already built the environment (cluster, Flink pool) and ran `uv run
-create-statements` in it (the six source tables, the four decision tables, `progress` and the
+create-statements` in it (the source tables, the decision tables, `progress` and the
 INSERT that keeps the running score in it, `agent_logs`, the model). This deploy runs neither Terraform nor
 create-statements: it mints a Global key with the Confluent CLI (as the logged-in developer),
 uses it to mint a Kafka and a Schema Registry key over REST, writes the credential card, and
-verifies that those twelve tables and `llm_textgen_model` exist. It doesn't look for the eight
+verifies that those tables and `llm_textgen_model` exist. It doesn't look for the
 intermediate tables: only the demo environment has them (D-090). Key IDs are recorded in
 deployment.env the moment each exists; a run that stops before the card is written deletes the
 keys it minted, so a premature run never burns a Global-key slot.
@@ -38,8 +38,8 @@ MODEL_NAME = "llm_textgen_model"
 # Each table is its topic's: the generator writes the sources, every team's architecture ends
 # in a decision table, and the platform's own INSERT keeps the running score in progress
 # (D-076), and every agent logs into agent_logs (D-130); the platform team's `uv run
-# create-statements` creates these twelve in every environment (D-050, D-068, D-070, D-073, D-076,
-# D-091, D-102, D-122, D-130). The eight intermediate tables
+# create-statements` creates these in every environment (D-050, D-068, D-070, D-073, D-076,
+# D-091, D-102, D-122, D-130). The intermediate tables
 # (INTERMEDIATE_TOPICS) are not checked: create-statements creates them only in the demo
 # environment, and a hackathon team designs its own (D-090). The lists are `reset`'s
 # (scripts/common/topics.py).

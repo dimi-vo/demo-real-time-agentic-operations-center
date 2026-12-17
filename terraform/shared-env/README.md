@@ -168,7 +168,7 @@ uv run create-statements --tfvars terraform/shared-env/terraform.tfvars
 ```
 
 It reads the Global key and `environment_name` from the file, waits until the cluster is ready
-for Flink, then creates the platform's sixteen statements one at a time, in order, and turns the
+for Flink, then creates the platform's statements one at a time, in order, and turns the
 Real-Time Context Engine on for `code_security_decisions`. If a statement fails, it stops and
 prints Flink's reason; fix that and run the same command again. It skips what already runs.
 With `--retry` it lists the FAILED statements and creates again only the ones you tick (arrows
@@ -211,7 +211,7 @@ Participants, each EnvironmentAdmin on the environment (2):
 must exist and have a registered schema: the topics stay empty until the presenter starts
 `data-gen`, so a registered schema, not messages, is what proves the `CREATE TABLE` ran.
 
-The platform's fifteen statements, named `platform-…`, should be `COMPLETED`, apart from the
+The platform's statements, named `platform-…`, should be `COMPLETED`, apart from the
 progress `INSERT`, `RUNNING`, all on the platform pool.
 
 Then tell everyone the environment's name and Console URL, and tell each team its pool's name

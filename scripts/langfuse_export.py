@@ -15,8 +15,7 @@ It reads the credential card, checks that Langfuse takes the keys through the tu
    record to Langfuse's OTLP endpoint with Basic auth, then this waits until it runs.
 
 In Langfuse, each agent's call for one request id is a trace, named after the agent, in a session
-named after the request id. Its root `agent` span is sent once, from the first row, and each row
-is one observation under it.
+named after the request id, and each row is one observation in it.
 
 `--off` deletes the connector and the INSERT. The table stays, and `reset --all` empties it.
 Langfuse keeps what it got. `reset --all` deletes the INSERT too, so run `--url` again after it.
@@ -36,13 +35,12 @@ from scripts.common.credentials import load_card
 from scripts.common.flink import FlinkAPIError, FlinkSession, send
 from scripts.common.paths import get_project_root
 from scripts.common.topics import AGENT_LOGS_OTLP_TOPIC
-from scripts.create_statements import Entry, Stop, apply_one, strip_comments
+from scripts.create_statements import Entry, Stop, apply_one, print_stop, strip_comments
 
-LANGFUSE = "langfuse"
 # In the order they are sent. Only this command sends them; create-statements never does.
 STATEMENTS: tuple[Entry, ...] = (
-    Entry("langfuse/01_create_table_agent_logs_otlp.sql", LANGFUSE),
-    Entry("langfuse/02_insert_agent_logs_otlp.sql", LANGFUSE),
+    Entry("langfuse/01_create_table_agent_logs_otlp.sql", "langfuse"),
+    Entry("langfuse/02_insert_agent_logs_otlp.sql", "langfuse"),
 )
 INSERT = STATEMENTS[-1]
 
@@ -81,17 +79,9 @@ def connector_config(url: str, kafka_key: tuple[str, str], langfuse_keys: tuple[
 
 
 def langfuse_keys(path: Path) -> tuple[str, str]:
-    """The key pair from the dotenv file at `path`."""
-    if not path.is_file():
-        raise SystemExit(f"No file at {path}.")
+    """The key pair from the dotenv file at `path`. A missing one shows as Langfuse refusing the keys."""
     values = dotenv_values(path)
-    public, secret = values.get(PUBLIC_KEY_VAR) or "", values.get(SECRET_KEY_VAR) or ""
-    if not (public and secret):
-        raise SystemExit(
-            f"{path} needs {PUBLIC_KEY_VAR}=... and {SECRET_KEY_VAR}=... lines: "
-            "a key pair from your Langfuse project's Settings → API Keys."
-        )
-    return public, secret
+    return values.get(PUBLIC_KEY_VAR) or "", values.get(SECRET_KEY_VAR) or ""
 
 
 def check_langfuse(url: str, keys: tuple[str, str]) -> None:
@@ -114,18 +104,16 @@ def apply_statements(session: FlinkSession, sqls: dict[str, str]) -> int:
         try:
             _, line = apply_one(session, entry, sqls[entry.path], width=width)
         except Stop as stop:
-            print(f"\n{stop.headline}")
-            for detail in stop.details:
-                print(f"  {detail}")
-            print(f"Stopped: {done} of {len(STATEMENTS)} done, and the connector was left as it was.")
-            print(stop.next_step)
+            print_stop(stop, done, len(STATEMENTS))
             return 1
         print(f"{entry.name:<{width}}  {line}")
     return 0
 
 
-def _connect_error(method: str, url: str, resp: requests.Response) -> SystemExit:
-    return SystemExit(f"HTTP {resp.status_code} on {method} {url}: {resp.text[:600]}")
+def connect_api(card: dict[str, str]) -> tuple[tuple[str, str], str]:
+    """The Global key pair from the card, and the card cluster's connectors URL."""
+    auth = (card["AIOPS_FLINK_API_KEY"], card["AIOPS_FLINK_API_SECRET"])
+    return auth, CONNECT_API.format(env=card["AIOPS_ENVIRONMENT_ID"], cluster=card["AIOPS_CLUSTER_ID"])
 
 
 def put_connector(auth: tuple[str, str], base: str, config: dict[str, str]) -> None:
@@ -134,7 +122,7 @@ def put_connector(auth: tuple[str, str], base: str, config: dict[str, str]) -> N
     url = f"{base}/{CONNECTOR}/config"
     resp = send("PUT", url, auth, json=config)
     if resp.status_code >= 400:
-        raise _connect_error("PUT", url, resp)
+        raise FlinkAPIError("PUT", url, resp.status_code, resp.text)
     print(f"{CONNECTOR}  {'update (config sent again)' if exists else 'create'}")
 
 
@@ -146,7 +134,7 @@ def wait_for_connector(auth: tuple[str, str], base: str) -> int:
     while True:
         resp = send("GET", url, auth)
         if resp.status_code >= 400 and resp.status_code != 404:
-            raise _connect_error("GET", url, resp)
+            raise FlinkAPIError("GET", url, resp.status_code, resp.text)
         # A connector just created may have no status yet (404): it is still provisioning.
         connector = {} if resp.status_code == 404 else (resp.json() or {}).get("connector") or {}
         state = connector.get("state") or state
@@ -170,20 +158,18 @@ def turn_on(card: dict[str, str], url: str, keys: tuple[str, str]) -> int:
     sqls = {e.path: strip_comments((sql_dir / e.path).read_text()) for e in STATEMENTS}
     if apply_statements(FlinkSession(card), sqls):
         return 1
-    auth = (card["AIOPS_FLINK_API_KEY"], card["AIOPS_FLINK_API_SECRET"])
-    base = CONNECT_API.format(env=card["AIOPS_ENVIRONMENT_ID"], cluster=card["AIOPS_CLUSTER_ID"])
+    auth, base = connect_api(card)
     kafka_key = (card["AIOPS_KAFKA_API_KEY"], card["AIOPS_KAFKA_API_SECRET"])
     put_connector(auth, base, connector_config(url, kafka_key, keys))
     return wait_for_connector(auth, base)
 
 
 def turn_off(card: dict[str, str]) -> int:
-    auth = (card["AIOPS_FLINK_API_KEY"], card["AIOPS_FLINK_API_SECRET"])
-    base = CONNECT_API.format(env=card["AIOPS_ENVIRONMENT_ID"], cluster=card["AIOPS_CLUSTER_ID"])
+    auth, base = connect_api(card)
     url = f"{base}/{CONNECTOR}"
     resp = send("DELETE", url, auth)
     if resp.status_code >= 400 and resp.status_code != 404:
-        raise _connect_error("DELETE", url, resp)
+        raise FlinkAPIError("DELETE", url, resp.status_code, resp.text)
     print(f"{CONNECTOR}  {'gone already' if resp.status_code == 404 else 'deleted'}")
     FlinkSession(card).delete(INSERT.name)
     print(f"{INSERT.name}  deleted")

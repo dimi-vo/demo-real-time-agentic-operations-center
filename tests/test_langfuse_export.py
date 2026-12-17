@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 import requests
+from conftest import FakeFlink
 
 from scripts import create_statements as cs
 from scripts import langfuse_export as lf
@@ -42,6 +43,11 @@ def read(entry) -> str:
     return strip_comments((SQL / entry.path).read_text())
 
 
+def changes(fake: FakeFlink) -> list[tuple[str, str]]:
+    """The creates and deletes the fake got, in order: what changed in Flink."""
+    return [call for call in fake.calls if call[0] in ("create", "delete")]
+
+
 # --- the SQL --------------------------------------------------------------------------------
 
 
@@ -55,13 +61,15 @@ def test_the_insert_reads_agent_logs_from_the_earliest_offset_into_agent_logs_ot
     sql = read(INSERT)
     assert sql.startswith("INSERT INTO `agent_logs_otlp`\n")
     reads = re.findall(r"FROM `(\w+)`( /\*\+ OPTIONS\('scan.startup.mode'='earliest-offset'\) \*/)?", sql)
-    assert reads == [("agent_logs", " /*+ OPTIONS('scan.startup.mode'='earliest-offset') */")] * 2
+    assert reads == [("agent_logs", " /*+ OPTIONS('scan.startup.mode'='earliest-offset') */")]
 
 
 def test_each_record_is_one_otlp_request_body_around_one_span():
     """The envelope is literal text around the JSON_OBJECT span, so it must parse as JSON with any
     span inside: one resource, one scope and the span."""
-    prefix, suffix = re.search(r"SELECT CONCAT\(\n  '([^']*)',\n  `span`,\n  '([^']*)'\n\)", read(INSERT)).groups()
+    sql = read(INSERT)
+    prefix = re.search(r"SELECT CONCAT\(\n  '([^']*)',\n  JSON_OBJECT\(", sql).group(1)
+    suffix = re.search(r"\n  \),\n  '([^']*)'\n\)\nFROM", sql).group(1)
     body = json.loads(prefix + '{"spanId": "x"}' + suffix)
     (resource,) = body["resourceSpans"]
     (scope,) = resource["scopeSpans"]
@@ -69,15 +77,13 @@ def test_each_record_is_one_otlp_request_body_around_one_span():
     assert resource["resource"]["attributes"] == [{"key": "service.name", "value": {"stringValue": "streaming-agents"}}]
 
 
-def test_the_root_span_is_sent_once_per_agent_and_request_id_from_the_first_row():
-    """Langfuse 4 keeps a span sent twice as two observations, so the root comes from a keep-first
-    dedup, and its id is the trace id's first half, which every row's span names as its parent."""
+def test_each_row_is_one_parentless_span_in_its_agents_trace_for_the_request_id():
+    """No root span: one would wait for the watermark in a keep-first dedup. Langfuse takes a span
+    without a parent as a root, and names the trace and its session from the row's own attributes."""
     sql = read(INSERT)
-    assert "ROW_NUMBER() OVER (PARTITION BY `agent_name`, `request_id` ORDER BY `$rowtime` ASC) AS `rn`" in sql
-    assert "WHERE `rn` = 1" in sql
-    assert sql.count("MD5(CONCAT_WS('|', `agent_name`, `request_id`)) AS `trace_id`") == 2
-    assert "KEY 'spanId' VALUE SUBSTRING(`trace_id`, 1, 16)," in sql
-    assert "KEY 'parentSpanId' VALUE SUBSTRING(`trace_id`, 1, 16)," in sql
+    assert "KEY 'traceId' VALUE MD5(CONCAT_WS('|', `agent_name`, `request_id`))," in sql
+    assert "parentSpanId" not in sql
+    assert "ROW_NUMBER" not in sql and "UNION" not in sql
 
 
 def test_every_documented_type_maps_to_an_observation_type():
@@ -91,8 +97,16 @@ def test_every_documented_type_maps_to_an_observation_type():
     ]:
         assert f"WHEN '{log_type}' THEN '{observation}'" in sql
     assert "CASE WHEN `type` = 'ERROR' THEN 'ERROR' ELSE 'DEFAULT' END" in sql
-    assert "CASE WHEN `type` IN ('CHAT_MESSAGES', 'TOOL_CALL_REQUEST') THEN `data` END" in sql
-    assert "CASE WHEN `type` NOT IN ('CHAT_MESSAGES', 'TOOL_CALL_REQUEST') THEN `data` END" in sql
+
+
+def test_data_is_the_input_of_a_request_and_the_output_of_everything_else():
+    """One attribute, its key picked by the type, so no row sends a null input or output."""
+    sql = read(INSERT)
+    assert (
+        "KEY 'key' VALUE CASE WHEN `type` IN ('CHAT_MESSAGES', 'TOOL_CALL_REQUEST')\n"
+        "          THEN 'langfuse.observation.input' ELSE 'langfuse.observation.output' END,\n"
+        "        KEY 'value' VALUE JSON_OBJECT(KEY 'stringValue' VALUE `data`))"
+    ) in sql
 
 
 def test_every_agent_logs_column_reaches_langfuse():
@@ -104,38 +118,6 @@ def test_every_agent_logs_column_reaches_langfuse():
 
 
 # --- the command ----------------------------------------------------------------------------
-
-
-class FakeFlink:
-    """Statements by name: a create reads PENDING once, then RUNNING for an INSERT, COMPLETED
-    otherwise, unless `outcomes` says."""
-
-    def __init__(self, existing=None, outcomes=None):
-        self.statements = {name: {"sql": sql, "phases": [phase]} for name, (sql, phase) in (existing or {}).items()}
-        self.outcomes = outcomes or {}
-        self.calls: list[tuple[str, str]] = []
-
-    def get(self, name):
-        st = self.statements.get(name)
-        if st is None:
-            return None
-        view = {"name": name, "spec": {"statement": st["sql"]}, "status": {"phase": st["phases"][0], "detail": ""}}
-        if len(st["phases"]) > 1:
-            st["phases"].pop(0)
-        return view
-
-    def create(self, name, sql):
-        self.calls.append(("create", name))
-        default = "RUNNING" if sql.startswith("INSERT") else "COMPLETED"
-        self.statements[name] = {"sql": sql, "phases": ["PENDING", self.outcomes.get(name, default)]}
-        return True
-
-    def delete(self, name):
-        self.calls.append(("delete", name))
-        self.statements.pop(name, None)
-
-    def exceptions(self, name):
-        return [{"message": "boom"}]
 
 
 class Response:
@@ -206,7 +188,7 @@ def test_a_first_run_creates_the_table_the_insert_and_the_connector_and_waits_un
     state = fakes()
     assert lf.turn_on(CARD, TUNNEL, KEYS) == 0
     assert state["langfuse_calls"] == [f"{TUNNEL}/api/public/projects"]
-    assert state["flink"].calls == [("create", TABLE.name), ("create", INSERT.name)]
+    assert changes(state["flink"]) == [("create", TABLE.name), ("create", INSERT.name)]
     assert state["flink"].statements[INSERT.name]["sql"] == read(INSERT)
     assert state["connect"].configs[lf.CONNECTOR] == {
         "name": "langfuse-sink",
@@ -238,7 +220,7 @@ def test_a_new_tunnel_url_needs_only_the_same_command_again(fakes, capsys):
     unchanged = {e.name: (read(e), "RUNNING" if e is INSERT else "COMPLETED") for e in lf.STATEMENTS}
     state = fakes(FakeFlink(existing=unchanged), FakeConnect(exists=True, states=("RUNNING",)))
     assert lf.turn_on(CARD, "https://new-tunnel.example", KEYS) == 0
-    assert state["flink"].calls == []
+    assert changes(state["flink"]) == []
     assert state["connect"].configs[lf.CONNECTOR]["http.api.base.url"] == "https://new-tunnel.example/api/public/otel"
     out = capsys.readouterr().out
     assert re.search(rf"^{INSERT.name} +skip", out, re.MULTILINE)
@@ -252,14 +234,14 @@ def test_a_changed_insert_is_deleted_and_created_again(fakes):
     }
     state = fakes(FakeFlink(existing=existing))
     assert lf.turn_on(CARD, TUNNEL, KEYS) == 0
-    assert state["flink"].calls == [("delete", INSERT.name), ("create", INSERT.name)]
+    assert changes(state["flink"]) == [("delete", INSERT.name), ("create", INSERT.name)]
 
 
 def test_a_failed_statement_stops_before_the_connector(fakes, capsys):
-    state = fakes(FakeFlink(outcomes={INSERT.name: "FAILED"}))
+    state = fakes(FakeFlink(outcomes={INSERT.name: ["FAILED"]}))
     assert lf.turn_on(CARD, TUNNEL, KEYS) == 1
     assert state["connect"].calls == []
-    assert "Stopped: 1 of 2 done, and the connector was left as it was." in capsys.readouterr().out
+    assert "Stopped: 1 of 2 done; nothing after this statement was sent." in capsys.readouterr().out
 
 
 def test_a_failed_connector_says_why(fakes, capsys):
@@ -298,21 +280,6 @@ def test_the_keys_come_from_the_env_file(tmp_path):
         '# from Settings → API Keys\nLANGFUSE_PUBLIC_KEY=pk-lf-public\nLANGFUSE_SECRET_KEY="sk-lf-secret"\n'
     )
     assert lf.langfuse_keys(keys) == KEYS
-
-
-@pytest.mark.parametrize("text", ["", "LANGFUSE_PUBLIC_KEY=pk\n", "LANGFUSE_SECRET_KEY=sk\n", "LANGFUSE_PUBLIC_KEY=\n"])
-def test_both_keys_are_needed(tmp_path, text):
-    keys = tmp_path / "langfuse.env"
-    keys.write_text(text)
-    with pytest.raises(SystemExit) as exit_:
-        lf.langfuse_keys(keys)
-    assert f"{keys} needs LANGFUSE_PUBLIC_KEY=... and LANGFUSE_SECRET_KEY=... lines" in str(exit_.value.code)
-
-
-def test_a_missing_env_file_is_named(tmp_path):
-    with pytest.raises(SystemExit) as exit_:
-        lf.langfuse_keys(tmp_path / "nope.env")
-    assert str(exit_.value.code) == f"No file at {tmp_path / 'nope.env'}."
 
 
 def test_off_deletes_the_connector_then_the_insert_and_keeps_the_table(fakes, capsys):

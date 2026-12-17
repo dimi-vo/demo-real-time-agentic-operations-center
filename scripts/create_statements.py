@@ -1,10 +1,10 @@
 """`uv run create-statements` — create the platform's Flink statements over the REST API (D-121).
 
 It sends the workshop's statements, read straight from sql/, to one environment the platform team
-built: by default the 16 every environment gets (the six source tables, the four decision tables,
-agent_logs, progress, the model, the progress INSERT and the setup check's two), and with
-`--with-solution` the demo stack's 44: also the solution, the eight intermediate tables and the
-labs' twenty statements, lab 6.2's connection pointed at the demo root's patch_agent_url (D-129). It also turns the
+built: by default the ones every environment gets (the source tables, the decision tables,
+agent_logs, progress, the model, the progress INSERT and the setup check's), and with
+`--with-solution` the demo stack's: also the solution, the intermediate tables and the labs'
+statements, lab 6.2's connection pointed at the demo root's patch_agent_url (D-129). It also turns the
 Real-Time Context Engine on for code_security_decisions, right after that table. The environment,
 the cluster, the pools and the role bindings are Terraform's.
 
@@ -536,9 +536,20 @@ def wait_until_ready(session: FlinkSession) -> None:
         time.sleep(READY_POLL_SECONDS)
 
 
-def rtce_topic_exists(auth: tuple[str, str], env_id: str, cluster_id: str) -> bool:
+@dataclass(frozen=True)
+class Rtce:
+    """What turning the Real-Time Context Engine on for code_security_decisions takes: the Global
+    key pair, the environment and the cluster's resources."""
+
+    auth: tuple[str, str]
+    env_id: str
+    resources: lookup.Resources
+
+
+def rtce_topic_exists(rtce: Rtce) -> bool:
     url = f"{RTCE_API}/{RTCE_TOPIC}"
-    resp = send("GET", url, auth, params={"environment": env_id, "spec.kafka_cluster": cluster_id})
+    params = {"environment": rtce.env_id, "spec.kafka_cluster": rtce.resources.cluster_id}
+    resp = send("GET", url, rtce.auth, params=params)
     if resp.status_code == 404:
         return False
     if resp.status_code >= 400:
@@ -546,23 +557,23 @@ def rtce_topic_exists(auth: tuple[str, str], env_id: str, cluster_id: str) -> bo
     return True
 
 
-def create_rtce_topic(auth: tuple[str, str], env_id: str, resources: lookup.Resources) -> None:
+def create_rtce_topic(rtce: Rtce) -> None:
     body = {
         "spec": {
-            "cloud": resources.cloud,
-            "region": resources.region,
+            "cloud": rtce.resources.cloud,
+            "region": rtce.resources.region,
             "topic_name": RTCE_TOPIC,
             "description": RTCE_DESCRIPTION,
-            "environment": {"id": env_id},
-            "kafka_cluster": {"id": resources.cluster_id},
+            "environment": {"id": rtce.env_id},
+            "kafka_cluster": {"id": rtce.resources.cluster_id},
         }
     }
-    resp = send("POST", RTCE_API, auth, json=body)
+    resp = send("POST", RTCE_API, rtce.auth, json=body)
     if resp.status_code >= 400:
         raise FlinkAPIError("POST", RTCE_API, resp.status_code, resp.text)
 
 
-def _print_stop(stop: Stop, done: int, total: int) -> None:
+def print_stop(stop: Stop, done: int, total: int) -> None:
     print(f"\n{stop.headline}")
     for line in stop.details:
         print(f"  {line}")
@@ -577,9 +588,7 @@ def run(
     session: FlinkSession,
     entries: list[Entry],
     sqls: dict[str, str],
-    auth: tuple[str, str],
-    env_id: str,
-    resources: lookup.Resources,
+    rtce: Rtce,
 ) -> int:
     """Send every statement in order; 0 when all are in place, 1 at the first failure."""
     width = max(len(e.name) for e in entries)
@@ -595,16 +604,16 @@ def run(
             done += 1
             print(f"{entry.name:<{width}}  {line}")
             if entry.path == RTCE_AFTER:
-                if rtce_topic_exists(auth, env_id, resources.cluster_id):
+                if rtce_topic_exists(rtce):
                     print(f"{'rtce ' + RTCE_TOPIC:<{width}}  skip (exists)")
                 else:
-                    create_rtce_topic(auth, env_id, resources)
+                    create_rtce_topic(rtce)
                     print(f"{'rtce ' + RTCE_TOPIC:<{width}}  create")
     except Stop as stop:
-        _print_stop(stop, done, len(entries))
+        print_stop(stop, done, len(entries))
         return 1
     except (FlinkAPIError, requests.RequestException) as e:
-        _print_stop(Stop("HTTP ERROR", [str(e)], "Run the same command again once it is fixed."), done, len(entries))
+        print_stop(Stop("HTTP ERROR", [str(e)], "Run the same command again once it is fixed."), done, len(entries))
         return 1
     print(f"\nDone: {counts['created']} created, {counts['recreated']} recreated, {counts['skipped']} skipped.")
     return 0
@@ -642,9 +651,7 @@ def retry(
     session: FlinkSession,
     entries: list[Entry],
     sqls: dict[str, str],
-    auth: tuple[str, str],
-    env_id: str,
-    resources: lookup.Resources,
+    rtce: Rtce,
     unselected: Sequence[Entry] = (),
 ) -> int:
     """`--retry`: find the FAILED statements among `entries`, ask which to retry, and send those,
@@ -671,7 +678,7 @@ def retry(
     if along:
         print(f"With them, since a rebuilt object takes what uses it along: {', '.join(along)}.")
     print()
-    code = run(session, again, sqls, auth, env_id, resources)
+    code = run(session, again, sqls, rtce)
     never = [e for e in entries if lives[e.name] is None and e not in again]
     if code == 0 and never:
         print(f"{len(never)} statements were never created: run the same command without --retry to create them.")
@@ -682,9 +689,7 @@ def dry_run(
     session: FlinkSession,
     entries: list[Entry],
     sqls: dict[str, str],
-    auth: tuple[str, str],
-    env_id: str,
-    resources: lookup.Resources,
+    rtce: Rtce,
 ) -> None:
     """Print what each statement would get; change nothing."""
     width = max(len(e.name) for e in entries)
@@ -707,7 +712,7 @@ def dry_run(
         }[action]
         print(f"{entry.name:<{width}}  {line}")
         if entry.path == RTCE_AFTER:
-            exists = rtce_topic_exists(auth, env_id, resources.cluster_id)
+            exists = rtce_topic_exists(rtce)
             print(f"{'rtce ' + RTCE_TOPIC:<{width}}  {'skip (exists)' if exists else 'create'}")
     print("\nDry run: nothing was changed.")
 
@@ -783,20 +788,17 @@ def main(argv: list[str] | None = None) -> None:
     )
     what = "with the solution" if args.with_solution else "the platform's"
     print(f"{env.name} ({env.id}): {len(entries)} statements, {what}, on pool {resources.compute_pool_id}\n")
-    if args.dry_run:
-        try:
-            dry_run(session, entries, sqls, (key, secret), env.id, resources)
-        except (FlinkAPIError, requests.RequestException) as e:
-            sys.exit(f"\nHTTP ERROR  {e}")
-        return
-    if args.retry:
-        unselected = [e for e in selected(True) if e not in entries]
-        try:
-            code = retry(session, entries, sqls, (key, secret), env.id, resources, unselected)
-        except (FlinkAPIError, requests.RequestException) as e:
-            sys.exit(f"\nHTTP ERROR  {e}")
-        sys.exit(code)
-    sys.exit(run(session, entries, sqls, (key, secret), env.id, resources))
+    rtce = Rtce((key, secret), env.id, resources)
+    try:
+        if args.dry_run:
+            dry_run(session, entries, sqls, rtce)
+            return
+        if args.retry:
+            unselected = [e for e in selected(True) if e not in entries]
+            sys.exit(retry(session, entries, sqls, rtce, unselected))
+    except (FlinkAPIError, requests.RequestException) as e:
+        sys.exit(f"\nHTTP ERROR  {e}")
+    sys.exit(run(session, entries, sqls, rtce))
 
 
 if __name__ == "__main__":

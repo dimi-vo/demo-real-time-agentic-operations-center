@@ -7549,8 +7549,8 @@ passes a `request_id` before `'agent_logs'`: the id of the row its agent decides
 joins to its log rows. That is `ticket_id` for the two classifiers and the responder,
 `finding_id` for the security agent and `CAST(window_end AS STRING)`, the decision tables' key,
 for the release and health agents.
-**Consequences.** It is a platform table like `progress`: `uv run deploy` checks that it exists
-(twelve tables), `reset --all` empties it, and `--topics` and `--prefix` refuse it, since the teams
+**Consequences.** It is a platform table like `progress`: `uv run deploy` checks that it exists,
+`reset --all` empties it, and `--topics` and `--prefix` refuse it, since the teams
 share it. `reset --use-case` leaves it alone, because an append-only log can't be cleared one use
 case at a time. The six solution INSERTs changed, so the next `create-statements --with-solution` recreates
 them, replaying from the earliest offset. `all-sql-statements.txt` is regenerated from `sql/`
@@ -7558,8 +7558,11 @@ with every comment stripped. The participant material (hints, site pages, data-f
 still shows the two-argument call; that is part two.
 **Impact.** `sql/agent_logs.sql` (new), the six agent INSERTs; `scripts/create_statements.py`,
 `scripts/common/topics.py`, `scripts/reset.py`, `scripts/preprovisioned/provision.py`; their
-tests and `tests/test_agent_sql.py`; `all-sql-statements.txt`; the count in
-`terraform/demo/main.tf`'s comment and `terraform/shared-env/README.md`.
+tests and `tests/test_agent_sql.py`; `all-sql-statements.txt`; `terraform/demo/main.tf`'s comment,
+both Terraform READMEs and `provision.py`'s docstring. These no longer count statements or
+tables: one table more changed counts in seven places, three of which went stale anyway. Only
+`test_the_default_run_sends_the_16_platform_statements_and_with_solution_all_44` pins the counts;
+the other tests use `len(ALL)` and `len(PLATFORM)`.
 
 ### D-131 · DECISION · `create-statements --retry` ticks which FAILED statements to create again
 **What.** On 2026-12-17 the user asked for a retry flag. A run sometimes fails for a passing
@@ -7595,8 +7598,11 @@ credential card, and the key pair from the dotenv file (`LANGFUSE_PUBLIC_KEY`,
   Langfuse 3 and 4 have no single image: they need Postgres, ClickHouse, Redis and MinIO beside
   the web app and the worker. That one file stands alone (named volumes only), so the README's
   "Running Langfuse locally" downloads it into `langfuse/` instead of cloning the repository, and
-  writes its `.env` with random secrets (`LANGFUSE_IMAGE_TAG=4.99.0` among them). The key pair goes
-  in `langfuse/keys.env`. `.gitignore` holds `/langfuse/`, anchored so `sql/langfuse/` stays.
+  writes its `.env` with random secrets (`LANGFUSE_IMAGE_TAG=4.99.0` among them). The `.env` also
+  sets `COMPOSE_PROJECT_NAME=r-taco-langfuse`. Compose otherwise names the project after its
+  directory, so any other checkout in a directory named `langfuse` shares its volumes. On
+  2026-12-17 a Langfuse source clone did exactly that: Postgres kept that stack's password, and
+  langfuse-web looped on P1000. The key pair goes in `langfuse/keys.env`. `.gitignore` holds `/langfuse/`, anchored so `sql/langfuse/` stays.
 - A cloudflared tunnel in front of `localhost:3000` makes Langfuse reachable, as the patch agent
   is. The command first checks that Langfuse answers through it and takes the keys.
 - It creates `sql/langfuse/01_create_table_agent_logs_otlp.sql`, a `raw` table with one `val`
@@ -7608,16 +7614,28 @@ credential card, and the key pair from the dotenv file (`LANGFUSE_PUBLIC_KEY`,
   needs escaping. Ids are MD5 hashes, and times come from `$rowtime`, since agent_logs has no time
   column. The INSERT reads from the earliest offset, so earlier calls are sent too.
 - One trace per agent and request id, named after the agent, in a session named after the request
-  id, so a ticket's classifier and responder share one. Each trace has a root `agent` span and one
-  observation per row under it:
-  - `CHAT_MESSAGES` and `MODEL_RESPONSE` become `generation`s, input and output
+  id, so a ticket's classifier and responder share one. The ticket stream and the 10-second windows
+  are shared too, so a ticket's session also holds every team's agents on that ticket, and a
+  window's session the health and the release agent's calls on it: a session is everything the
+  agents decided about one request or window. Each row is one observation, a span with no parent:
+  - `CHAT_MESSAGES` and `MODEL_RESPONSE` become `generation`s
   - `TOOL_CALL_REQUEST` and `TOOL_RESPONSE` become `tool`s
   - `ERROR` becomes an `event` at level ERROR
-  - `metrics`, `iteration`, `job_id` and `statement_name` go into metadata
+  - `data` is one attribute, the input of a `CHAT_MESSAGES` or `TOOL_CALL_REQUEST` row and the
+    output of any other, so no row sends a null input or output
+  - `metrics`, `iteration`, `job_id` and `statement_name` go into metadata; a NULL `metrics` is
+    sent as `{"stringValue":null}`, which Langfuse 4.99 stores as `metrics: null` (its source,
+    `OtelIngestionProcessor.convertValueToPlainJavascript`)
   Pairing a request with its response waits until real rows show what `data` holds.
-- The root span comes from a keep-first dedup on agent and request id. A spike against Langfuse
-  4.99 showed a span sent twice is kept twice, and a span whose root never arrives is not part of
-  a rooted trace.
+- No root `agent` span. A spike against Langfuse 4.99 showed a span sent twice is kept twice, so
+  a root would need a keep-first dedup on agent and request id. On Confluent Cloud that dedup is
+  append-only because it emits a key's first row only once the watermark passes it, and
+  agent_logs has the default watermark, 180 ms behind each partition's latest `$rowtime`. A root
+  would wait for a later row in its partition or for the partition's idle timeout (10 seconds,
+  growing to 5 minutes with the statement's age), and a row more than 180 ms late would be
+  dropped. A span without a parent is a root to Langfuse, and every row carries
+  `langfuse.trace.name` and `langfuse.session.id`, so a trace is named and in its session from
+  its first row, and gets a root span's input and output.
 - The `langfuse-sink` connector (HTTP Sink V2) reads `agent_logs_otlp` with the card's Kafka key
   and POSTs each record as it is, Basic auth with the key pair, with
   `x-langfuse-ingestion-version: 4` so traces show at once. Running the command again sends the

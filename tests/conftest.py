@@ -1,4 +1,5 @@
-"""Shared test fixtures: a fake Flink session and a fake Kafka for `reset`.
+"""Shared test fixtures: a fake Flink session and a fake Kafka for `reset`, and a fake Flink
+REST API for `create-statements` and `langfuse` (FakeFlink, imported from here).
 
 The fake session holds statements (name, SQL, phase); deleting one removes it, like
 Confluent Cloud's DELETE. The fake admin records which topics were emptied. The fake consumer
@@ -212,3 +213,69 @@ def install_fakes(monkeypatch, tmp_path):
         return Harness(events=events, session=session, admin=admin, kafka=kafka, card=str(card))
 
     return install
+
+
+class FakeFlink:
+    """Statements by name, as the REST API keeps them. A created statement reads PENDING once,
+    then its outcome (RUNNING for an INSERT, COMPLETED otherwise, unless `outcomes` says).
+    Each read moves a statement one phase along its list, and the last phase stays."""
+
+    def __init__(self, existing=None, outcomes=None, details=None, exceptions=None, ready=(), never_ready=False):
+        self.statements: dict[str, dict] = {}
+        for name, (sql, phases) in (existing or {}).items():
+            self.statements[name] = {"sql": sql, "phases": [phases] if isinstance(phases, str) else list(phases)}
+        self.outcomes = outcomes or {}
+        self.details = details or {}
+        self.exc = exceptions or {}
+        self.ready = list(ready)
+        self.never_ready = never_ready
+        self.taken: dict[str, str] = {}  # a create of this name is refused (409) and the statement holds this SQL
+        self.calls: list[tuple[str, str]] = []
+        self.sent: dict[str, str] = {}  # the SQL of every create, by name
+
+    def get(self, name):
+        self.calls.append(("get", name))
+        st = self.statements.get(name)
+        if st is None:
+            return None
+        view = {
+            "name": name,
+            "spec": {"statement": st["sql"]},
+            "status": {"phase": st["phases"][0], "detail": self.details.get(name, "")},
+        }
+        if len(st["phases"]) > 1:
+            st["phases"].pop(0)
+        return view
+
+    def create(self, name, sql):
+        self.calls.append(("create", name))
+        self.sent[name] = sql
+        if name in self.taken:
+            self.statements[name] = {"sql": self.taken.pop(name), "phases": ["PENDING", "RUNNING"]}
+            return False
+        if name in self.statements:
+            return False
+        if name.startswith("platform-ready-"):
+            phases = ["FAILED"] if self.never_ready else [self.ready.pop(0) if self.ready else "COMPLETED"]
+        else:
+            default = "RUNNING" if sql.startswith(("INSERT", "EXECUTE")) else "COMPLETED"
+            phases = ["PENDING", *self.outcomes.get(name, [default])]
+        self.statements[name] = {"sql": sql, "phases": phases}
+        return True
+
+    def delete(self, name):
+        self.calls.append(("delete", name))
+        self.statements.pop(name, None)
+
+    def exceptions(self, name):
+        return self.exc.get(name, [])
+
+    def ops(self, op):
+        return [n for o, n in self.calls if o == op and not n.startswith(("platform-ready-", "platform-drop-"))]
+
+    def drops(self):
+        """The SQL of every DROP sent, in order."""
+        return [self.sent[n] for o, n in self.calls if o == "create" and n.startswith("platform-drop-")]
+
+    def probes(self):
+        return [n for o, n in self.calls if o == "create" and n.startswith("platform-ready-")]

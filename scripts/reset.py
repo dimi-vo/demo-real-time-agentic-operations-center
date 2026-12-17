@@ -90,7 +90,7 @@ USE_CASES = {
 
 # The topics `--topics` and `--prefix` refuse to empty besides the decision tables and the
 # internal ones (D-090): data-gen's inputs, the running score, the agents' shared log (D-130) and
-# the setup check. Nothing would write the last one again.
+# its Langfuse copy (D-132), and the setup check. Nothing would write the last one again.
 PROTECTED_TOPICS = (*SOURCE_TOPICS, PROGRESS_TOPIC, AGENT_LOGS_TOPIC, AGENT_LOGS_OTLP_TOPIC, HACKATHON_READY_TOPIC)
 
 # The header of every reset with --use-case, --topics or --prefix: it leaves the statements alone.
@@ -164,9 +164,7 @@ def _refusal(topics: Collection[str]) -> str | None:
         return None
     lines = ["Error: reset won't empty these topics, so it emptied and tombstoned nothing:"]
     if protected:
-        lines.append(
-            f"  {', '.join(protected)}: the platform's (data-gen's inputs, progress, agent_logs and hackathon_ready)."
-        )
+        lines.append(f"  {', '.join(protected)}: the platform's.")
     if internal:
         lines.append(f"  {', '.join(internal)}: internal (the name starts with _).")
     if decisions:

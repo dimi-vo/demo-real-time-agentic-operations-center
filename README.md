@@ -186,6 +186,7 @@ Docker and openssl. From the repository root:
     mkdir -p langfuse && cd langfuse
     curl -fsSLO https://raw.githubusercontent.com/langfuse/langfuse/v4.99.0/docker-compose.yml
     sh -c 'PG=$(openssl rand -hex 16); MINIO=$(openssl rand -hex 16); cat > .env <<EOF
+    COMPOSE_PROJECT_NAME=r-taco-langfuse
     LANGFUSE_IMAGE_TAG=4.99.0
     DATABASE_URL=postgresql://postgres:$PG@postgres:5432/postgres
     POSTGRES_PASSWORD=$PG

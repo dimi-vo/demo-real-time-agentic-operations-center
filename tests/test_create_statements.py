@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 import requests
+from conftest import FakeFlink
 
 from scripts import create_statements as cs
 from scripts import langfuse_export
@@ -42,72 +43,7 @@ RESOURCES = lookup.Resources(
     schema_registry_url="",
     flink_rest_endpoint="https://flink.us-east-1.aws.confluent.cloud",
 )
-
-
-class FakeFlink:
-    """Statements by name, as the REST API keeps them. A created statement reads PENDING once,
-    then its outcome (RUNNING for an INSERT, COMPLETED otherwise, unless `outcomes` says).
-    Each read moves a statement one phase along its list, and the last phase stays."""
-
-    def __init__(self, existing=None, outcomes=None, details=None, exceptions=None, ready=(), never_ready=False):
-        self.statements: dict[str, dict] = {}
-        for name, (sql, phases) in (existing or {}).items():
-            self.statements[name] = {"sql": sql, "phases": [phases] if isinstance(phases, str) else list(phases)}
-        self.outcomes = outcomes or {}
-        self.details = details or {}
-        self.exc = exceptions or {}
-        self.ready = list(ready)
-        self.never_ready = never_ready
-        self.taken: dict[str, str] = {}  # a create of this name is refused (409) and the statement holds this SQL
-        self.calls: list[tuple[str, str]] = []
-        self.sent: dict[str, str] = {}  # the SQL of every create, by name
-
-    def get(self, name):
-        self.calls.append(("get", name))
-        st = self.statements.get(name)
-        if st is None:
-            return None
-        view = {
-            "name": name,
-            "spec": {"statement": st["sql"]},
-            "status": {"phase": st["phases"][0], "detail": self.details.get(name, "")},
-        }
-        if len(st["phases"]) > 1:
-            st["phases"].pop(0)
-        return view
-
-    def create(self, name, sql):
-        self.calls.append(("create", name))
-        self.sent[name] = sql
-        if name in self.taken:
-            self.statements[name] = {"sql": self.taken.pop(name), "phases": ["PENDING", "RUNNING"]}
-            return False
-        if name in self.statements:
-            return False
-        if name.startswith("platform-ready-"):
-            phases = ["FAILED"] if self.never_ready else [self.ready.pop(0) if self.ready else "COMPLETED"]
-        else:
-            default = "RUNNING" if sql.startswith(("INSERT", "EXECUTE")) else "COMPLETED"
-            phases = ["PENDING", *self.outcomes.get(name, [default])]
-        self.statements[name] = {"sql": sql, "phases": phases}
-        return True
-
-    def delete(self, name):
-        self.calls.append(("delete", name))
-        self.statements.pop(name, None)
-
-    def exceptions(self, name):
-        return self.exc.get(name, [])
-
-    def ops(self, op):
-        return [n for o, n in self.calls if o == op and not n.startswith(("platform-ready-", "platform-drop-"))]
-
-    def drops(self):
-        """The SQL of every DROP sent, in order."""
-        return [self.sent[n] for o, n in self.calls if o == "create" and n.startswith("platform-drop-")]
-
-    def probes(self):
-        return [n for o, n in self.calls if o == "create" and n.startswith("platform-ready-")]
+RTCE = cs.Rtce(("key", "secret"), "env-1", RESOURCES)
 
 
 @pytest.fixture(autouse=True)
@@ -125,10 +61,10 @@ def rtce(monkeypatch):
     """The RTCE calls, recorded into the fake's calls so their place in the order shows."""
     state = {"exists": False, "fake": None}
 
-    def exists(auth, env_id, cluster_id):
+    def exists(rtce):
         return state["exists"]
 
-    def create(auth, env_id, resources):
+    def create(rtce):
         state["fake"].calls.append(("rtce", cs.RTCE_TOPIC))
         state["exists"] = True
 
@@ -140,7 +76,7 @@ def rtce(monkeypatch):
 def run(fake, rtce, with_solution=False):
     rtce["fake"] = fake
     entries = ALL if with_solution else PLATFORM
-    return cs.run(fake, entries, SQLS, ("key", "secret"), "env-1", RESOURCES)
+    return cs.run(fake, entries, SQLS, RTCE)
 
 
 def existing_all(entries, phase_for=lambda e: "COMPLETED"):
@@ -351,7 +287,7 @@ def test_a_fresh_environment_gets_every_statement_in_order_and_rtce_after_its_ta
     assert order[after + 1] == cs.RTCE_TOPIC
     out = capsys.readouterr().out
     assert "ready: " in out
-    assert "Done: 44 created, 0 recreated, 0 skipped." in out
+    assert f"Done: {len(ALL)} created, 0 recreated, 0 skipped." in out
     assert re.search(r"platform-insert-progress\s+create → RUNNING", out)
     assert re.search(r"platform-source-service-metrics\s+create → COMPLETED", out)
 
@@ -385,7 +321,7 @@ def test_a_second_run_skips_everything(rtce, capsys):
     assert fake.ops("create") == []
     assert fake.ops("delete") == []
     out = capsys.readouterr().out
-    assert "Done: 0 created, 0 recreated, 44 skipped." in out
+    assert f"Done: 0 created, 0 recreated, {len(ALL)} skipped." in out
     assert re.search(r"rtce code_security_decisions\s+skip \(exists\)", out)
 
 
@@ -435,7 +371,7 @@ def test_a_failure_stops_the_run_and_says_why(rtce, capsys):
     assert f"FAILED  {failing.name}   (sql/{failing.path})" in out
     assert "detail: Table 'ticket_verdicts' not found" in out
     assert "2026-12-10T10:14:03Z  ValidationException: boom" in out
-    assert f"Stopped: {ALL.index(failing)} of 44 done; nothing after this statement was sent." in out
+    assert f"Stopped: {ALL.index(failing)} of {len(ALL)} done; nothing after this statement was sent." in out
     assert cs.FIX_STEP in out
 
 
@@ -481,7 +417,7 @@ def test_a_wrong_patch_agent_url_is_fixed_by_running_again_with_the_right_one(rt
     fake = FakeFlink(outcomes={TOOL.name: ["FAILED"]}, details={TOOL.name: "agent card unreachable"})
     rtce["fake"] = fake
     old = {**SQLS, CONNECTION.path: SQLS[CONNECTION.path].replace(URL, OLD_URL)}
-    assert cs.run(fake, ALL, old, ("key", "secret"), "env-1", RESOURCES) == 1
+    assert cs.run(fake, ALL, old, RTCE) == 1
     assert cs.FIX_STEP in capsys.readouterr().out
     # The tunnel is up and the tfvars file holds its URL: the same command again.
     fake.outcomes.clear()
@@ -596,7 +532,7 @@ def test_a_dry_run_changes_nothing_and_says_what_each_would_get(rtce, capsys):
     existing[BY_PATH["insert_progress.sql"].name] = ("INSERT INTO `progress` SELECT 'old'", "RUNNING")
     del existing[PLATFORM[0].name]
     fake = FakeFlink(existing=existing)
-    cs.dry_run(fake, PLATFORM, SQLS, ("k", "s"), "env-1", RESOURCES)
+    cs.dry_run(fake, PLATFORM, SQLS, RTCE)
     assert [o for o, _ in fake.calls] == ["get"] * len(PLATFORM)
     out = capsys.readouterr().out
     assert re.search(rf"{PLATFORM[0].name}\s+create", out)
@@ -611,7 +547,7 @@ def test_a_dry_run_says_a_changed_connection_is_rebuilt_with_what_uses_it(rtce, 
     existing = existing_all(ALL, lambda e: "RUNNING" if is_insert(e) else "COMPLETED")
     existing[CONNECTION.name] = (SQLS[CONNECTION.path].replace(URL, OLD_URL), "COMPLETED")
     fake = FakeFlink(existing=existing)
-    cs.dry_run(fake, ALL, SQLS, ("k", "s"), "env-1", RESOURCES)
+    cs.dry_run(fake, ALL, SQLS, RTCE)
     assert {o for o, _ in fake.calls} == {"get"}
     out = capsys.readouterr().out
     assert re.search(rf"{CONNECTION.name}\s+rebuild \(SQL changed\): drop it and what uses it, create it again", out)
@@ -659,7 +595,7 @@ def test_main_finds_the_environment_and_its_resources_and_runs(monkeypatch, rtce
         "secret": "secret",
     }
     assert fake.ops("create") == [e.name for e in PLATFORM]
-    assert "workshop_env (env-1): 16 statements" in capsys.readouterr().out
+    assert f"workshop_env (env-1): {len(PLATFORM)} statements" in capsys.readouterr().out
 
 
 # --- --retry: tick the FAILED statements to create again -----------------------------------
@@ -687,7 +623,7 @@ def retry(fake, rtce, with_solution=True):
     rtce["fake"] = fake
     entries = ALL if with_solution else PLATFORM
     unselected = [e for e in ALL if e not in entries]
-    return cs.retry(fake, entries, SQLS, ("key", "secret"), "env-1", RESOURCES, unselected)
+    return cs.retry(fake, entries, SQLS, RTCE, unselected)
 
 
 INSERT_02 = BY_PATH["web-gateway/02_insert_service_error_rate.sql"]
@@ -907,8 +843,8 @@ def test_exceptions_are_read_and_a_failed_read_is_empty(monkeypatch):
 
 def test_the_rtce_topic_is_looked_up_by_name_and_created_with_terraforms_description(monkeypatch):
     calls = fake_requests(monkeypatch, [Resp(404), Resp(202)])
-    assert cs.rtce_topic_exists(("k", "s"), "env-1", "lkc-1") is False
-    cs.create_rtce_topic(("k", "s"), "env-1", RESOURCES)
+    assert cs.rtce_topic_exists(RTCE) is False
+    cs.create_rtce_topic(RTCE)
     (m1, u1, k1), (m2, u2, k2) = calls
     assert (m1, u1) == ("GET", "https://api.confluent.cloud/rtce/v1/rtce-topics/code_security_decisions")
     assert k1["params"] == {"environment": "env-1", "spec.kafka_cluster": "lkc-1"}
@@ -1076,4 +1012,4 @@ def test_main_takes_everything_from_the_tfvars_file_and_says_so(monkeypatch, rtc
     out = capsys.readouterr().out
     assert re.search(rf"{connection.name}\s+skip \(COMPLETED\)", out), "the tfvars endpoint is in the SQL"
     assert f"From {path}: the key, environment_name, patch_agent_url." in out
-    assert "R-TACO-DEMO-env (env-1): 44 statements" in out
+    assert f"R-TACO-DEMO-env (env-1): {len(ALL)} statements" in out

@@ -4,7 +4,7 @@
 # binding, and in it the workshop's cluster and platform pool (../modules/workshop_stack).
 #
 # The statements come after the apply: `uv run create-statements --tfvars
-# terraform/demo/terraform.tfvars --with-solution` creates the platform's and the solution's 44,
+# terraform/demo/terraform.tfvars --with-solution` creates the platform's and the solution's statements,
 # lab 6.2's connection pointing at patch_agent_url, and code_security_decisions' RTCE topic
 # (D-121, D-122, D-129). patch_agent_url is here for the script alone: no resource uses it, and
 # --with-solution won't run without it.
