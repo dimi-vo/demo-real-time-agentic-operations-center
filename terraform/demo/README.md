@@ -73,6 +73,12 @@ the [user](../README.md#3-check-that-everyone-is-a-user-in-your-organization),
    `terraform output -raw demo` prints), then `uv run data-gen --presenter` and
    `uv run dashboard --demo`, as in the walkthrough. `--environment` skips the "Which
    environment?" prompt: an OrganizationAdmin sees every environment.
+6. **Optional, Langfuse.** With a tunnel in front of the presenter's local Langfuse
+   (`cloudflared tunnel --url http://localhost:3000 --protocol http2`) and a key pair from its
+   project in `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`, `uv run langfuse --url <tunnel URL>`
+   creates `agent_logs_otlp`, the INSERT that fills it from `agent_logs`, and the `langfuse-sink`
+   connector (D-132): one more statement `RUNNING`. `uv run langfuse --off` deletes the connector
+   and the INSERT.
 
 `confluent flink statement list` then shows twelve statements `RUNNING`, the labs' eleven (5.2's
 router among them) and the progress `INSERT`, and the other 28 statements `COMPLETED`.

@@ -14,7 +14,7 @@ import pytest
 from datagen.state import state_path
 from scripts import reset
 from scripts.common.lab_objects import LAB_AGENTS
-from scripts.reset import AGENT_LOGS_TOPIC, OUTPUT_TOPICS, PROGRESS_TOPIC, SOURCE_TOPICS
+from scripts.reset import AGENT_LOGS_OTLP_TOPIC, AGENT_LOGS_TOPIC, OUTPUT_TOPICS, PROGRESS_TOPIC, SOURCE_TOPICS
 
 ALL_TOPICS = (*SOURCE_TOPICS, *OUTPUT_TOPICS, PROGRESS_TOPIC, AGENT_LOGS_TOPIC)
 ROOT = Path(__file__).resolve().parents[1]
@@ -88,6 +88,12 @@ def test_empties_all_nineteen_topics(run_reset):
     # The decision topics too, with delete-records: they keep delete cleanup, and reset --all deletes
     # every statement downstream of them, so no tombstone is needed (D-076).
     assert h.kafka.produced == []
+
+
+def test_empties_agent_logs_otlp_too_once_uv_run_langfuse_made_it(run_reset):
+    # D-132: only `uv run langfuse` creates it; without it, it is skipped like an intermediate topic.
+    h = run_reset(topics=(*ALL_TOPICS, AGENT_LOGS_OTLP_TOPIC))
+    assert sorted(h.admin.emptied) == sorted((*ALL_TOPICS, AGENT_LOGS_OTLP_TOPIC))
 
 
 def test_keep_source_empties_only_the_output_topics_and_the_score(run_reset):

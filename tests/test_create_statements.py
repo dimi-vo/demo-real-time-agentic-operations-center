@@ -14,6 +14,7 @@ import pytest
 import requests
 
 from scripts import create_statements as cs
+from scripts import langfuse_export
 from scripts.common import flink
 from scripts.common.flink import FlinkAPIError, FlinkSession
 from scripts.preprovisioned import lookup
@@ -176,9 +177,12 @@ def test_the_default_run_sends_the_16_platform_statements_and_with_solution_all_
 
 
 def test_every_file_in_the_list_exists_and_every_sql_file_is_in_it():
+    """sql/langfuse/ is `uv run langfuse`'s (D-132): create-statements never sends it."""
     listed = {e.path for e in ALL}
+    langfuse = {e.path for e in langfuse_export.STATEMENTS}
     on_disk = {str(p.relative_to(SQL)) for p in SQL.rglob("*.sql")}
-    assert listed == on_disk
+    assert not listed & langfuse
+    assert listed | langfuse == on_disk
 
 
 # --- comments -------------------------------------------------------------------------------

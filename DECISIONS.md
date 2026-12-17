@@ -7581,3 +7581,49 @@ taken along are counted, with the plain command as the next step.
 **Impact.** `scripts/create_statements.py` (`with_their_users`, `pick`, `retry`, `--retry`),
 `tests/test_create_statements.py`, `pyproject.toml` (questionary);
 `terraform/demo/README.md`, `terraform/shared-env/README.md`.
+
+### D-132 · DECISION · `uv run langfuse` sends `agent_logs` to the presenter's local Langfuse
+**What.** On 2026-12-17 the user asked whether a connector, perhaps the HTTP Sink, could send
+`agent_logs` (D-130) into the Langfuse running in Docker on their laptop, as part of the agent
+monitoring PR. It can, with Flink shaping the rows first.
+**Choice.** The user chose the managed HTTP Sink V2 over a local Python consumer or a
+self-managed Connect worker. It is opt-in and the presenter's, for either stack:
+`uv run langfuse --url <tunnel URL>` runs after `deploy` and reads the credential card, plus
+`LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` from the environment.
+- A cloudflared tunnel in front of `localhost:3000` makes Langfuse reachable, as the patch agent
+  is. The command first checks that Langfuse answers through it and takes the keys.
+- It creates `sql/langfuse/01_create_table_agent_logs_otlp.sql`, a `raw` table with one `val`
+  column, and `02_insert_agent_logs_otlp.sql`, reusing create-statements' `apply_one`. A changed,
+  FAILED or STOPPED statement is deleted and created again. create-statements never sends them.
+- The INSERT writes each row as one complete OTLP/JSON request body. Langfuse 4 takes data only
+  through its OTLP endpoint (`/api/public/otel/v1/traces`); the old ingestion API is deprecated.
+  The connector can't build that body itself: the ids are hex, the times nanoseconds, and `data`
+  needs escaping. Ids are MD5 hashes, and times come from `$rowtime`, since agent_logs has no time
+  column. The INSERT reads from the earliest offset, so earlier calls are sent too.
+- One trace per agent and request id, named after the agent, in a session named after the request
+  id, so a ticket's classifier and responder share one. Each trace has a root `agent` span and one
+  observation per row under it:
+  - `CHAT_MESSAGES` and `MODEL_RESPONSE` become `generation`s, input and output
+  - `TOOL_CALL_REQUEST` and `TOOL_RESPONSE` become `tool`s
+  - `ERROR` becomes an `event` at level ERROR
+  - `metrics`, `iteration`, `job_id` and `statement_name` go into metadata
+  Pairing a request with its response waits until real rows show what `data` holds.
+- The root span comes from a keep-first dedup on agent and request id. A spike against Langfuse
+  4.99 showed a span sent twice is kept twice, and a span whose root never arrives is not part of
+  a rooted trace.
+- The `langfuse-sink` connector (HTTP Sink V2) reads `agent_logs_otlp` with the card's Kafka key
+  and POSTs each record as it is, Basic auth with the key pair, with
+  `x-langfuse-ingestion-version: 4` so traces show at once. Running the command again sends the
+  config again, which covers a new tunnel URL; it then waits up to five minutes for `RUNNING`.
+- `--off` deletes the connector and the INSERT. The table stays, and Langfuse keeps what it got.
+**Consequences.** `reset --all` empties `agent_logs_otlp` when it exists and skips it otherwise;
+`--topics` and `--prefix` refuse it; `--use-case` leaves it alone. `reset --all` also deletes the
+INSERT, as it deletes every running statement, so the command runs again after it. A recreated
+INSERT replays agent_logs, and Langfuse then holds those observations twice. `uv run destroy`
+deletes the Kafka key the connector reads with, so `--off` comes first. Not yet run against
+Confluent Cloud: the SQL's time arithmetic (`TIMESTAMPDIFF` and `DATE_FORMAT` on `$rowtime`) and
+the connector config are checked offline only.
+**Impact.** `sql/langfuse/`, `scripts/langfuse_export.py`, `pyproject.toml` (the `langfuse`
+command), `scripts/common/topics.py`, `scripts/reset.py`, `tests/test_langfuse_export.py`,
+`tests/test_create_statements.py`, `tests/test_reset.py`, `tests/test_reset_all.py`,
+`all-sql-statements.txt`, `README.md`, `terraform/demo/README.md`, `terraform/shared-env/README.md`.

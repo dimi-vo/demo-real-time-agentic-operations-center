@@ -12,9 +12,10 @@ or one or more of `--use-case`, `--topics` and `--prefix`.
    whose SQL it already finds, so the objects would never come back (D-124);
 3. drops the six agents, then lab 6.2's `patch_agent_tool`, then `patch_agent_connection`, since
    each uses the next (D-070). `CREATE AGENT`, `TOOL` and `CONNECTION` have no `IF NOT EXISTS`;
-4. empties the six source topics, the twelve lab output topics, `progress` and `agent_logs`, all
-   with delete-records. The tables are the platform team's (D-050), so they stay. Only demo/ creates
-   the intermediate ones (D-090), so one that is missing is skipped without a word;
+4. empties the six source topics, the twelve lab output topics, `progress` and `agent_logs`, and
+   `agent_logs_otlp` when `uv run langfuse` created it (D-132), all with delete-records. The tables
+   are the platform team's (D-050), so they stay. Only demo/ creates the intermediate ones (D-090),
+   and only `uv run langfuse` agent_logs_otlp, so one that is missing is skipped without a word;
 5. deletes the generator's persisted state: the ground truth lives in `answer_key` (D-076).
 
 `--keep-source` skips the source topics in step 4 and keeps the state file in step 5: the kept
@@ -36,9 +37,9 @@ emptied topic again, or a decision again after its tombstone.
 - `--topics a,b,c` empties the named topics, and `--prefix <p>` every topic whose name starts
   with `<p>` (a plain prefix, no glob), with delete-records. The cluster's topics are listed
   first, then the chosen ones emptied. The whole command refuses, exiting nonzero with nothing
-  emptied or tombstoned, if any named or matched topic is one of the source topics,
-  `progress`, `agent_logs` or `hackathon_ready`, an internal topic (a name starting with `_`), or a decision
-  table, whose message points to `--use-case`. A named topic that doesn't exist, or a prefix that
+  emptied or tombstoned, if any named or matched topic is one of the source topics, `progress`,
+  `agent_logs`, `agent_logs_otlp` or `hackathon_ready`, an internal topic (a name starting with `_`),
+  or a decision table, whose message points to `--use-case`. A named topic that doesn't exist, or a prefix that
   matches nothing, is reported the same way: exit nonzero, nothing done.
 """
 
@@ -61,6 +62,7 @@ from scripts.common.flink import TERMINAL_PHASES, FlinkSession, wait_until_gone
 from scripts.common.lab_objects import LAB_OBJECT_NAMES, drop_lab_objects
 from scripts.common.paths import get_project_root
 from scripts.common.topics import (
+    AGENT_LOGS_OTLP_TOPIC,
     AGENT_LOGS_TOPIC,
     DECISION_TOPICS,
     HACKATHON_READY_TOPIC,
@@ -89,7 +91,7 @@ USE_CASES = {
 # The topics `--topics` and `--prefix` refuse to empty besides the decision tables and the
 # internal ones (D-090): data-gen's inputs, the running score, the agents' shared log (D-130) and
 # the setup check. Nothing would write the last one again.
-PROTECTED_TOPICS = (*SOURCE_TOPICS, PROGRESS_TOPIC, AGENT_LOGS_TOPIC, HACKATHON_READY_TOPIC)
+PROTECTED_TOPICS = (*SOURCE_TOPICS, PROGRESS_TOPIC, AGENT_LOGS_TOPIC, AGENT_LOGS_OTLP_TOPIC, HACKATHON_READY_TOPIC)
 
 # The header of every reset with --use-case, --topics or --prefix: it leaves the statements alone.
 SCOPED_WARNING = (
@@ -270,9 +272,9 @@ def _reset_all(card: dict, root: Path, keep_source: bool) -> None:
         problems += empty_topics(card, SOURCE_TOPICS, "Emptying the source topics...")
     problems += empty_topics(
         card,
-        (*OUTPUT_TOPICS, PROGRESS_TOPIC, AGENT_LOGS_TOPIC),
+        (*OUTPUT_TOPICS, PROGRESS_TOPIC, AGENT_LOGS_TOPIC, AGENT_LOGS_OTLP_TOPIC),
         "Emptying the output topics, the score and the agent logs (the tables stay)...",
-        skip_missing=INTERMEDIATE_TOPICS,
+        skip_missing=(*INTERMEDIATE_TOPICS, AGENT_LOGS_OTLP_TOPIC),
     )
     # The generator's counters number past what the source topics hold, so the state goes with them.
     if keep_source:
@@ -335,8 +337,8 @@ def main(argv: list[str] | None = None) -> None:
         type=_topic_list,
         metavar="A,B,C",
         help=(
-            "Empty these topics, records only. Refuses the input topics, progress, agent_logs, hackathon_ready, "
-            "internal topics and the decision tables (use --use-case for those)."
+            "Empty these topics, records only. Refuses the input topics, progress, agent_logs, agent_logs_otlp, "
+            "hackathon_ready, internal topics and the decision tables (use --use-case for those)."
         ),
     )
     parser.add_argument(

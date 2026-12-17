@@ -89,9 +89,18 @@ Needs uv, the Confluent CLI, Terraform ≥ 1.3, and a tunnel tool.
     uv run patch-agent --public-url <tunnel URL>
     ```
 
+7. Optional: send the agents' logs to your local Langfuse. Create a key pair under the Langfuse
+   project's Settings → API Keys, then keep the tunnel running:
+
+    ```bash
+    cloudflared tunnel --url http://localhost:3000 --protocol http2
+    export LANGFUSE_PUBLIC_KEY=pk-lf-... LANGFUSE_SECRET_KEY=sk-lf-...
+    uv run langfuse --url <tunnel URL>
+    ```
+
 ### Cleaning up
 
-`terraform destroy` in `terraform/shared-env`.
+`uv run langfuse --off` if Langfuse is on, then `terraform destroy` in `terraform/shared-env`.
 
 ## Running the demo
 
@@ -140,6 +149,15 @@ uv run data-gen --presenter # leave this running
 uv run dashboard            # leave this running
 ```
 
+7. Optional: send the agents' logs to your local Langfuse. Create a key pair under the Langfuse
+   project's Settings → API Keys, then keep the tunnel running:
+
+    ```bash
+    cloudflared tunnel --url http://localhost:3000 --protocol http2
+    export LANGFUSE_PUBLIC_KEY=pk-lf-... LANGFUSE_SECRET_KEY=sk-lf-...
+    uv run langfuse --url <tunnel URL>
+    ```
+
 ### Start over
 
 ```bash
@@ -147,13 +165,15 @@ uv run reset --all --keep-source
 uv run create-statements --tfvars terraform/demo/terraform.tfvars --with-solution
 ```
 
-New tunnel URL? Update `patch_agent_url` first.
+New tunnel URL? Update `patch_agent_url` first. Langfuse on? Run `uv run langfuse --url <tunnel URL>` again:
+the reset deleted its INSERT.
 
 ### Tear down
 
-1. Stop `data-gen`, the patch agent and the tunnel.
-2. `uv run destroy`.
-3. `terraform destroy` in `terraform/demo`.
+1. Stop `data-gen`, the patch agent and the tunnels.
+2. `uv run langfuse --off` if Langfuse is on: `uv run destroy` deletes the Kafka key its connector reads with.
+3. `uv run destroy`.
+4. `terraform destroy` in `terraform/demo`.
 
 ## Checks
 

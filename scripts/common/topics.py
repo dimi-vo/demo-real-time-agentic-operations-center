@@ -85,6 +85,10 @@ PROGRESS_TOPIC = "progress"
 # `--prefix` refuse it, since the teams share it; `reset --use-case` can't split it by use case,
 # so it leaves it alone. The readiness check expects the table.
 AGENT_LOGS_TOPIC = "agent_logs"
+# agent_logs as Langfuse reads it (D-132): one OTLP/JSON request body per record, for the
+# langfuse-sink connector. Only `uv run langfuse` creates it, so `reset --all` empties it when it
+# is there and skips it when it isn't; `--topics` and `--prefix` refuse it like agent_logs.
+AGENT_LOGS_OTLP_TOPIC = "agent_logs_otlp"
 # The setup check: one record the platform team's create-statements writes once
 # (sql/insert_hackathon_ready.sql), which `uv run validate-setup` and `uv run dashboard
 # --validate-setup` read back. It is in none of the lists above on purpose: no reset empties it,

@@ -45,6 +45,7 @@ validate-setup = "scripts.validate_setup:main"
 data-gen = "datagen.cli:main"
 dashboard = "scripts.dashboard.app:main"
 patch-agent = "scripts.patchagent.app:main"
+langfuse = "scripts.langfuse_export:main"
 
 [project.urls]
 Repository = "https://github.com/confluentinc/demo-confluent-intelligence-aiops"
