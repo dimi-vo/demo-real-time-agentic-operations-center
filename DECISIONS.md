@@ -7560,3 +7560,24 @@ still shows the two-argument call; that is part two.
 `scripts/common/topics.py`, `scripts/reset.py`, `scripts/preprovisioned/provision.py`; their
 tests and `tests/test_agent_sql.py`; `all-sql-statements.txt`; the count in
 `terraform/demo/main.tf`'s comment and `terraform/shared-env/README.md`.
+
+### D-131 · DECISION · `create-statements --retry` ticks which FAILED statements to create again
+**What.** On 2026-12-17 the user asked for a retry flag. A run sometimes fails for a passing
+reason, most often in code-security: lab 6.2's A2A endpoint doesn't answer the first time, so the
+tool can't read the agent card. They want to pick which FAILED statements to retry from a menu,
+retried in creation order.
+**Choice.** `--retry` reads every statement the run would send, lists the FAILED ones in creation
+order in a `questionary` checkbox menu with nothing ticked (arrows move, space ticks, enter
+retries), and hands the ticked ones to the normal run, in creation order whatever order they were
+ticked in. Each is deleted and created again as a normal run would. A ticked agent, tool or
+connection is rebuilt (D-126), so the later statements that use it are created again with it and
+named before the run. That matters most for the first-run case: the run stopped at the tool, so
+the security agent and its INSERT were never sent. `questionary` is a new dependency; the menu
+needs a terminal. Without `--with-solution` the solution's statements aren't candidates, and a
+FAILED one there is named with that hint. `--retry` and `--dry-run` exclude each other.
+**Consequences.** Nothing changes without `--retry`: a plain run still recreates every FAILED
+statement it reaches. After a retry, the statements the stopped run never reached and that weren't
+taken along are counted, with the plain command as the next step.
+**Impact.** `scripts/create_statements.py` (`with_their_users`, `pick`, `retry`, `--retry`),
+`tests/test_create_statements.py`, `pyproject.toml` (questionary);
+`terraform/demo/README.md`, `terraform/shared-env/README.md`.

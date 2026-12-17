@@ -6,6 +6,7 @@ Everything here is offline: a fake Flink session holds the statements by name, a
 
 from __future__ import annotations
 
+import io
 import re
 from pathlib import Path
 
@@ -655,6 +656,160 @@ def test_main_finds_the_environment_and_its_resources_and_runs(monkeypatch, rtce
     }
     assert fake.ops("create") == [e.name for e in PLATFORM]
     assert "workshop_env (env-1): 16 statements" in capsys.readouterr().out
+
+
+# --- --retry: tick the FAILED statements to create again -----------------------------------
+
+
+def done_phase(entry):
+    return "RUNNING" if is_insert(entry) else "COMPLETED"
+
+
+@pytest.fixture
+def picker(monkeypatch):
+    """The menu, answered by the test: `answer(failed)` gives the ticked entries (or None, the
+    menu cancelled). What it was shown is recorded."""
+    state = {"answer": lambda failed: failed, "shown": None, "details": None}
+
+    def pick(failed, details):
+        state["shown"], state["details"] = list(failed), dict(details)
+        return state["answer"](failed)
+
+    monkeypatch.setattr(cs, "pick", pick)
+    return state
+
+
+def retry(fake, rtce, with_solution=True):
+    rtce["fake"] = fake
+    entries = ALL if with_solution else PLATFORM
+    unselected = [e for e in ALL if e not in entries]
+    return cs.retry(fake, entries, SQLS, ("key", "secret"), "env-1", RESOURCES, unselected)
+
+
+INSERT_02 = BY_PATH["web-gateway/02_insert_service_error_rate.sql"]
+HEALTH_INSERT = BY_PATH["payments/05_insert_payments_decisions.sql"]
+
+
+def test_retry_shows_only_the_failed_statements_in_creation_order_and_retries_the_ticked_in_that_order(
+    rtce, picker, capsys
+):
+    existing = existing_all(ALL, done_phase)
+    for e in (SECURITY_INSERT, INSERT_02, HEALTH_INSERT):
+        existing[e.name] = (SQLS[e.path], "FAILED")
+    fake = FakeFlink(existing=existing, details={SECURITY_INSERT.name: "agent card unreachable"})
+    rtce["exists"] = True
+    # Ticked in another order than the menu's: the retry still goes in creation order.
+    picker["answer"] = lambda failed: [SECURITY_INSERT, INSERT_02]
+    assert retry(fake, rtce) == 0
+    assert picker["shown"] == [INSERT_02, HEALTH_INSERT, SECURITY_INSERT]
+    assert picker["details"][SECURITY_INSERT.name] == "agent card unreachable"
+    assert fake.ops("delete") == [INSERT_02.name, SECURITY_INSERT.name]
+    assert fake.ops("create") == [INSERT_02.name, SECURITY_INSERT.name]
+    assert fake.statements[HEALTH_INSERT.name]["phases"] == ["FAILED"], "not ticked, left as it is"
+    out = capsys.readouterr().out
+    assert "Retrying 2 in creation order." in out
+    assert "Done: 0 created, 2 recreated, 0 skipped." in out
+
+
+def test_retrying_a_failed_tool_creates_what_uses_it_with_it(rtce, picker, capsys):
+    # The first run, before lab 6.2's A2A endpoint answered: the tool FAILED and the run stopped,
+    # so the security agent and its INSERT were never sent.
+    existing = existing_all(ALL[: ALL.index(TOOL)], done_phase)
+    existing[TOOL.name] = (SQLS[TOOL.path], "FAILED")
+    fake = FakeFlink(existing=existing)
+    rtce["exists"] = True
+    assert retry(fake, rtce) == 0
+    assert picker["shown"] == [TOOL]
+    assert fake.ops("delete") == [TOOL.name]
+    assert fake.drops() == ["DROP AGENT IF EXISTS `security_agent`;", "DROP TOOL IF EXISTS `patch_agent_tool`;"]
+    assert fake.ops("create") == [TOOL.name, SECURITY_AGENT.name, SECURITY_INSERT.name]
+    out = capsys.readouterr().out
+    assert f"With them, since a rebuilt object takes what uses it along: {SECURITY_AGENT.name}, " in out
+    assert "never created" not in out
+
+
+def test_a_retry_after_a_stopped_run_says_the_rest_was_never_created(rtce, picker, capsys):
+    existing = existing_all(ALL[: ALL.index(INSERT_02)], done_phase)
+    existing[INSERT_02.name] = (SQLS[INSERT_02.path], "FAILED")
+    fake = FakeFlink(existing=existing)
+    rtce["exists"] = True
+    assert retry(fake, rtce) == 0
+    assert fake.ops("create") == [INSERT_02.name]
+    never = len(ALL) - ALL.index(INSERT_02) - 1
+    out = capsys.readouterr().out
+    assert f"{never} statements were never created: run the same command without --retry to create them." in out
+
+
+def test_a_retry_that_fails_again_stops_and_says_why(rtce, picker, capsys):
+    existing = existing_all(ALL, done_phase)
+    existing[SECURITY_INSERT.name] = (SQLS[SECURITY_INSERT.path], "FAILED")
+    fake = FakeFlink(existing=existing, outcomes={SECURITY_INSERT.name: ["FAILED"]})
+    rtce["exists"] = True
+    assert retry(fake, rtce) == 1
+    out = capsys.readouterr().out
+    assert f"FAILED  {SECURITY_INSERT.name}" in out
+    assert "Stopped: 0 of 1 done" in out
+
+
+def test_a_retry_with_nothing_failed_asks_nothing(rtce, picker, capsys):
+    fake = FakeFlink(existing=existing_all(ALL, done_phase))
+    assert retry(fake, rtce) == 0
+    assert picker["shown"] is None
+    assert fake.ops("create") == [] and fake.ops("delete") == []
+    assert "No FAILED statements: nothing to retry." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("answer", [[], None])
+def test_a_retry_with_nothing_ticked_or_the_menu_cancelled_sends_nothing(rtce, picker, capsys, answer):
+    existing = existing_all(ALL, done_phase)
+    existing[SECURITY_INSERT.name] = (SQLS[SECURITY_INSERT.path], "FAILED")
+    fake = FakeFlink(existing=existing)
+    picker["answer"] = lambda failed: answer
+    assert retry(fake, rtce) == 0
+    assert fake.ops("create") == [] and fake.ops("delete") == [] and fake.probes() == []
+    assert "Nothing ticked: nothing retried." in capsys.readouterr().out
+
+
+def test_a_retry_without_the_solution_names_its_failed_statements(rtce, picker, capsys):
+    existing = existing_all(ALL, done_phase)
+    existing[SECURITY_INSERT.name] = (SQLS[SECURITY_INSERT.path], "FAILED")
+    fake = FakeFlink(existing=existing)
+    assert retry(fake, rtce, with_solution=False) == 0
+    assert picker["shown"] is None
+    out = capsys.readouterr().out
+    assert f"FAILED in the solution, which this run leaves out: {SECURITY_INSERT.name}." in out
+    assert "Add --with-solution to retry them." in out
+    assert "No FAILED statements: nothing to retry." in out
+
+
+def test_the_menu_needs_a_terminal(monkeypatch):
+    monkeypatch.setattr(cs.sys, "stdin", io.StringIO())
+    with pytest.raises(SystemExit, match="run it in a terminal"):
+        cs.pick([SECURITY_INSERT], {})
+
+
+def test_retry_and_dry_run_dont_go_together():
+    with pytest.raises(SystemExit) as e:
+        cs._parse(["--retry", "--dry-run"])
+    assert e.value.code == 2
+
+
+def test_main_with_retry_retries_the_ticked_statements(monkeypatch, rtce, picker, capsys):
+    monkeypatch.setenv(cs.KEY_VAR, "key")
+    monkeypatch.setenv(cs.SECRET_VAR, "secret")
+    monkeypatch.setattr(lookup, "visible_environments", lambda key, secret: [lookup.Environment("env-1", "ws")])
+    monkeypatch.setattr(lookup, "find_resources", lambda key, secret, env: RESOURCES)
+    existing = existing_all(PLATFORM, done_phase)
+    progress_insert = BY_PATH["insert_progress.sql"]
+    existing[progress_insert.name] = (SQLS[progress_insert.path], "FAILED")
+    fake = FakeFlink(existing=existing)
+    rtce["fake"] = fake
+    monkeypatch.setattr(FlinkSession, "for_environment", staticmethod(lambda **kwargs: fake))
+    with pytest.raises(SystemExit) as e:
+        cs.main(["--environment", "ws", "--retry"])
+    assert e.value.code == 0
+    assert picker["shown"] == [progress_insert]
+    assert fake.ops("create") == [progress_insert.name]
 
 
 # --- HTTP -----------------------------------------------------------------------------------

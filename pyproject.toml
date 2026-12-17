@@ -29,6 +29,8 @@ dependencies = [
     # patch-agent: the external agent of section 6, a LangGraph graph served over A2A (D-070)
     "a2a-sdk[http-server]>=1.3.1",
     "langgraph>=1.2.24",
+    # create-statements --retry: the menu that ticks which FAILED statements to retry
+    "questionary>=2.1.1",
 ]
 
 [project.scripts]

@@ -66,7 +66,9 @@ the [user](../README.md#3-check-that-everyone-is-a-user-in-your-organization),
 
     It reads the Global key, `environment_name` and `patch_agent_url` from the file, and
     creates the statements one at a time, in order. If one fails, it stops and prints Flink's
-    reason; fix that and run the same command again.
+    reason; fix that and run the same command again. When the cause was passing (lab 6.2's A2A
+    endpoint not answering yet, say), add `--retry` to tick which FAILED statements to create
+    again: arrows move, space ticks, enter retries.
 5. **The presenter** runs `uv run deploy --environment <environment_name>` (the line
    `terraform output -raw demo` prints), then `uv run data-gen --presenter` and
    `uv run dashboard --demo`, as in the walkthrough. `--environment` skips the "Which

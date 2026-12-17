@@ -34,6 +34,12 @@ the cluster, the pools and the role bindings are Terraform's.
   CREATE before the statements that use its object. The first failure stops the run with Flink's
   reason; run the same command again once it is fixed.
 - `--dry-run` prints what each statement would get and changes nothing.
+- `--retry` lists the run's FAILED statements, in creation order, and asks which to retry: arrows
+  move, space ticks, enter retries the ticked ones, still in creation order. Each is deleted and
+  created again as above; a ticked agent, tool or connection is rebuilt, so the statements that
+  use it are created again with it. It is for the first run that fails while lab 6.2's A2A
+  endpoint isn't reachable yet. It needs a terminal, and `--with-solution` for the solution's
+  statements.
 """
 
 from __future__ import annotations
@@ -132,10 +138,11 @@ READY_SECONDS = 300
 READY_POLL_SECONDS = 5
 
 COMPLETED = "COMPLETED"
+FAILED = "FAILED"
 DONE_PHASES = {RUNNING, COMPLETED}
 # Phases a statement leaves by itself: wait them out.
 SETTLING_PHASES = {"PENDING", "FAILING", "DELETING"}
-RECREATE_PHASES = {"FAILED", "STOPPED"}
+RECREATE_PHASES = {FAILED, "STOPPED"}
 
 _LAB_OBJECT = re.compile(r"CREATE\s+(AGENT|TOOL|CONNECTION)\s+`?(\w+)`?", re.IGNORECASE)
 
@@ -603,6 +610,74 @@ def run(
     return 0
 
 
+def with_their_users(entries: list[Entry], sqls: dict[str, str], chosen: Sequence[Entry]) -> list[Entry]:
+    """The chosen statements and the later ones that use a lab object one of them creates, in
+    creation order: a lab object retried is rebuilt, and what uses it goes and comes back with it."""
+    keep = {e.name for e in chosen}
+    for i, entry in enumerate(entries):
+        if entry.name in keep:
+            keep.update(user.name for user in users(entries, sqls, i))
+    return [e for e in entries if e.name in keep]
+
+
+def pick(failed: list[Entry], details: dict[str, str]) -> list[Entry] | None:
+    """Ask which FAILED statements to retry: a menu in creation order, nothing ticked. The ticked
+    ones, or None when the menu was cancelled."""
+    if not sys.stdin.isatty():
+        raise SystemExit("--retry asks which FAILED statements to retry: run it in a terminal.")
+    import questionary
+
+    width = max(len(e.name) for e in failed)
+    choices = [
+        questionary.Choice(f"{e.name:<{width}}  {details.get(e.name, '')[:80]}".rstrip(), value=e) for e in failed
+    ]
+    return questionary.checkbox(
+        "Which FAILED statements should be retried?",
+        choices=choices,
+        instruction="(↑/↓ move, space ticks, enter retries the ticked ones)",
+    ).ask()
+
+
+def retry(
+    session: FlinkSession,
+    entries: list[Entry],
+    sqls: dict[str, str],
+    auth: tuple[str, str],
+    env_id: str,
+    resources: lookup.Resources,
+    unselected: Sequence[Entry] = (),
+) -> int:
+    """`--retry`: find the FAILED statements among `entries`, ask which to retry, and send those,
+    with what a rebuilt lab object takes with it, in creation order (`run`). `unselected` are the
+    statements this run leaves out (the solution's, without --with-solution): a FAILED one there
+    is only named."""
+    lives = {e.name: session.get(e.name) for e in entries}
+    failed = [e for e in entries if _phase(lives[e.name]) == FAILED]
+    left_out = [e.name for e in unselected if _phase(session.get(e.name)) == FAILED]
+    if left_out:
+        print(f"FAILED in the solution, which this run leaves out: {', '.join(left_out)}.")
+        print("Add --with-solution to retry them.\n")
+    if not failed:
+        print("No FAILED statements: nothing to retry.")
+        return 0
+    chosen = pick(failed, {e.name: _detail(lives[e.name]) for e in failed})
+    if not chosen:
+        print("Nothing ticked: nothing retried.")
+        return 0
+    again = with_their_users(entries, sqls, chosen)
+    ticked = {e.name for e in chosen}
+    along = [e.name for e in again if e.name not in ticked]
+    print(f"\nRetrying {len(chosen)} in creation order.")
+    if along:
+        print(f"With them, since a rebuilt object takes what uses it along: {', '.join(along)}.")
+    print()
+    code = run(session, again, sqls, auth, env_id, resources)
+    never = [e for e in entries if lives[e.name] is None and e not in again]
+    if code == 0 and never:
+        print(f"{len(never)} statements were never created: run the same command without --retry to create them.")
+    return code
+
+
 def dry_run(
     session: FlinkSession,
     entries: list[Entry],
@@ -672,7 +747,15 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
         "confluent_cloud_api_key and _secret, environment_name unless --environment is given, and with "
         "--with-solution patch_agent_url. Without it, CONFLUENT_CLOUD_API_KEY and CONFLUENT_CLOUD_API_SECRET.",
     )
-    parser.add_argument("--dry-run", action="store_true", help="Print what each statement would get; change nothing.")
+    once = parser.add_mutually_exclusive_group()
+    once.add_argument("--dry-run", action="store_true", help="Print what each statement would get; change nothing.")
+    once.add_argument(
+        "--retry",
+        action="store_true",
+        help="List the FAILED statements, tick the ones to retry (arrows move, space ticks, enter retries) and "
+        "create them again in creation order, with what a rebuilt agent, tool or connection takes along. "
+        "Add --with-solution for the solution's statements.",
+    )
     return parser.parse_args(argv)
 
 
@@ -706,6 +789,13 @@ def main(argv: list[str] | None = None) -> None:
         except (FlinkAPIError, requests.RequestException) as e:
             sys.exit(f"\nHTTP ERROR  {e}")
         return
+    if args.retry:
+        unselected = [e for e in selected(True) if e not in entries]
+        try:
+            code = retry(session, entries, sqls, (key, secret), env.id, resources, unselected)
+        except (FlinkAPIError, requests.RequestException) as e:
+            sys.exit(f"\nHTTP ERROR  {e}")
+        sys.exit(code)
     sys.exit(run(session, entries, sqls, (key, secret), env.id, resources))
 
 

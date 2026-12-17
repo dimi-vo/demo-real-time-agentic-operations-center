@@ -171,6 +171,8 @@ It reads the Global key and `environment_name` from the file, waits until the cl
 for Flink, then creates the platform's sixteen statements one at a time, in order, and turns the
 Real-Time Context Engine on for `code_security_decisions`. If a statement fails, it stops and
 prints Flink's reason; fix that and run the same command again. It skips what already runs.
+With `--retry` it lists the FAILED statements and creates again only the ones you tick (arrows
+move, space ticks, enter retries), in creation order.
 
 ### 5. Check the environment and hand it out
 
