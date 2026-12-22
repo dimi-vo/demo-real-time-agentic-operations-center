@@ -37,6 +37,12 @@ _**How** to use this?_
 <img alt="Detailed data flow" src="docs/png/data-flow-light.png" />
 </details>
 
+## Do you just want to run the dashboard with dummy data?
+
+```shell
+uv run dashboard --demo --dummy
+```
+
 ## Taking part in the hackathon
 
 Install
