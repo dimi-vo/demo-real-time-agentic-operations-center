@@ -7660,3 +7660,25 @@ command), `scripts/common/topics.py`, `scripts/reset.py`, `tests/test_langfuse_e
 `tests/test_create_statements.py`, `tests/test_reset.py`, `tests/test_reset_all.py`,
 `all-sql-statements.txt`, `README.md`, `terraform/demo/README.md`, `terraform/shared-env/README.md`,
 `docs/data-flow.md`, `docs/data-flow.html` (from the gitignored `.scratch/data-flow/build.py`).
+
+### D-133 · DECISION · `dashboard --dummy` feeds the dashboard in-process, with no Kafka
+**What.** On 2026-12-22 the user asked to run the dashboard in `--demo` with dummy data behind a
+`--dummy` flag, looking as if it read Confluent Cloud, in the production data format.
+**Choice.** `scripts/dashboard/dummy.py` replaces the consumer threads with one in-process thread
+that calls the same `DashboardState` appliers with the dicts the consumer would decode: Flink's
+TIMESTAMP(3) as naive UTC datetimes, TIMESTAMP_LTZ as aware ones, `service_name` added where the
+consumer adds it, and the Kafka timestamp as `kafka_ts`. No credential card, Kafka or Schema
+Registry.
+- The inputs come from data-gen's `Simulation`, with its default schedule.
+- The rest is a fake of the reference pipeline, following each lab INSERT's rules.
+  `service_error_rate` uses lab 2.2's 25 % rule. `service_health` uses a forecast band in place of
+  ML_DETECT_ANOMALIES, with the same 12-window warm-up. The agents answer every anomalous window,
+  ticket, HIGH verdict and first report of a critical CVE. They take a few seconds and are right
+  about 85 % of the time, with a few unparsed answers and failed patches. A metric agent's answer
+  goes back to the simulation, as with live data-gen (D-065). `progress` is scored as
+  `sql/insert_progress.sql` scores it.
+- It works in both views; the hackathon view gets no intermediate topics, as with Kafka (D-090).
+- It backfills the ~11 minutes the consumers read on connect, then runs in real time.
+  `--seed` makes a run reproducible.
+- The page shows nothing different; only the terminal says the data is dummy.
+**Impact.** `scripts/dashboard/dummy.py`, `scripts/dashboard/app.py`, `README.md`.

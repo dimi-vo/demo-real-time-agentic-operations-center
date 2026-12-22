@@ -12,6 +12,10 @@ The hackathon view is the default: ten topics, the inputs, the teams' decisions 
 ``--demo`` gives the demo view, today's dashboard over the reference pipeline's intermediate tables
 too: fourteen topics (D-090). Both views link to the data-flow diagram (D-125).
 
+``--dummy`` feeds the dashboard in-process instead (``scripts/dashboard/dummy.py``): data-gen's
+simulation and a fake of the reference pipeline, in the records' production format, with no Kafka
+and no credential card. The page looks the same; only the terminal says the data is dummy.
+
 ``--validate-setup`` serves the setup check in place of the dashboard: one consumer reads
 ``hackathon_ready`` from the beginning (``scripts/dashboard/setup_check.py``), and the page shows a
 waiting message until its record arrives, then the record.
@@ -31,6 +35,7 @@ from fastapi import FastAPI
 
 from scripts.common.credentials import load_card
 from scripts.dashboard.consumer import start_setup_check_thread, start_threads
+from scripts.dashboard.dummy import start_dummy_thread
 from scripts.dashboard.feed import Feed
 from scripts.dashboard.server import create_app, create_setup_app
 from scripts.dashboard.setup_check import SetupCheckState
@@ -55,6 +60,13 @@ def _parser() -> argparse.ArgumentParser:
         "(default: the hackathon view, the inputs, the teams' decisions and the score)",
     )
     p.add_argument(
+        "--dummy",
+        action="store_true",
+        help="Feed the dashboard dummy data in-process: data-gen's simulation and a fake pipeline, "
+        "no Kafka and no credential card",
+    )
+    p.add_argument("--seed", type=int, help="With --dummy: seed the simulation, so a run can be replayed")
+    p.add_argument(
         "--validate-setup",
         action="store_true",
         help="Show only the setup check: wait for the hackathon_ready record and display it",
@@ -71,9 +83,13 @@ def main() -> None:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s [%(levelname)s] %(message)s",
     )
-    path, card = load_card(args.creds)
-    logger.info("Using credential card: %s", path)
-    app, stop = _setup_check(card) if args.validate_setup else _dashboard(card, demo=args.demo)
+    if args.dummy and not args.validate_setup:
+        logger.info("Dummy data: data-gen's simulation and a fake pipeline, nothing read from Kafka")
+        app, stop = _dashboard(None, demo=args.demo, dummy=True, seed=args.seed)
+    else:
+        path, card = load_card(args.creds)
+        logger.info("Using credential card: %s", path)
+        app, stop = _setup_check(card) if args.validate_setup else _dashboard(card, demo=args.demo)
 
     url = f"http://{args.host if args.host != '0.0.0.0' else 'localhost'}:{args.port}"
     logger.info("dashboard live at %s  (Ctrl-C to stop)", url)
@@ -88,12 +104,17 @@ def main() -> None:
         stop()
 
 
-def _dashboard(card: dict[str, str], demo: bool = False) -> tuple[FastAPI, Callable[[], None]]:
+def _dashboard(
+    card: dict[str, str] | None, demo: bool = False, dummy: bool = False, seed: int | None = None
+) -> tuple[FastAPI, Callable[[], None]]:
     """The dashboard's app in its view (the demo view with `demo`, D-090), its feed started, and what
-    stops the feed. The state carries the view to the consumer and the snapshot."""
+    stops the feed. The state carries the view to the consumer and the snapshot. With `dummy`, the
+    feed is the in-process dummy one, which needs no card."""
     state = DashboardState(demo=demo)
 
     def starter(stop: threading.Event) -> list[threading.Thread]:
+        if dummy:
+            return start_dummy_thread(state, stop, seed=seed)
         return start_threads(state=state, card=card, stop=stop)
 
     feed = Feed(state, starter)

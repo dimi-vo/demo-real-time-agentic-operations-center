@@ -178,6 +178,9 @@ uv run data-gen --presenter # leave this running
 uv run dashboard            # leave this running
 ```
 
+To try the dashboard without Confluent Cloud, `uv run dashboard --demo --dummy` feeds it
+in-process dummy data in the production format (add `--seed <n>` to replay a run).
+
 7. Optional: send the agents' logs to Langfuse. With [Langfuse running locally](#running-langfuse-locally),
    start the tunnel and keep it running:
 
