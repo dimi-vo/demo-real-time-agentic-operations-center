@@ -245,14 +245,20 @@ body {
    head and edge in the detection's blue, and one per mitigation, in its amber; the words under the
    head in their tone. A mitigation that is a false alarm (D-102) has its head, "False alarm", in the
    score's false-alarm tone (.false). A pill glides when its mark moves or a neighbour pushes it. */
-.cp { cursor: default; transition: transform 250ms ease-out; }
-.cp-box, .cp-caret { fill: var(--raised); }
-.cp-caret-edge { fill: none; }
-.cp.cp-det .cp-box, .cp.cp-det .cp-caret-edge { stroke: color-mix(in srgb, var(--blue) 38%, transparent); }
-.cp.cp-ans .cp-box, .cp.cp-ans .cp-caret-edge { stroke: color-mix(in srgb, var(--accent) 38%, transparent); }
-.cp-tether { stroke-opacity: 0.6; }
+.cp { cursor: default; outline: none; }
+.cp-box { fill: var(--raised); }
+.cp.cp-det .cp-box { stroke: color-mix(in srgb, var(--blue) 38%, transparent); }
+.cp.cp-ans .cp-box { stroke: color-mix(in srgb, var(--accent) 38%, transparent); }
+.cp:focus-visible .cp-box { stroke: var(--text); stroke-width: 2; }
+.cp-tether { fill: none; stroke-opacity: 0.7; stroke-linejoin: round; }
+.cp-tether, .cp-arrow { pointer-events: none; }
+.cp-arrow { stroke: none; }
 .cp.cp-det .cp-tether { stroke: var(--cyan); }
+.cp.cp-det .cp-arrow { fill: var(--cyan); }
 .cp.cp-ans .cp-tether { stroke: var(--amber); }
+.cp.cp-ans .cp-arrow { fill: var(--amber); }
+/* The strip's detection and answer marks are inert: their pills take the pointer and the focus. */
+.chart .mark { pointer-events: none; }
 .chart .cp-head { font-family: var(--mono); font-size: calc(12px * var(--fs)); font-weight: 500; }
 .cp.cp-det .cp-head { fill: var(--blue); }
 .cp.cp-ans .cp-head { fill: var(--accent); }
@@ -479,9 +485,9 @@ body {
 .tl-key-wait, .tl-hatch { stroke: var(--accent); stroke-opacity: 0.6; }
 .tl-hatch-ground { fill: color-mix(in srgb, var(--accent) 7%, transparent); }
 .tl-hatch-line { stroke: var(--accent); stroke-width: 1.6; opacity: 0.55; }
-.tl-chart { min-width: 0; height: calc(260px * var(--fs)); }  /* SECURITY_TIMELINE.bands.H */
-.tk-body .tl-chart { height: calc(304px * var(--fs)); }        /* TICKET_TIMELINE.bands.H: a lane more (D-089) */
-.tk-body.decisions .tl-chart { height: calc(172px * var(--fs)); }  /* DECISIONS_TIMELINE.bands.H: one lane (D-090) */
+.tl-chart { min-width: 0; height: calc(272px * var(--fs)); }  /* SECURITY_TIMELINE.bands.H */
+.tk-body .tl-chart { height: calc(316px * var(--fs)); }        /* TICKET_TIMELINE.bands.H: a lane more (D-089) */
+.tk-body.decisions .tl-chart { height: calc(184px * var(--fs)); }  /* DECISIONS_TIMELINE.bands.H: one lane (D-090) */
 .tl-svg { display: block; overflow: visible; user-select: none; }
 .tl-svg text { font-family: "Geist", system-ui, sans-serif; }
 /* The plot's ground and the gutter */
@@ -504,9 +510,6 @@ body {
    and the arrows (the accent one down: the security row's call, checkout's handoff). The diamond
    is the item's tab stop; its ring, not the browser's outline, which would take in its hit area. */
 .tl-diamond { fill: var(--accent); }
-.tl-dmark:focus-visible { outline: none; }
-.tl-dring { fill: none; stroke: var(--blue); stroke-width: 2; stroke-linejoin: round; visibility: hidden; }
-.tl-dmark:focus-visible .tl-dring { visibility: visible; }
 .tl-link { stroke: var(--accent); stroke-opacity: 0.55; stroke-dasharray: 2 3; }
 .tl-run { fill: var(--accent); }
 .tl-cap { fill: var(--text); animation: blink 2s ease-in-out infinite; }
@@ -517,14 +520,17 @@ body {
 .tl-reply { fill: var(--external); stroke: var(--external); }
 .tl-hit { fill: transparent; }
 .tl-tick { stroke: var(--corner); }
-/* The pills, the design's sticky callouts, two lines each; one glides when it stops at an edge or
-   is pushed. The label's colour is its tone, the state's (r.tone): none while the run is open. */
-.tl-pill { cursor: default; transition: transform 250ms ease-out; }
+/* The pills, the design's callouts, two lines each, standing still at the plot's left, with an elbow
+   arrow down to their diamond. The label's colour is its tone, the state's (r.tone): none while
+   the run is open. The pill takes the pointer and the focus; the diamond takes neither. */
+.tl-pill { cursor: default; outline: none; }
+.tl-pill:focus-visible .tl-pill-box { stroke: var(--text); stroke-width: 2; }
+.tl-dmark { pointer-events: none; }
 .tl-f { cursor: default; }
-.tl-pill-box, .tl-caret { fill: var(--raised); }
-.tl-pill-box, .tl-caret-edge { stroke: color-mix(in srgb, var(--accent) 38%, transparent); }
-.tl-caret-edge { fill: none; }
-.tl-tether { stroke: var(--accent); stroke-opacity: 0.6; }
+.tl-pill-box { fill: var(--raised); stroke: color-mix(in srgb, var(--accent) 38%, transparent); }
+.tl-tether { fill: none; stroke: var(--accent); stroke-opacity: 0.7; stroke-linejoin: round; }
+.tl-arrow { fill: var(--accent); }
+.tl-tether, .tl-arrow { pointer-events: none; }
 .tl-svg .tl-pid { font-family: var(--mono); font-size: calc(12px * var(--fs)); font-weight: 500; fill: var(--accent); }
 .tl-pst { font-size: calc(12px * var(--fs)); fill: var(--text); }
 .tl-pst.good { fill: var(--green); }
@@ -933,5 +939,5 @@ html.diagram-open { overflow: hidden; }
   .travel-a, .travel-b, .rpush-a, .rpush-b, .rl-row.fresh, .rback-a, .rback-b,
   .fill-a, .fill-b, .flush-a, .flush-b, .out-a, .out-b, .jpush-a, .jpush-b, .ag-row.fresh,
   .sc-row.fresh, .tl-cap, .tl-chip-dot, .mpush-a, .mpush-b, .mt-row.fresh { animation: none; }
-  .src-box, .tl-pill, .cp { transition: none; }
+  .src-box { transition: none; }
 }
